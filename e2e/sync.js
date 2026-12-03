@@ -54,8 +54,9 @@ test('два телефона смотрят синхронно', async (t) => {
     };
   });
 
-  for (const p of [galaxy, iphone]) {
+  for (const [p, name] of [[galaxy, 'Аня'], [iphone, 'Боря']]) {
     await p.goto(`${app}/?room=e2e`);
+    await p.fill('#name', name);
     await p.click('#go');
   }
   await iphone.waitForFunction(() => document.getElementById('status').textContent.includes('2'));
@@ -111,10 +112,51 @@ test('два телефона смотрят синхронно', async (t) => {
     await galaxy.fill('#text', evil);
     await galaxy.click('#say button');
     await iphone.waitForSelector('#chat .msg');
-    assert.strictEqual(await iphone.textContent('#chat .msg'), evil);
+    assert.strictEqual(await iphone.textContent('#chat .msg .text'), evil);
+    assert.strictEqual(await iphone.textContent('#chat .msg b'), 'Аня');
+    assert.strictEqual(await iphone.textContent('#chat .line .ava.on'), 'А'); // аватарка с зелёной точкой «в сети»
     assert.strictEqual(await iphone.evaluate(() => window.pwned), undefined);
     await galaxy.waitForSelector('#chat .msg.mine');
     assert.strictEqual(await galaxy.inputValue('#text'), ''); // поле очистилось после отправки
+  });
+
+  await t.test('«печатает…»: второй видит анимацию, после отправки она пропадает', async () => {
+    await galaxy.locator('#text').pressSequentially('прив');
+    await iphone.waitForSelector('#typing:not([hidden])');
+    assert.strictEqual(await iphone.textContent('#typing'), 'Аня печатает');
+    assert.ok(await galaxy.isHidden('#typing')); // сам себе «печатает» не показывает
+    await galaxy.click('#say button');
+    await iphone.waitForSelector('#typing', { state: 'hidden' });
+  });
+
+  await t.test('комната для двоих: третий по ссылке не попадает', async () => {
+    const third = await phone('iPhone 13');
+    await third.goto(`${app}/?room=e2e`);
+    await third.click('#go');
+    await third.waitForSelector('#joinMsg:not([hidden])');
+    assert.match(await third.textContent('#joinMsg'), /уже двое/);
+    assert.strictEqual(await iphone.locator('#people .person').count(), 2);
+    await third.context().close();
+  });
+
+  await t.test('открытая комната: видна в списке, зайти может любой, ушедший — не в сети', async () => {
+    const host = await phone('Galaxy S9+');
+    await host.goto(app);
+    await host.fill('#name', 'Вика');
+    await host.fill('#title', 'Ужасы в пятницу');
+    await host.click('#newPublic');
+    await host.waitForFunction(() => document.getElementById('status').textContent.includes('Ужасы в пятницу'));
+    const guest = await phone('iPhone 13');
+    await guest.goto(app);
+    await guest.fill('#name', 'Гена');
+    await guest.click('#publicRooms .pick:has-text("Ужасы в пятницу")');
+    await host.waitForFunction(() => document.getElementById('status').textContent.includes('в комнате 2'));
+    await guest.fill('#text', 'я тут');
+    await guest.click('#say button');
+    await host.waitForSelector('#chat .line .ava.on');
+    await guest.context().close();
+    await host.waitForSelector('#chat .line .ava:not(.on)');
+    await host.context().close();
   });
 
   await t.test('поиск: подсказки при вводе, фильм открывается у обоих, качество меняется у обоих', async () => {

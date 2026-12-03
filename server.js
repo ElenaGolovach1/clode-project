@@ -3,6 +3,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { Readable } = require('node:stream');
+const crypto = require('node:crypto');
 
 const files = {
   '/': ['index.html', 'text/html; charset=utf-8'],
@@ -10,13 +11,27 @@ const files = {
 };
 const ROOM = /^[a-z0-9-]{1,32}$/;
 // shortcut: комнаты живут в памяти и пропадают, когда все вышли или сервер перезапустился; нужна база, если состояние должно жить дольше.
-const rooms = new Map(); // имя -> { clients: Set<res>, state: { playing, time, url, at } | null }
+const rooms = new Map(); // имя -> { clients: Set<res>, state, mode: 'private' | 'public', title }
 
-function getRoom(name) {
+// Строка от пользователя для показа другим: без управляющих символов и не длиннее max.
+const cleanText = (s, max) => String(s || '').replace(/\p{C}/gu, '').trim().slice(0, max);
+
+// Комната для двоих (по ссылке-приглашению) или открытая (видна всем в списке). Вид задаёт тот, кто её создал.
+function getRoom(name, mode, title) {
   let r = rooms.get(name);
-  if (!r) rooms.set(name, (r = { clients: new Set(), state: null }));
+  if (!r) {
+    const open = mode === 'public';
+    r = { clients: new Set(), state: null, mode: open ? 'public' : 'private', title: open ? cleanText(title, 40) || 'Открытая комната' : '' };
+    rooms.set(name, r);
+  }
   return r;
 }
+
+// Другим зрителям показываем pid, а не id: по секретному id можно действовать от чужого имени.
+const pidOf = (id) => crypto.createHash('sha256').update(id).digest('hex').slice(0, 10);
+
+// Люди в комнате (без повторов: при переподключении у человека ненадолго два соединения).
+const members = (r) => [...new Map([...r.clients].map((c) => [c.pid, { pid: c.pid, name: c.name }])).values()];
 
 // Текущая позиция с учётом того, сколько видео проиграло с момента последнего события.
 function snapshot(s) {
@@ -29,7 +44,8 @@ function send(res, msg) {
 }
 
 function announceViewers(r) {
-  for (const c of r.clients) send(c, { type: 'viewers', n: r.clients.size });
+  const list = members(r);
+  for (const c of r.clients) send(c, { type: 'viewers', n: list.length, mode: r.mode, title: r.title, members: list });
 }
 
 function parseState(body, prev) {
@@ -192,6 +208,12 @@ const server = http.createServer((req, res) => {
     return proxyVideo(req, res, id, file);
   }
 
+  if (req.method === 'GET' && u.pathname === '/rooms') {
+    const list = [...rooms].filter(([, r]) => r.mode === 'public' && r.clients.size).slice(0, 50)
+      .map(([room, r]) => ({ room, title: r.title, n: members(r).length }));
+    return replyJson(res, Promise.resolve(list));
+  }
+
   const name = u.searchParams.get('room') || '';
   const id = u.searchParams.get('id') || '';
   if (!ROOM.test(name) || !id || id.length > 64) return res.writeHead(400).end();
@@ -202,8 +224,15 @@ const server = http.createServer((req, res) => {
       'cache-control': 'no-cache',
       'x-accel-buffering': 'no',
     });
+    const r = getRoom(name, u.searchParams.get('mode'), u.searchParams.get('title'));
+    // shortcut: комнату для двоих защищает только длинный случайный код в ссылке; пароль или вход по аккаунту — если ссылки начнут утекать.
+    if (r.mode === 'private' && new Set([...r.clients].filter((c) => c.id !== id).map((c) => c.id)).size >= 2) {
+      send(res, { type: 'full' });
+      return res.end();
+    }
     res.id = id;
-    const r = getRoom(name);
+    res.pid = pidOf(id);
+    res.name = cleanText(u.searchParams.get('name'), 24) || 'Гость';
     r.clients.add(res);
     if (r.state) send(res, snapshot(r.state));
     announceViewers(r);
@@ -217,7 +246,7 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (req.method === 'POST' && (u.pathname === '/state' || u.pathname === '/chat')) {
+  if (req.method === 'POST' && ['/state', '/chat', '/typing'].includes(u.pathname)) {
     let body = '';
     req.setEncoding('utf8'); // иначе буква, разрезанная между кусками, портится
     req.on('data', (c) => {
@@ -228,11 +257,17 @@ const server = http.createServer((req, res) => {
       const r = rooms.get(name);
       if (!r) return res.writeHead(400).end();
 
+      const from = [...r.clients].find((c) => c.id === id); // писать в чат может только тот, кто в комнате
+      if (u.pathname === '/typing') {
+        if (!from) return res.writeHead(400).end();
+        for (const c of r.clients) if (c.id !== id) send(c, { type: 'typing', from: from.pid, name: from.name });
+        return res.writeHead(204).end();
+      }
       if (u.pathname === '/chat') {
         const text = parseChat(body);
-        if (!text) return res.writeHead(400).end();
+        if (!text || !from) return res.writeHead(400).end();
         // shortcut: история чата не хранится, вошедший позже не видит старые сообщения; хранить последние N в комнате, если понадобится.
-        for (const c of r.clients) send(c, { type: 'chat', text, mine: c.id === id });
+        for (const c of r.clients) send(c, { type: 'chat', text, mine: c.id === id, from: from.pid, name: from.name });
         return res.writeHead(204).end();
       }
 

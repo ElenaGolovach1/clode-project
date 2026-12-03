@@ -1,7 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const http = require('node:http');
+const crypto = require('node:crypto');
 const server = require('./server');
+
+const pid = (id) => crypto.createHash('sha256').update(id).digest('hex').slice(0, 10);
+const guest = (id) => ({ pid: pid(id), name: 'Гость' });
 
 function reader(res) {
   const r = res.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -31,7 +35,7 @@ test('синхронизация: второй получает действие
     fetch(`${base}/state?room=${room}&id=a`, { method: 'POST', body: JSON.stringify(body) });
 
   const b = reader(await fetch(`${base}/events?room=r1&id=b`));
-  assert.deepStrictEqual(await b(), { type: 'viewers', n: 1 });
+  assert.deepStrictEqual(await b(), { type: 'viewers', n: 1, mode: 'private', title: '', members: [guest('b')] }); // по умолчанию — для двоих
 
   assert.strictEqual((await post({ playing: true, time: 10, url: 'https://e.com/a.mp4' })).status, 204);
   const m = await b();
@@ -47,7 +51,7 @@ test('синхронизация: второй получает действие
   const s = await c();
   assert.strictEqual(s.url, 'https://e.com/a.mp4'); // ссылка сохраняется
   assert.ok(s.time >= 10);
-  assert.deepStrictEqual(await c(), { type: 'viewers', n: 2 });
+  assert.deepStrictEqual(await c(), { type: 'viewers', n: 2, mode: 'private', title: '', members: [guest('b'), guest('c')] });
 
   // Русская буква разрезана между двумя кусками тела запроса.
   const url = 'https://e.com/фильм.mp4';
@@ -72,11 +76,51 @@ test('синхронизация: второй получает действие
     }
   };
   assert.strictEqual((await chat('  привет  ')).status, 204);
-  assert.deepStrictEqual(await nextChat(b), { type: 'chat', text: 'привет', mine: false });
-  assert.deepStrictEqual(await nextChat(c), { type: 'chat', text: 'привет', mine: true });
+  assert.deepStrictEqual(await nextChat(b), { type: 'chat', text: 'привет', mine: false, from: pid('c'), name: 'Гость' });
+  assert.deepStrictEqual(await nextChat(c), { type: 'chat', text: 'привет', mine: true, from: pid('c'), name: 'Гость' });
   assert.strictEqual((await chat('   ')).status, 400);
   assert.strictEqual((await chat('я'.repeat(501))).status, 400);
   assert.strictEqual((await chat('привет', 'nobody-here')).status, 400);
+  // Писать в чат может только тот, кто в комнате (a шлёт state, но не подключён).
+  assert.strictEqual((await fetch(`${base}/chat?room=r1&id=a`, { method: 'POST', body: '{"text":"hi"}' })).status, 400);
+
+  // Комната для двоих: третьего не пускает, а переподключение того же человека пускает.
+  const d = reader(await fetch(`${base}/events?room=r1&id=d`));
+  assert.deepStrictEqual(await d(), { type: 'full' });
+  const b2 = reader(await fetch(`${base}/events?room=r1&id=b`));
+  assert.strictEqual((await b2()).type, 'state');
+  const again = await b2();
+  assert.strictEqual(again.n, 2); // b с двумя соединениями считается одним человеком
+});
+
+test('открытые комнаты, имена и «печатает»', async (t) => {
+  await new Promise((ok) => server.listen(0, ok));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const base = `http://localhost:${server.address().port}`;
+  const join = async (q) => reader(await fetch(`${base}/events?${new URLSearchParams(q)}`));
+
+  const x = await join({ room: 'pub', id: 'x', mode: 'public', title: '  Ужасы\u0007 ', name: 'Аня\u0000' });
+  assert.deepStrictEqual(await x(), { type: 'viewers', n: 1, mode: 'public', title: 'Ужасы', members: [{ pid: pid('x'), name: 'Аня' }] });
+  await join({ room: 'priv', id: 'p' });
+  // Второй не может поменять вид чужой комнаты.
+  const y = await join({ room: 'pub', id: 'y', mode: 'private', name: 'Боря' });
+  assert.strictEqual((await y()).mode, 'public');
+
+  // В списке только открытые комнаты, где кто-то есть.
+  assert.deepStrictEqual(await (await fetch(`${base}/rooms`)).json(), [{ room: 'pub', title: 'Ужасы', n: 2 }]);
+
+  // «Печатает» получают все, кроме самого печатающего; посторонний сигнал слать не может.
+  assert.strictEqual((await fetch(`${base}/typing?room=pub&id=x`, { method: 'POST' })).status, 204);
+  assert.deepStrictEqual(await y(), { type: 'typing', from: pid('x'), name: 'Аня' });
+  // x читает всё до следующего сообщения чата: своего «печатает» среди этого быть не должно.
+  assert.strictEqual((await fetch(`${base}/chat?room=pub&id=y`, { method: 'POST', body: '{"text":"ok"}' })).status, 204);
+  const seen = [];
+  for (let m = await x(); m.type !== 'chat'; m = await x()) seen.push(m.type);
+  assert.ok(!seen.includes('typing'), seen.join(','));
+  assert.strictEqual((await fetch(`${base}/typing?room=pub&id=z`, { method: 'POST' })).status, 400);
 });
 
 test('поиск фильмов идёт через сервер к archive.org', async (t) => {

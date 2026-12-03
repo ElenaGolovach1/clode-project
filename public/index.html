@@ -29,14 +29,48 @@
   label select { display: block; margin-top: 4px; }
   .note { color: #999; font-size: 14px; margin: 4px 0; }
   video:not([src]) { display: none; } /* пустой плеер показывает значок «сломанного» видео */
+  #name { width: 100%; }
+  #joinMsg { color: #fc6; }
+  .line { display: flex; gap: 8px; align-items: flex-end; }
+  .msg b { display: block; font-size: 13px; color: #aaa; }
+  .ava { position: relative; flex: none; width: 32px; height: 32px; border-radius: 50%; display: inline-grid; place-items: center; font-weight: 700; color: #fff; }
+  .ava i { position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%; background: #666; border: 2px solid #111; }
+  .ava.on i { background: #3c3; } /* зелёная точка — в сети */
+  #people { display: flex; flex-wrap: wrap; gap: 12px; margin: 6px 0; font-size: 14px; color: #bbb; }
+  .person { display: flex; align-items: center; gap: 6px; }
+  #typing { color: #aaa; font-size: 14px; margin: 4px 0; }
+  .dots i { display: inline-block; width: 5px; height: 5px; margin-left: 3px; border-radius: 50%; background: #aaa; animation: blink 1.2s infinite; }
+  .dots i:nth-child(2) { animation-delay: .2s; }
+  .dots i:nth-child(3) { animation-delay: .4s; }
+  @keyframes blink { 0%, 80%, 100% { opacity: .2; } 40% { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .dots i { animation: none; opacity: .7; } }
 </style>
 </head>
 <body>
 <h1>Кино вдвоём</h1>
 
 <section id="join">
-  <label for="room">Код комнаты (одинаковый у вас обоих)</label>
-  <div class="row"><input id="room" autocomplete="off" autocapitalize="off" maxlength="32"><button id="go">Войти</button></div>
+  <label for="name">Ваше имя в чате</label>
+  <input id="name" maxlength="24" autocomplete="nickname" placeholder="Например: Аня">
+  <p id="joinMsg" role="alert" hidden></p>
+
+  <div id="invited" hidden>
+    <h2>Вас пригласили посмотреть фильм</h2>
+    <button id="go">Войти в комнату</button>
+  </div>
+
+  <div id="create">
+    <h2>Комната для двоих</h2>
+    <p class="note">Зайти можно только по вашей ссылке-приглашению, третьего не пустит.</p>
+    <button id="newPrivate">Создать и пригласить</button>
+
+    <h2>Открытая комната</h2>
+    <p class="note">Видна всем на этой странице, зайти может любой.</p>
+    <div class="row"><input id="title" maxlength="40" placeholder="Название, например: Ужасы в пятницу" aria-label="Название открытой комнаты"><button id="newPublic">Открыть</button></div>
+
+    <h2>Открытые комнаты сейчас</h2>
+    <div id="publicRooms" class="note">Загрузка…</div>
+  </div>
 </section>
 
 <section id="watch" hidden>
@@ -65,7 +99,9 @@
   <p id="hint" hidden>Нажмите ▶, чтобы смотреть вместе</p>
 
   <h2>Чат</h2>
+  <div id="people" aria-label="Кто в комнате"></div>
   <div id="chat" aria-live="polite" aria-label="Чат"></div>
+  <p id="typing" hidden><span id="typingWho"></span><span id="typingVerb"> печатает</span><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></p>
   <form id="say" class="row">
     <input id="text" maxlength="500" autocomplete="off" placeholder="Сообщение…" aria-label="Сообщение">
     <button>Отправить</button>
@@ -75,33 +111,92 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const v = $('v');
-const me = Math.random().toString(36).slice(2); // crypto.randomUUID нет на http://, а по Wi-Fi адресу будет http
+// getRandomValues работает и на http:// (по Wi-Fi адресу), в отличие от crypto.randomUUID
+const randomCode = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join('');
+const me = randomCode(24); // секретный id этого зрителя
 let room;
+let es;
+let online = new Set(); // pid тех, кто сейчас в комнате
 let shared = null;     // последнее общее состояние: { playing, time, at }
 let sharedUrl = '';    // последняя общая ссылка
 
 const params = new URLSearchParams(location.search);
-$('room').value = params.get('room') || Math.random().toString(36).slice(2, 8);
-$('go').onclick = join;
+$('name').value = localStorage.getItem('name') || '';
+$('go').onclick = () => join(params.get('room'));
+$('newPrivate').onclick = () => join(randomCode(16), 'private'); // длинный случайный код: угадать ссылку нельзя
+$('newPublic').onclick = () => join(randomCode(10), 'public', $('title').value.trim());
+
+let roomsTimer;
+if (params.get('room')) {
+  $('invited').hidden = false;
+  $('create').hidden = true;
+} else {
+  loadRooms();
+  roomsTimer = setInterval(loadRooms, 10000);
+}
+
+async function loadRooms() {
+  try {
+    const list = await (await fetch('/rooms')).json();
+    if (!list.length) return ($('publicRooms').textContent = 'Пока нет ни одной. Откройте свою!');
+    $('publicRooms').replaceChildren(...list.map((r) => {
+      const b = document.createElement('button');
+      b.className = 'pick';
+      b.textContent = `${r.title} · в комнате: ${r.n}`; // textContent: название от другого человека не выполняется как HTML
+      b.onclick = () => join(r.room);
+      return b;
+    }));
+  } catch {
+    $('publicRooms').textContent = 'Не удалось загрузить список';
+  }
+}
 
 function status(text) { $('status').textContent = text; }
 function hint(show) { $('hint').hidden = !show; }
 
-function join() {
-  room = $('room').value.trim().toLowerCase();
-  if (!/^[a-z0-9-]{1,32}$/.test(room)) return alert('Код комнаты: латинские буквы, цифры и дефис');
+function join(code, mode = '', title = '') {
+  if (!/^[a-z0-9-]{1,32}$/.test(code || '')) return showJoinMsg('Ссылка-приглашение неверная. Попросите прислать её ещё раз.');
+  room = code;
+  const name = $('name').value.trim();
+  localStorage.setItem('name', name);
+  clearInterval(roomsTimer);
   history.replaceState(null, '', '?room=' + room);
   $('join').hidden = true;
   $('watch').hidden = false;
   status('Подключение…');
-  const es = new EventSource(`/events?room=${room}&id=${me}`); // сам переподключается при обрыве
+  // сам переподключается при обрыве; mode и title нужны только при создании комнаты
+  es = new EventSource('/events?' + new URLSearchParams({ room, id: me, name: name || 'Гость', mode, title }));
   es.onmessage = (e) => onMessage(JSON.parse(e.data));
   es.onerror = () => status('Связь потеряна, переподключаемся…');
 }
 
+function showJoinMsg(text) {
+  $('joinMsg').textContent = text;
+  $('joinMsg').hidden = false;
+}
+
+// В комнате для двоих уже двое: возвращаем на стартовый экран.
+function roomFull() {
+  es.close();
+  room = undefined;
+  history.replaceState(null, '', '/');
+  $('watch').hidden = true;
+  $('join').hidden = false;
+  $('invited').hidden = true;
+  $('create').hidden = false;
+  showJoinMsg('В этой комнате уже двое. Создайте свою или зайдите в открытую.');
+  loadRooms();
+  roomsTimer = setInterval(loadRooms, 10000);
+}
+
 function onMessage(m) {
-  if (m.type === 'viewers') return status(m.n > 1 ? `Вы вместе: ${m.n} в комнате` : 'Ждём второго зрителя…');
-  if (m.type === 'chat') return addChat(m);
+  if (m.type === 'full') return roomFull();
+  if (m.type === 'viewers') return showPeople(m);
+  if (m.type === 'typing') return showTyping(m.from, m.name, true);
+  if (m.type === 'chat') {
+    showTyping(m.from, m.name, false);
+    return addChat(m);
+  }
   if (m.url && m.url !== sharedUrl) {
     sharedUrl = m.url;
     $('url').value = m.url;
@@ -146,18 +241,88 @@ function post(path, data) {
   );
 }
 
+// Аватарка: первая буква имени на цветном круге (цвет постоянный для человека) и точка «в сети».
+function avatar(pid, name) {
+  const a = document.createElement('span');
+  a.className = 'ava';
+  a.setAttribute('role', 'img');
+  a.dataset.pid = pid;
+  a.dataset.name = name;
+  a.style.background = `hsl(${parseInt(pid.slice(0, 4), 16) % 360} 55% 40%)`;
+  a.textContent = ([...name][0] || '?').toUpperCase();
+  a.append(document.createElement('i'));
+  return a;
+}
+
+function paintOnline() {
+  for (const a of document.querySelectorAll('.ava')) {
+    const on = online.has(a.dataset.pid);
+    a.classList.toggle('on', on);
+    a.title = on ? 'в сети' : 'не в сети';
+    a.setAttribute('aria-label', `${a.dataset.name}: ${a.title}`);
+  }
+}
+
+function showPeople(m) {
+  online = new Set(m.members.map((p) => p.pid));
+  if (m.mode === 'public') status(`Открытая комната «${m.title}»: в комнате ${m.n}`);
+  else status(m.n > 1 ? 'Комната для двоих: вы вместе (2 из 2)' : 'Комната для двоих: ждём второго по ссылке-приглашению…');
+  $('share').textContent = m.mode === 'public' ? 'Позвать друзей' : 'Пригласить второго';
+  $('people').replaceChildren(...m.members.map((p) => {
+    const row = document.createElement('span');
+    row.className = 'person';
+    row.append(avatar(p.pid, p.name), p.name);
+    return row;
+  }));
+  for (const pid of typers.keys()) if (!online.has(pid)) showTyping(pid, '', false); // ушёл — уже не печатает
+  paintOnline();
+}
+
 function addChat(m) {
+  const line = document.createElement('div');
+  line.className = 'line';
   const p = document.createElement('p');
   p.className = m.mine ? 'msg mine' : 'msg';
-  p.textContent = m.text; // только textContent: чужое сообщение не должно выполниться как HTML
-  $('chat').append(p);
+  if (!m.mine) {
+    line.append(avatar(m.from, m.name));
+    const who = document.createElement('b');
+    who.textContent = m.name;
+    p.append(who);
+  }
+  const text = document.createElement('span');
+  text.className = 'text';
+  text.textContent = m.text; // только textContent: чужое сообщение не должно выполниться как HTML
+  p.append(text);
+  line.append(p);
+  $('chat').append(line);
+  paintOnline();
   $('chat').scrollTop = $('chat').scrollHeight; // прокручиваем только чат, не страницу с видео
 }
+
+// «Печатает…»: сигнал приходит не чаще раза в 2 с, поэтому без нового сигнала прячем через 3,5 с.
+const typers = new Map(); // pid -> { name, timer }
+function showTyping(pid, name, on) {
+  clearTimeout(typers.get(pid)?.timer);
+  if (on) typers.set(pid, { name, timer: setTimeout(() => showTyping(pid, name, false), 3500) });
+  else typers.delete(pid);
+  const names = [...typers.values()].map((t) => t.name);
+  $('typing').hidden = !names.length;
+  $('typingWho').textContent = names.join(', ');
+  $('typingVerb').textContent = names.length > 1 ? ' печатают' : ' печатает';
+}
+
+let typingSentAt = 0;
+$('text').addEventListener('input', () => {
+  if (!room || !$('text').value.trim() || Date.now() - typingSentAt < 2000) return;
+  typingSentAt = Date.now();
+  fetch(`/typing?room=${room}&id=${me}`, { method: 'POST' }).catch(() => {}); // не дошло — не страшно
+});
 
 $('say').onsubmit = (e) => {
   e.preventDefault();
   const text = $('text').value.trim();
   if (text) post('chat', { text }).then((ok) => { if (ok) $('text').value = ''; });
+  typingSentAt = 0;
 };
 
 // Поиск видит только тот, кто искал; выбранный фильм открывается у обоих.
