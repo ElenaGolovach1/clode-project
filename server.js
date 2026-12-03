@@ -11,7 +11,7 @@ const files = {
 };
 const ROOM = /^[a-z0-9-]{1,32}$/;
 // shortcut: комнаты живут в памяти и пропадают, когда все вышли или сервер перезапустился; нужна база, если состояние должно жить дольше.
-const rooms = new Map(); // имя -> { clients: Set<res>, state, mode: 'private' | 'public', title }
+const rooms = new Map(); // имя -> { clients: Set<res>, state, msgs: Map<id, сообщение>, lastMsg, mode: 'private' | 'public', title }
 
 // Строка от пользователя для показа другим: без управляющих символов и не длиннее max.
 const cleanText = (s, max) => String(s || '').replace(/\p{C}/gu, '').trim().slice(0, max);
@@ -21,7 +21,7 @@ function getRoom(name, mode, title) {
   let r = rooms.get(name);
   if (!r) {
     const open = mode === 'public';
-    r = { clients: new Set(), state: null, mode: open ? 'public' : 'private', title: open ? cleanText(title, 40) || 'Открытая комната' : '' };
+    r = { clients: new Set(), state: null, msgs: new Map(), mode: open ? 'public' : 'private', title: open ? cleanText(title, 40) || 'Открытая комната' : '' };
     rooms.set(name, r);
   }
   return r;
@@ -174,20 +174,75 @@ function replyJson(res, job) {
   );
 }
 
-function parseChat(body) {
-  let m;
-  try { m = JSON.parse(body); } catch { return null; }
-  const text = m && typeof m.text === 'string' ? m.text.trim() : '';
-  return text && text.length <= 500 ? text : null;
+// Чат. Сервер помнит последние сообщения комнаты: для истории вошедшему позже и чтобы менять/удалять мог только автор.
+const MAX_MSGS = 200;
+const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
+const parseJson = (body) => { try { return JSON.parse(body) || {}; } catch { return {}; } };
+const chatText = (t) => (typeof t === 'string' && t.trim().length <= 500 ? t.trim() : '');
+
+// Сообщение так, как его видит зритель c: «моё», прочитано ли, какие реакции его.
+function chatEvent(m, c) {
+  const mine = m.pid === c.pid;
+  const ev = { type: 'chat', id: m.id, text: m.text, mine, from: m.pid, name: m.name, at: m.at };
+  if (m.reply) ev.reply = m.reply;
+  if (m.edited) ev.edited = true;
+  if (m.deleted) ev.deleted = true;
+  if (mine && m.seen) ev.seen = true;
+  const reacts = reactsFor(m, c);
+  if (reacts.length) ev.reacts = reacts;
+  return ev;
+}
+const reactsFor = (m, c) => [...m.reacts].map(([emoji, who]) => ({ emoji, n: who.size, mine: who.has(c.pid) }));
+
+// Действия с сообщениями: что прислал зритель from. Возвращает false, если запрос неверный.
+function chatAction(r, from, action, body) {
+  const x = parseJson(body);
+  const m = r.msgs.get(x.msg);
+  if (action === '/chat') {
+    const text = chatText(x.text);
+    if (!text || (x.reply !== undefined && !r.msgs.get(x.reply))) return false;
+    const q = x.reply !== undefined && r.msgs.get(x.reply);
+    r.lastMsg = (r.lastMsg || 0) + 1;
+    const msg = { id: r.lastMsg, pid: from.pid, name: from.name, text, at: Date.now(), reacts: new Map() };
+    if (q) msg.reply = { id: q.id, name: q.name, text: q.deleted ? '' : q.text.slice(0, 100) }; // цитата на момент ответа
+    r.msgs.set(msg.id, msg);
+    if (r.msgs.size > MAX_MSGS) r.msgs.delete(r.msgs.keys().next().value);
+    for (const c of r.clients) send(c, chatEvent(msg, c));
+    return true;
+  }
+  if (action === '/seen' && m) {
+    for (const old of r.msgs.values()) if (old.id <= m.id && old.pid !== from.pid) old.seen = true;
+    for (const c of r.clients) if (c.pid !== from.pid) send(c, { type: 'seen', upTo: m.id });
+    return true;
+  }
+  if (!m || m.deleted) return false;
+  if (action === '/react') {
+    if (!REACTIONS.includes(x.emoji) || typeof x.on !== 'boolean') return false;
+    const who = m.reacts.get(x.emoji) || new Set();
+    x.on ? who.add(from.pid) : who.delete(from.pid);
+    who.size ? m.reacts.set(x.emoji, who) : m.reacts.delete(x.emoji);
+    for (const c of r.clients) send(c, { type: 'react', msg: m.id, reacts: reactsFor(m, c) });
+    return true;
+  }
+  if (m.pid !== from.pid) return false; // менять и удалять можно только своё
+  if (action === '/edit') {
+    const text = chatText(x.text);
+    if (!text) return false;
+    m.text = text;
+    m.edited = true;
+    for (const o of r.msgs.values()) if (o.reply?.id === m.id) o.reply.text = text.slice(0, 100);
+    for (const c of r.clients) send(c, { type: 'edit', msg: m.id, text });
+    return true;
+  }
+  m.deleted = true; // /delete
+  m.text = '';
+  m.reacts.clear();
+  for (const o of r.msgs.values()) if (o.reply?.id === m.id) o.reply.text = ''; // удалённое не остаётся в цитатах
+  for (const c of r.clients) send(c, { type: 'delete', msg: m.id });
+  return true;
 }
 
-const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
-function parseReact(body, lastId) {
-  let m;
-  try { m = JSON.parse(body); } catch { return null; }
-  if (!m || !Number.isInteger(m.msg) || m.msg < 1 || m.msg > lastId) return null;
-  return REACTIONS.includes(m.emoji) && typeof m.on === 'boolean' ? { msg: m.msg, emoji: m.emoji, on: m.on } : null;
-}
+const CHAT_ACTIONS = ['/chat', '/react', '/seen', '/edit', '/delete'];
 
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://localhost');
@@ -244,6 +299,7 @@ const server = http.createServer((req, res) => {
     r.clients.add(res);
     if (r.state) send(res, snapshot(r.state));
     announceViewers(r);
+    for (const m of r.msgs.values()) send(res, chatEvent(m, res)); // история чата для вошедшего
     const ping = setInterval(() => res.write(': ping\n\n'), 25000); // хостинги рвут молчащие соединения
     req.on('close', () => {
       clearInterval(ping);
@@ -254,7 +310,7 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (req.method === 'POST' && ['/state', '/chat', '/typing', '/react'].includes(u.pathname)) {
+  if (req.method === 'POST' && ['/state', '/typing', ...CHAT_ACTIONS].includes(u.pathname)) {
     let body = '';
     req.setEncoding('utf8'); // иначе буква, разрезанная между кусками, портится
     req.on('data', (c) => {
@@ -271,20 +327,8 @@ const server = http.createServer((req, res) => {
         for (const c of r.clients) if (c.id !== id) send(c, { type: 'typing', from: from.pid, name: from.name });
         return res.writeHead(204).end();
       }
-      if (u.pathname === '/chat') {
-        const text = parseChat(body);
-        if (!text || !from) return res.writeHead(400).end();
-        // shortcut: история чата не хранится, вошедший позже не видит старые сообщения; хранить последние N в комнате, если понадобится.
-        r.lastMsg = (r.lastMsg || 0) + 1; // номер сообщения: по нему ставят реакции
-        for (const c of r.clients) send(c, { type: 'chat', id: r.lastMsg, text, mine: c.id === id, from: from.pid, name: from.name });
-        return res.writeHead(204).end();
-      }
-      if (u.pathname === '/react') {
-        const x = parseReact(body, r.lastMsg || 0);
-        if (!x || !from) return res.writeHead(400).end();
-        // shortcut: реакции не хранятся на сервере, как и чат; поставил/снял — разослали всем.
-        for (const c of r.clients) send(c, { type: 'react', ...x, from: from.pid, mine: c.id === id });
-        return res.writeHead(204).end();
+      if (CHAT_ACTIONS.includes(u.pathname)) {
+        return res.writeHead(from && chatAction(r, from, u.pathname, body) ? 204 : 400).end();
       }
 
       const s = parseState(body, r.state);

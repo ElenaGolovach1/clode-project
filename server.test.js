@@ -72,7 +72,10 @@ test('синхронизация: второй получает действие
   const nextChat = async (next) => {
     for (;;) {
       const m = await next();
-      if (m.type === 'chat') return m;
+      if (m.type !== 'chat') continue;
+      assert.ok(Math.abs(m.at - Date.now()) < 5000); // время отправки
+      delete m.at;
+      return m;
     }
   };
   assert.strictEqual((await chat('  привет  ')).status, 204);
@@ -122,17 +125,51 @@ test('открытые комнаты, имена и «печатает»', asyn
   assert.ok(!seen.includes('typing'), seen.join(','));
   assert.strictEqual((await fetch(`${base}/typing?room=pub&id=z`, { method: 'POST' })).status, 400);
 
-  // Реакции: доходят всем, включая поставившего; чужой смайлик, несуществующее сообщение и посторонний — 400.
-  const react = (body, id = 'x') => fetch(`${base}/react?room=pub&id=${id}`, { method: 'POST', body: JSON.stringify(body) });
-  assert.strictEqual((await react({ msg: 1, emoji: '🔥', on: true })).status, 204);
-  const nextReact = async (next) => { for (;;) { const m = await next(); if (m.type === 'react') return m; } };
-  const want = { type: 'react', msg: 1, emoji: '🔥', on: true, from: pid('x') };
-  assert.deepStrictEqual(await nextReact(y), { ...want, mine: false });
-  assert.deepStrictEqual(await nextReact(x), { ...want, mine: true });
-  assert.strictEqual((await react({ msg: 1, emoji: '<b>', on: true })).status, 400);
-  assert.strictEqual((await react({ msg: 2, emoji: '🔥', on: true })).status, 400);
-  assert.strictEqual((await react({ msg: 1, emoji: '🔥', on: 1 })).status, 400);
-  assert.strictEqual((await react({ msg: 1, emoji: '🔥', on: true }, 'z')).status, 400);
+  // Реакции: сервер считает их сам и шлёт каждому, какие из них его.
+  const act = (path, body, id = 'x') => fetch(`${base}/${path}?room=pub&id=${id}`, { method: 'POST', body: JSON.stringify(body) }).then((r) => r.status);
+  const next = async (read, type) => { for (;;) { const m = await read(); if (m.type === type) return m; } };
+  assert.strictEqual(await act('react', { msg: 1, emoji: '🔥', on: true }), 204);
+  assert.deepStrictEqual(await next(y, 'react'), { type: 'react', msg: 1, reacts: [{ emoji: '🔥', n: 1, mine: false }] });
+  assert.deepStrictEqual(await next(x, 'react'), { type: 'react', msg: 1, reacts: [{ emoji: '🔥', n: 1, mine: true }] });
+  assert.strictEqual(await act('react', { msg: 1, emoji: '<b>', on: true }), 400);
+  assert.strictEqual(await act('react', { msg: 2, emoji: '🔥', on: true }), 400);
+  assert.strictEqual(await act('react', { msg: 1, emoji: '🔥', on: 1 }), 400);
+  assert.strictEqual(await act('react', { msg: 1, emoji: '🔥', on: true }, 'z'), 400);
+
+  // Ответ на сообщение несёт цитату; ответ на несуществующее — 400.
+  assert.strictEqual(await act('chat', { text: 'и я', reply: 1 }), 204);
+  const answer = await next(y, 'chat');
+  assert.deepStrictEqual(answer.reply, { id: 1, name: 'Боря', text: 'ok' });
+  assert.strictEqual(answer.id, 2);
+  assert.strictEqual(await act('chat', { text: 'и я', reply: 99 }), 400);
+
+  // Прочитано: автору приходит «seen», читающему — нет.
+  assert.strictEqual(await act('seen', { msg: 2 }, 'y'), 204);
+  assert.deepStrictEqual(await next(x, 'seen'), { type: 'seen', upTo: 2 });
+
+  // Менять и удалять можно только своё.
+  assert.strictEqual(await act('edit', { msg: 1, text: 'чужое' }), 400);
+  assert.strictEqual(await act('delete', { msg: 1 }), 400);
+  assert.strictEqual(await act('edit', { msg: 1, text: 'окей' }, 'y'), 204);
+  assert.deepStrictEqual(await next(x, 'edit'), { type: 'edit', msg: 1, text: 'окей' });
+  assert.strictEqual(await act('edit', { msg: 1, text: '   ' }, 'y'), 400);
+  assert.strictEqual(await act('delete', { msg: 1 }, 'y'), 204);
+  assert.deepStrictEqual(await next(x, 'delete'), { type: 'delete', msg: 1 });
+  assert.strictEqual(await act('react', { msg: 1, emoji: '🔥', on: true }), 400); // на удалённое не реагируют
+
+  // Вошедший позже видит историю: удалённое без текста, цитата удалённого пустая, «прочитано» видит только автор.
+  const w = await join({ room: 'pub', id: 'w', name: 'Вика' });
+  const history = [];
+  while (history.length < 2) {
+    const m = await w();
+    if (m.type === 'chat') history.push(m);
+  }
+  assert.strictEqual(history[0].deleted, true);
+  assert.strictEqual(history[0].text, '');
+  assert.strictEqual(history[0].reacts, undefined);
+  assert.deepStrictEqual(history[1].reply, { id: 1, name: 'Боря', text: '' });
+  assert.strictEqual(history[1].seen, undefined);
+  assert.strictEqual(history[1].mine, false);
 });
 
 test('поиск фильмов идёт через сервер к archive.org', async (t) => {

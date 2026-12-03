@@ -136,7 +136,7 @@ test('два телефона смотрят синхронно', async (t) => {
     await iphone.waitForSelector('#chat .msg.big:has-text("🍿")'); // одни смайлики показываются крупно
     const last = iphone.locator('#chat .line').last();
     await last.locator('.addReact').click();
-    await iphone.click('#reactBar button:has-text("🔥")');
+    await iphone.click('#menu button:has-text("🔥")');
     const chip = galaxy.locator('#chat .line').last().locator('.react');
     await chip.waitFor();
     assert.strictEqual(await chip.textContent(), '🔥');
@@ -146,6 +146,39 @@ test('два телефона смотрят синхронно', async (t) => {
     await iphone.locator('#chat .line').last().locator('.react').click(); // iPhone снимает свою
     await galaxy.waitForFunction(() => document.querySelector('#chat .line:last-child .react')?.textContent === '🔥');
     assert.strictEqual(await chip.getAttribute('aria-pressed'), 'true');
+    assert.strictEqual(await iphone.locator('#chat .line').last().locator('.ava.on').count(), 1); // после перерисовки всё ещё «в сети»
+  });
+
+  await t.test('как в мессенджерах: ответ, «прочитано», изменение, удаление', async () => {
+    await galaxy.fill('#text', 'Кто главный злодей?');
+    await galaxy.click('#send');
+    const asked = iphone.locator('#chat .line', { has: iphone.locator('.text', { hasText: 'Кто главный злодей?' }) });
+    const id = await asked.getAttribute('data-id');
+    await asked.locator('.msg').click(); // нажатие на сообщение открывает меню
+    assert.ok(await iphone.isHidden('#menu [data-act=edit]')); // чужое менять нельзя
+    await iphone.click('#menu [data-act=reply]');
+    assert.match(await iphone.textContent('#composeBox'), /Ответ: Аня\s*Кто главный злодей\?/);
+    await iphone.fill('#text', 'Граф Орлок');
+    await iphone.click('#send');
+    await galaxy.locator('#chat .line').last().locator('.quote:has-text("Кто главный злодей?")').waitFor();
+    await iphone.waitForSelector('#composeBox', { state: 'hidden' });
+    await iphone.locator('#chat .line').last().locator('.tick.seen').waitFor(); // Аня видела ответ: ✓✓
+
+    const mine = galaxy.locator(`#chat .line[data-id="${id}"]`);
+    await mine.locator('.addReact').click();
+    await galaxy.click('#menu [data-act=edit]');
+    assert.strictEqual(await galaxy.inputValue('#text'), 'Кто главный злодей?');
+    await galaxy.fill('#text', 'Кто злодей?');
+    await galaxy.click('#send');
+    await iphone.locator(`#chat .line[data-id="${id}"] .meta:has-text("изм.")`).waitFor();
+    await iphone.locator('#chat .line').last().locator('.quote:has-text("Кто злодей?")').waitFor(); // цитата тоже поменялась
+
+    galaxy.once('dialog', (d) => d.accept());
+    await mine.locator('.addReact').click();
+    await galaxy.click('#menu [data-act=delete]');
+    await iphone.locator(`#chat .line[data-id="${id}"] .msg.deleted`).waitFor();
+    await iphone.locator('#chat .line').last().locator('.quote:has-text("Сообщение удалено")').waitFor();
+    assert.strictEqual(await iphone.locator(`#chat .line[data-id="${id}"] .addReact`).count(), 0);
   });
 
   await t.test('комната для двоих: третий по ссылке не попадает', async () => {

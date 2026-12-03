@@ -6,13 +6,13 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Кино">
-<meta name="theme-color" content="#0b0b10">
+<meta name="theme-color" content="#0c0a1d">
 <link rel="manifest" href="/manifest.json">
 <title>Кино вдвоём</title>
 <style>
   :root {
-    --bg: #0b0b10; --card: #16161f; --field: #1f1f2b; --line: #2b2b3a;
-    --text: #f3f3f7; --muted: #9b9bb0; --accent: #e50914; --accent2: #ff4d5a; --ok: #34d399;
+    --bg: #0c0a1d; --card: #17142e; --field: #221e3d; --line: #2f2a52;
+    --text: #f4f2ff; --muted: #a29dc4; --accent: #7c3aed; --accent2: #c084fc; --ok: #34d399;
     color-scheme: dark;
   }
   * { -webkit-tap-highlight-color: transparent; }
@@ -21,7 +21,7 @@
     padding: max(16px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom));
     font: 16px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif;
     color: var(--text);
-    background: radial-gradient(120% 480px at 50% -80px, #3a0a12, var(--bg)) no-repeat, var(--bg);
+    background: radial-gradient(120% 480px at 50% -80px, #3b1a78, var(--bg)) no-repeat, var(--bg);
   }
   h1 { font-size: 26px; font-weight: 800; letter-spacing: -.02em; margin: 8px 0 18px; }
   h1 span { background: linear-gradient(90deg, var(--accent2), var(--accent)); -webkit-background-clip: text; background-clip: text; color: transparent; }
@@ -30,7 +30,7 @@
   [hidden] { display: none !important; } /* иначе label { display: block } пересиливает hidden */
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 16px; margin: 12px 0; box-shadow: 0 10px 30px #0006; }
   input, button, select { box-sizing: border-box; max-width: 100%; font: inherit; padding: 12px 14px; border-radius: 14px; border: 1px solid transparent; background: var(--field); color: var(--text); }
-  input:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px #e5091433; }
+  input:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px #7c3aed55; }
   input[type=file] { width: 100%; color: var(--muted); }
   input[type=file]::file-selector-button { margin-right: 10px; padding: 8px 12px; border: 0; border-radius: 10px; background: #33334a; color: var(--text); font: inherit; }
   input::placeholder { color: #6f6f85; }
@@ -57,14 +57,31 @@
   .line:has(.mine) { flex-direction: row-reverse; }
   .msg.mine { background: linear-gradient(135deg, var(--accent2), var(--accent)); border-radius: 18px 18px 6px 18px; }
   .msg.big { background: none; padding: 0 4px; font-size: 40px; line-height: 1.15; }
+  .quote { display: block; width: 100%; margin: 2px 0 6px; padding: 4px 8px; text-align: left; font-size: 13px; font-weight: 400; border-radius: 8px; border-left: 3px solid var(--accent2); background: #0000002e; color: inherit; }
+  .quote b, #composeWho { display: block; color: var(--accent2); font-size: 12px; }
+  .msg.mine .quote, .msg.mine .quote b { border-color: #fff; color: #fff; }
+  .quote span, #composeText { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; opacity: .85; }
+  .meta { float: right; margin: 6px 0 -4px 10px; font-size: 11px; opacity: .7; }
+  .msg.big .meta { float: none; display: block; font-size: 11px; line-height: 1; }
+  .tick.seen { color: #a7f3d0; opacity: 1; }
+  .msg.deleted { background: transparent; border: 1px dashed var(--line); color: var(--muted); font-style: italic; }
+  .line.flash .msg { animation: flash 1.2s; }
+  @keyframes flash { 0%, 40% { box-shadow: 0 0 0 3px var(--accent2); } 100% { box-shadow: none; } }
+  #composeBox { display: flex; gap: 8px; align-items: center; margin-top: 8px; padding: 6px 6px 6px 12px; border-left: 3px solid var(--accent2); border-radius: 10px; background: var(--field); font-size: 14px; }
+  #composeBox > div { flex: 1; min-width: 0; }
+  #composeCancel { padding: 6px 10px; background: transparent; color: var(--muted); }
   .msg b { display: block; font-size: 12px; color: var(--muted); font-weight: 600; }
   .reacts { display: flex; flex-wrap: wrap; gap: 4px; }
   .reacts:not(:empty) { margin-top: 6px; }
   .react { padding: 2px 8px; font-size: 14px; font-weight: 500; border-radius: 999px; background: #0007; border: 1px solid #fff2; }
   .react[aria-pressed="true"] { border-color: #fff; background: #fff2; }
   .addReact { flex: none; width: 30px; height: 30px; padding: 0; border-radius: 50%; background: transparent; color: var(--muted); font-size: 18px; font-weight: 400; }
-  #reactBar { display: flex; gap: 2px; width: fit-content; margin: 4px 0 8px 40px; padding: 4px; border-radius: 999px; background: var(--field); border: 1px solid var(--line); box-shadow: 0 8px 24px #000a; }
-  #reactBar button, #emojis button { padding: 6px; font-size: 24px; line-height: 1; background: transparent; border-radius: 12px; }
+  #menu { width: fit-content; max-width: 100%; margin: 4px 0 8px 40px; padding: 6px; border-radius: 20px; background: var(--field); border: 1px solid var(--line); box-shadow: 0 8px 24px #000a; }
+  #menu .emo { display: flex; gap: 2px; }
+  #menu .acts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+  #menu .acts button { padding: 8px 12px; font-size: 14px; background: #ffffff10; font-weight: 500; }
+  #menu .acts .danger { color: #fca5a5; }
+  #menu .emo button, #emojis button { padding: 6px; font-size: 24px; line-height: 1; background: transparent; border-radius: 12px; }
   #emojis { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); margin-top: 8px; padding: 6px; border-radius: 16px; background: var(--field); }
   #emojiBtn { flex: none; padding: 0 12px; font-size: 20px; }
   .ava { position: relative; flex: none; width: 32px; height: 32px; border-radius: 50%; display: inline-grid; place-items: center; font-weight: 700; font-size: 14px; color: #fff; box-shadow: 0 0 0 2px var(--card); }
@@ -77,7 +94,7 @@
   .dots i:nth-child(2) { animation-delay: .2s; }
   .dots i:nth-child(3) { animation-delay: .4s; }
   @keyframes blink { 0%, 80%, 100% { opacity: .2; } 40% { opacity: 1; } }
-  @media (prefers-reduced-motion: reduce) { .dots i { animation: none; opacity: .7; } button { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .dots i, .line.flash .msg { animation: none; } button { transition: none; } }
 </style>
 </head>
 <body>
@@ -148,12 +165,24 @@
   <div id="chat" aria-live="polite" aria-label="Чат"></div>
   <p id="typing" hidden><span id="typingWho"></span><span id="typingVerb"> печатает</span><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></p>
   <div id="emojis" hidden aria-label="Смайлики"></div>
+  <div id="composeBox" hidden>
+    <div><b id="composeWho"></b><span id="composeText"></span></div>
+    <button type="button" id="composeCancel" aria-label="Отменить">✕</button>
+  </div>
   <form id="say" class="row">
     <button type="button" id="emojiBtn" class="ghost" aria-label="Смайлики" aria-expanded="false" aria-controls="emojis">😊</button>
     <input id="text" maxlength="500" autocomplete="off" placeholder="Сообщение…" aria-label="Сообщение">
     <button id="send">Отправить</button>
   </form>
-  <div id="reactBar" hidden role="toolbar" aria-label="Реакция на сообщение"></div>
+  <div id="menu" hidden role="toolbar" aria-label="Действия с сообщением">
+    <div class="emo"></div>
+    <div class="acts">
+      <button type="button" data-act="reply">↩︎ Ответить</button>
+      <button type="button" data-act="copy">Копировать</button>
+      <button type="button" data-act="edit" class="own">Изменить</button>
+      <button type="button" data-act="delete" class="own danger">Удалить</button>
+    </div>
+  </div>
   </div>
 </section>
 
@@ -206,6 +235,12 @@ function hint(show) { $('hint').hidden = !show; }
 function join(code, mode = '', title = '') {
   if (!/^[a-z0-9-]{1,32}$/.test(code || '')) return showJoinMsg('Ссылка-приглашение неверная. Попросите прислать её ещё раз.');
   room = code;
+  msgs.clear();
+  const menu = $('menu');
+  menu.hidden = true;
+  $('chat').replaceChildren();
+  $('say').after(menu); // меню могло стоять внутри чата
+  lastOther = seenSent = 0;
   const name = $('name').value.trim();
   localStorage.setItem('name', name);
   clearInterval(roomsTimer);
@@ -242,7 +277,19 @@ function onMessage(m) {
   if (m.type === 'full') return roomFull();
   if (m.type === 'viewers') return showPeople(m);
   if (m.type === 'typing') return showTyping(m.from, m.name, true);
-  if (m.type === 'react') return setReaction(m);
+  if (m.type === 'react') return changeMsg(m.msg, (x) => { x.reacts = m.reacts; });
+  if (m.type === 'seen') {
+    for (const x of msgs.values()) if (x.mine && x.id <= m.upTo && !x.seen) changeMsg(x.id, (y) => { y.seen = true; });
+    return;
+  }
+  if (m.type === 'edit') {
+    changeMsg(m.msg, (x) => { x.text = m.text; x.edited = true; });
+    return changeQuotes(m.msg, m.text);
+  }
+  if (m.type === 'delete') {
+    changeMsg(m.msg, (x) => { x.deleted = true; x.text = ''; x.reacts = undefined; });
+    return changeQuotes(m.msg, '');
+  }
   if (m.type === 'chat') {
     showTyping(m.from, m.name, false);
     return addChat(m);
@@ -328,89 +375,166 @@ function showPeople(m) {
   paintOnline();
 }
 
+// Чат как в мессенджерах. Сообщения храним здесь (id -> событие с сервера) и при любом изменении перерисовываем строку целиком.
+const msgs = new Map();
+const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥']; // такие же принимает сервер
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text; // только textContent: чужой текст не должен выполниться как HTML
+  return e;
+};
+const onlyEmoji = (t) => /^[\p{Extended_Pictographic}\p{Emoji_Component}‍️\s]{1,12}$/u.test(t) && !/^[\d#*\s]+$/.test(t);
+
 function addChat(m) {
-  const line = document.createElement('div');
-  line.className = 'line';
-  const p = document.createElement('p');
-  p.className = m.mine ? 'msg mine' : 'msg';
+  msgs.set(m.id, m);
+  const line = el('div', 'line');
+  line.dataset.id = m.id;
+  const p = el('div', m.mine ? 'msg mine' : 'msg');
   if (!m.mine) {
     line.append(avatar(m.from, m.name));
-    const who = document.createElement('b');
-    who.textContent = m.name;
-    p.append(who);
+    p.append(el('b', '', m.name));
   }
-  const text = document.createElement('span');
-  text.className = 'text';
-  text.textContent = m.text; // только textContent: чужое сообщение не должно выполниться как HTML
-  if (/^[\p{Extended_Pictographic}\p{Emoji_Component}\u200d\ufe0f\s]{1,12}$/u.test(m.text) && !/^[\d#*\s]+$/.test(m.text)) p.classList.add('big'); // одни смайлики — крупно
-  const reacts = document.createElement('span');
-  reacts.className = 'reacts';
-  p.append(text, reacts);
-  const add = document.createElement('button');
-  add.type = 'button';
-  add.className = 'addReact';
-  add.textContent = '☺';
-  add.setAttribute('aria-label', 'Поставить реакцию');
-  line.dataset.id = m.id;
-  line.append(p, add);
+  if (m.reply) {
+    const q = el('button', 'quote');
+    q.type = 'button';
+    q.dataset.goto = m.reply.id;
+    q.append(el('b', '', m.reply.name), el('span', '', m.reply.text || 'Сообщение удалено'));
+    p.append(q);
+  }
+  if (m.deleted) {
+    p.classList.add('deleted');
+    p.append(el('span', 'text', 'Сообщение удалено'));
+  } else {
+    if (onlyEmoji(m.text) && !m.reply) p.classList.add('big'); // одни смайлики — крупно
+    p.append(el('span', 'text', m.text));
+  }
+  const time = new Date(m.at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  const meta = el('span', 'meta', (m.edited && !m.deleted ? 'изм. ' : '') + time);
+  if (m.mine && !m.deleted) {
+    const tick = el('span', m.seen ? 'tick seen' : 'tick', m.seen ? ' ✓✓' : ' ✓');
+    tick.title = m.seen ? 'Прочитано' : 'Отправлено';
+    meta.append(tick);
+  }
+  const reacts = el('span', 'reacts');
+  for (const r of m.reacts || []) {
+    const b = el('button', 'react', r.n > 1 ? `${r.emoji} ${r.n}` : r.emoji);
+    b.type = 'button';
+    b.dataset.emoji = r.emoji;
+    b.setAttribute('aria-pressed', r.mine);
+    reacts.append(b);
+  }
+  p.append(meta, reacts);
+  line.append(p);
+  if (!m.deleted) {
+    const more = el('button', 'addReact', '☺');
+    more.type = 'button';
+    more.setAttribute('aria-label', 'Реакция, ответ и другое');
+    line.append(more);
+  }
+  const old = document.querySelector(`#chat .line[data-id="${m.id}"]`);
+  if (old) {
+    old.replaceWith(line); // изменили сообщение или переподключились и сервер прислал историю заново
+    return paintOnline();
+  }
   $('chat').append(line);
   paintOnline();
   $('chat').scrollTop = $('chat').scrollHeight; // прокручиваем только чат, не страницу с видео
+  if (!m.mine) markSeen(m.id);
 }
 
-// Реакции: нажали на сообщение или ☺ — под ним панель смайликов; нажали ещё раз на свою реакцию — сняли.
-const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥']; // такие же принимает сервер
-const reactions = new Map(); // id сообщения -> Map(смайлик -> Set(pid))
-const myReacts = new Set();  // `${id} ${смайлик}` — что поставил я
-$('reactBar').append(...REACTIONS.map((e) => {
-  const b = document.createElement('button');
+function changeMsg(id, change) {
+  const m = msgs.get(id);
+  if (!m) return;
+  change(m);
+  addChat(m);
+}
+
+// Цитаты в ответах меняются вместе с исходным сообщением.
+function changeQuotes(id, text) {
+  for (const m of msgs.values()) if (m.reply?.id === id) changeMsg(m.id, (x) => { x.reply.text = text.slice(0, 100); });
+}
+
+// Прочитано: сообщаем, когда чат реально на экране.
+let lastOther = 0;
+let seenSent = 0;
+function markSeen(id = lastOther) {
+  lastOther = Math.max(lastOther, id);
+  if (document.visibilityState !== 'visible' || lastOther <= seenSent) return;
+  seenSent = lastOther;
+  fetch(`/seen?room=${room}&id=${me}`, { method: 'POST', body: JSON.stringify({ msg: lastOther }) }).catch(() => {});
+}
+document.addEventListener('visibilitychange', () => markSeen());
+
+// Меню сообщения: реакции и действия. Открывается по нажатию на сообщение или ☺.
+$('menu').querySelector('.emo').append(...REACTIONS.map((e) => {
+  const b = el('button', '', e);
   b.type = 'button';
-  b.textContent = e;
   b.dataset.emoji = e;
   return b;
 }));
+const menuMsg = () => msgs.get(+$('menu').dataset.id);
 
 function toggleReaction(id, emoji) {
-  $('reactBar').hidden = true;
-  post('react', { msg: id, emoji, on: !myReacts.has(`${id} ${emoji}`) });
-}
-
-function setReaction(m) {
-  if (m.mine) m.on ? myReacts.add(`${m.msg} ${m.emoji}`) : myReacts.delete(`${m.msg} ${m.emoji}`);
-  const byEmoji = reactions.get(m.msg) || new Map();
-  reactions.set(m.msg, byEmoji);
-  const who = byEmoji.get(m.emoji) || new Set();
-  m.on ? who.add(m.from) : who.delete(m.from);
-  who.size ? byEmoji.set(m.emoji, who) : byEmoji.delete(m.emoji);
-  const box = document.querySelector(`#chat .line[data-id="${m.msg}"] .reacts`);
-  if (!box) return; // сообщение было до нашего входа
-  box.replaceChildren(...[...byEmoji].map(([e, set]) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'react';
-    b.dataset.emoji = e;
-    const pressed = myReacts.has(`${m.msg} ${e}`);
-    b.setAttribute('aria-pressed', pressed);
-    b.textContent = set.size > 1 ? `${e} ${set.size}` : e;
-    return b;
-  }));
+  $('menu').hidden = true;
+  const mine = msgs.get(id)?.reacts?.find((r) => r.emoji === emoji)?.mine;
+  post('react', { msg: id, emoji, on: !mine });
 }
 
 $('chat').onclick = (e) => {
+  const quote = e.target.closest('.quote');
+  if (quote) { // к исходному сообщению
+    const to = document.querySelector(`#chat .line[data-id="${quote.dataset.goto}"]`);
+    if (!to) return;
+    to.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    to.classList.remove('flash');
+    void to.offsetWidth; // перезапуск анимации подсветки
+    to.classList.add('flash');
+    return;
+  }
   const line = e.target.closest('.line');
-  if (!line) return;
+  if (!line || !e.target.closest('.line > *') || e.target.closest('#menu')) return;
   const chip = e.target.closest('.react');
   if (chip) return toggleReaction(+line.dataset.id, chip.dataset.emoji);
-  const bar = $('reactBar');
-  const same = !bar.hidden && bar.dataset.id === line.dataset.id;
-  bar.dataset.id = line.dataset.id;
-  line.after(bar);
-  bar.hidden = same;
-  if (!same) bar.firstElementChild.focus({ preventScroll: true });
+  const m = msgs.get(+line.dataset.id);
+  if (!m || m.deleted) return;
+  const menu = $('menu');
+  const same = !menu.hidden && menu.dataset.id === line.dataset.id;
+  menu.dataset.id = line.dataset.id;
+  for (const b of menu.querySelectorAll('.own')) b.hidden = !m.mine;
+  menu.querySelector('[data-act=copy]').hidden = !navigator.clipboard;
+  line.after(menu);
+  menu.hidden = same;
+  if (!same) menu.querySelector('button').focus({ preventScroll: true });
 };
-$('reactBar').onclick = (e) => {
+
+$('menu').onclick = (e) => {
   const b = e.target.closest('button');
-  if (b) toggleReaction(+$('reactBar').dataset.id, b.dataset.emoji);
+  const m = menuMsg();
+  if (!b || !m) return;
+  if (b.dataset.emoji) return toggleReaction(m.id, b.dataset.emoji);
+  $('menu').hidden = true;
+  const act = b.dataset.act;
+  if (act === 'reply') compose('reply', m);
+  if (act === 'edit') compose('edit', m);
+  if (act === 'copy') navigator.clipboard.writeText(m.text).catch(() => {});
+  if (act === 'delete' && confirm('Удалить сообщение у всех?')) post('delete', { msg: m.id });
+};
+
+// Ответ или редактирование: над полем ввода видно, что именно делаем; ✕ отменяет.
+let composing = null; // { mode: 'reply' | 'edit', m }
+function compose(mode, m) {
+  composing = mode && { mode, m };
+  $('composeBox').hidden = !mode;
+  if (!mode) return;
+  $('composeWho').textContent = mode === 'reply' ? `Ответ: ${m.name}` : 'Редактирование';
+  $('composeText').textContent = m.text;
+  if (mode === 'edit') $('text').value = m.text;
+  $('text').focus();
+}
+$('composeCancel').onclick = () => {
+  if (composing?.mode === 'edit') $('text').value = '';
+  compose(null);
 };
 
 // Смайлики в сообщение: вставляются туда, где курсор.
@@ -456,7 +580,15 @@ $('text').addEventListener('input', () => {
 $('say').onsubmit = (e) => {
   e.preventDefault();
   const text = $('text').value.trim();
-  if (text) post('chat', { text }).then((ok) => { if (ok) $('text').value = ''; });
+  if (!text) return;
+  const c = composing;
+  const send = c?.mode === 'edit' ? post('edit', { msg: c.m.id, text })
+    : post('chat', c ? { text, reply: c.m.id } : { text });
+  send.then((ok) => {
+    if (!ok) return;
+    $('text').value = '';
+    if (composing === c) compose(null);
+  });
   typingSentAt = 0;
 };
 
