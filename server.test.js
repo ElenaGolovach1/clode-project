@@ -61,4 +61,20 @@ test('синхронизация: второй получает действие
   });
   assert.strictEqual(status, 204);
   assert.strictEqual((await c()).url, url);
+
+  // Чат: доходит всем в комнате, отправитель видит своё сообщение как «моё».
+  const chat = (text, room = 'r1') =>
+    fetch(`${base}/chat?room=${room}&id=c`, { method: 'POST', body: JSON.stringify({ text }) });
+  const nextChat = async (next) => {
+    for (;;) {
+      const m = await next();
+      if (m.type === 'chat') return m;
+    }
+  };
+  assert.strictEqual((await chat('  привет  ')).status, 204);
+  assert.deepStrictEqual(await nextChat(b), { type: 'chat', text: 'привет', mine: false });
+  assert.deepStrictEqual(await nextChat(c), { type: 'chat', text: 'привет', mine: true });
+  assert.strictEqual((await chat('   ')).status, 400);
+  assert.strictEqual((await chat('я'.repeat(501))).status, 400);
+  assert.strictEqual((await chat('привет', 'nobody-here')).status, 400);
 });

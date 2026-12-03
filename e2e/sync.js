@@ -99,6 +99,17 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.strictEqual((await state(galaxy)).paused, true);
   });
 
+  await t.test('чат: сообщение видят оба, HTML в нём не выполняется', async () => {
+    const evil = '<img src=x onerror="window.pwned=1">привет';
+    await galaxy.fill('#text', evil);
+    await galaxy.click('#say button');
+    await iphone.waitForSelector('#chat .msg');
+    assert.strictEqual(await iphone.textContent('#chat .msg'), evil);
+    assert.strictEqual(await iphone.evaluate(() => window.pwned), undefined);
+    await galaxy.waitForSelector('#chat .msg.mine');
+    assert.strictEqual(await galaxy.inputValue('#text'), ''); // поле очистилось после отправки
+  });
+
   await t.test('ссылка не на видео: показывается подсказка', async () => {
     await galaxy.fill('#url', `${media}/nope.mp4`);
     await galaxy.click('#load');

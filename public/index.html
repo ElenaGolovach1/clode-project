@@ -20,6 +20,9 @@
   video { display: block; width: 100%; max-height: 70vh; margin-top: 16px; background: #000; border-radius: 8px; }
   #status { color: #8f8; font-size: 14px; }
   #hint { color: #fc6; }
+  #chat { max-height: 30vh; overflow-y: auto; margin-top: 12px; }
+  .msg { width: fit-content; max-width: 80%; margin: 4px 0; padding: 6px 10px; border-radius: 12px; background: #2a2a2a; overflow-wrap: anywhere; }
+  .msg.mine { margin-left: auto; background: #6b1015; }
 </style>
 </head>
 <body>
@@ -42,6 +45,12 @@
 
   <video id="v" controls playsinline></video>
   <p id="hint" hidden>Нажмите ▶, чтобы смотреть вместе</p>
+
+  <div id="chat" aria-live="polite" aria-label="Чат"></div>
+  <form id="say" class="row">
+    <input id="text" maxlength="500" autocomplete="off" placeholder="Сообщение…" aria-label="Сообщение">
+    <button>Отправить</button>
+  </form>
 </section>
 
 <script>
@@ -73,6 +82,7 @@ function join() {
 
 function onMessage(m) {
   if (m.type === 'viewers') return status(m.n > 1 ? `Вы вместе: ${m.n} в комнате` : 'Ждём второго зрителя…');
+  if (m.type === 'chat') return addChat(m);
   if (m.url && m.url !== sharedUrl) {
     sharedUrl = m.url;
     $('url').value = m.url;
@@ -103,16 +113,33 @@ function report() {
   // Совпадает с общим состоянием: это наш же sync(), второму слать нечего.
   if (shared && shared.playing === playing && Math.abs(expectedTime() - v.currentTime) < 1) return;
   shared = { playing, time: v.currentTime, at: Date.now() };
-  post({ playing, time: v.currentTime });
+  post('state', { playing, time: v.currentTime });
 }
 
-function post(state) {
-  fetch(`/state?room=${room}&id=${me}`, {
+function post(path, data) {
+  return fetch(`/${path}?room=${room}&id=${me}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(state),
-  }).then((r) => { if (!r.ok) status('Сервер не принял действие'); }, () => status('Нет связи с сервером'));
+    body: JSON.stringify(data),
+  }).then(
+    (r) => { if (!r.ok) status('Сервер не принял действие'); return r.ok; },
+    () => { status('Нет связи с сервером'); return false; },
+  );
 }
+
+function addChat(m) {
+  const p = document.createElement('p');
+  p.className = m.mine ? 'msg mine' : 'msg';
+  p.textContent = m.text; // только textContent: чужое сообщение не должно выполниться как HTML
+  $('chat').append(p);
+  $('chat').scrollTop = $('chat').scrollHeight; // прокручиваем только чат, не страницу с видео
+}
+
+$('say').onsubmit = (e) => {
+  e.preventDefault();
+  const text = $('text').value.trim();
+  if (text) post('chat', { text }).then((ok) => { if (ok) $('text').value = ''; });
+};
 
 // Общее состояние уже «играет» (например, iPhone не дал запуститься сам): догоняем, а не рассылаем свою отстающую позицию.
 v.addEventListener('play', () => (shared && shared.playing ? sync() : report()));
@@ -127,7 +154,7 @@ $('load').onclick = () => {
   sharedUrl = url;
   v.src = url;
   shared = { playing: false, time: 0, at: Date.now() };
-  post({ playing: false, time: 0, url });
+  post('state', { playing: false, time: 0, url });
 };
 
 $('file').onchange = () => {

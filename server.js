@@ -43,6 +43,13 @@ function parseState(body, prev) {
   return { playing: s.playing, time: s.time, url, at: Date.now() };
 }
 
+function parseChat(body) {
+  let m;
+  try { m = JSON.parse(body); } catch { return null; }
+  const text = m && typeof m.text === 'string' ? m.text.trim() : '';
+  return text && text.length <= 500 ? text : null;
+}
+
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://localhost');
 
@@ -78,7 +85,7 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (req.method === 'POST' && u.pathname === '/state') {
+  if (req.method === 'POST' && (u.pathname === '/state' || u.pathname === '/chat')) {
     let body = '';
     req.setEncoding('utf8'); // иначе буква, разрезанная между кусками, портится
     req.on('data', (c) => {
@@ -87,7 +94,17 @@ const server = http.createServer((req, res) => {
     });
     req.on('end', () => {
       const r = rooms.get(name);
-      const s = r && parseState(body, r.state);
+      if (!r) return res.writeHead(400).end();
+
+      if (u.pathname === '/chat') {
+        const text = parseChat(body);
+        if (!text) return res.writeHead(400).end();
+        // shortcut: история чата не хранится, вошедший позже не видит старые сообщения; хранить последние N в комнате, если понадобится.
+        for (const c of r.clients) send(c, { type: 'chat', text, mine: c.id === id });
+        return res.writeHead(204).end();
+      }
+
+      const s = parseState(body, r.state);
       if (!s) return res.writeHead(400).end();
       r.state = s;
       const msg = snapshot(s);
