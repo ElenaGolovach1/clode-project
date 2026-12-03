@@ -76,8 +76,8 @@ test('синхронизация: второй получает действие
     }
   };
   assert.strictEqual((await chat('  привет  ')).status, 204);
-  assert.deepStrictEqual(await nextChat(b), { type: 'chat', text: 'привет', mine: false, from: pid('c'), name: 'Гость' });
-  assert.deepStrictEqual(await nextChat(c), { type: 'chat', text: 'привет', mine: true, from: pid('c'), name: 'Гость' });
+  assert.deepStrictEqual(await nextChat(b), { type: 'chat', id: 1, text: 'привет', mine: false, from: pid('c'), name: 'Гость' });
+  assert.deepStrictEqual(await nextChat(c), { type: 'chat', id: 1, text: 'привет', mine: true, from: pid('c'), name: 'Гость' });
   assert.strictEqual((await chat('   ')).status, 400);
   assert.strictEqual((await chat('я'.repeat(501))).status, 400);
   assert.strictEqual((await chat('привет', 'nobody-here')).status, 400);
@@ -121,6 +121,18 @@ test('открытые комнаты, имена и «печатает»', asyn
   for (let m = await x(); m.type !== 'chat'; m = await x()) seen.push(m.type);
   assert.ok(!seen.includes('typing'), seen.join(','));
   assert.strictEqual((await fetch(`${base}/typing?room=pub&id=z`, { method: 'POST' })).status, 400);
+
+  // Реакции: доходят всем, включая поставившего; чужой смайлик, несуществующее сообщение и посторонний — 400.
+  const react = (body, id = 'x') => fetch(`${base}/react?room=pub&id=${id}`, { method: 'POST', body: JSON.stringify(body) });
+  assert.strictEqual((await react({ msg: 1, emoji: '🔥', on: true })).status, 204);
+  const nextReact = async (next) => { for (;;) { const m = await next(); if (m.type === 'react') return m; } };
+  const want = { type: 'react', msg: 1, emoji: '🔥', on: true, from: pid('x') };
+  assert.deepStrictEqual(await nextReact(y), { ...want, mine: false });
+  assert.deepStrictEqual(await nextReact(x), { ...want, mine: true });
+  assert.strictEqual((await react({ msg: 1, emoji: '<b>', on: true })).status, 400);
+  assert.strictEqual((await react({ msg: 2, emoji: '🔥', on: true })).status, 400);
+  assert.strictEqual((await react({ msg: 1, emoji: '🔥', on: 1 })).status, 400);
+  assert.strictEqual((await react({ msg: 1, emoji: '🔥', on: true }, 'z')).status, 400);
 });
 
 test('поиск фильмов идёт через сервер к archive.org', async (t) => {

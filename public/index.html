@@ -6,78 +6,121 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Кино">
-<meta name="theme-color" content="#111111">
+<meta name="theme-color" content="#0b0b10">
 <link rel="manifest" href="/manifest.json">
 <title>Кино вдвоём</title>
 <style>
-  body { margin: 0; padding: max(12px, env(safe-area-inset-top)) 12px 24px; font: 16px system-ui, sans-serif; background: #111; color: #eee; }
-  h1 { font-size: 22px; margin: 8px 0 16px; }
-  label { display: block; margin-top: 12px; color: #bbb; font-size: 14px; }
+  :root {
+    --bg: #0b0b10; --card: #16161f; --field: #1f1f2b; --line: #2b2b3a;
+    --text: #f3f3f7; --muted: #9b9bb0; --accent: #e50914; --accent2: #ff4d5a; --ok: #34d399;
+    color-scheme: dark;
+  }
+  * { -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0 auto; max-width: 560px;
+    padding: max(16px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom));
+    font: 16px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif;
+    color: var(--text);
+    background: radial-gradient(120% 480px at 50% -80px, #3a0a12, var(--bg)) no-repeat, var(--bg);
+  }
+  h1 { font-size: 26px; font-weight: 800; letter-spacing: -.02em; margin: 8px 0 18px; }
+  h1 span { background: linear-gradient(90deg, var(--accent2), var(--accent)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  h2 { font-size: 17px; font-weight: 700; margin: 0 0 6px; }
+  label { display: block; margin-top: 12px; color: var(--muted); font-size: 14px; }
   [hidden] { display: none !important; } /* иначе label { display: block } пересиливает hidden */
-  input, button, select { box-sizing: border-box; max-width: 100%; font: inherit; padding: 10px 12px; border-radius: 8px; border: 1px solid #444; background: #222; color: #eee; }
-  button { background: #e50914; border: 0; color: #fff; }
-  .row { display: flex; gap: 8px; margin: 6px 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 16px; margin: 12px 0; box-shadow: 0 10px 30px #0006; }
+  input, button, select { box-sizing: border-box; max-width: 100%; font: inherit; padding: 12px 14px; border-radius: 14px; border: 1px solid transparent; background: var(--field); color: var(--text); }
+  input:focus, select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px #e5091433; }
+  input[type=file] { width: 100%; color: var(--muted); }
+  input[type=file]::file-selector-button { margin-right: 10px; padding: 8px 12px; border: 0; border-radius: 10px; background: #33334a; color: var(--text); font: inherit; }
+  input::placeholder { color: #6f6f85; }
+  button { background: linear-gradient(135deg, var(--accent2), var(--accent)); color: #fff; font-weight: 600; border: 0; cursor: pointer; transition: transform .1s, filter .2s; }
+  button:active { transform: scale(.96); }
+  button:focus-visible { outline: 3px solid #fff8; outline-offset: 2px; }
+  button.ghost { background: var(--field); font-weight: 400; }
+  .row { display: flex; gap: 8px; margin: 8px 0 0; }
   .row input { flex: 1; min-width: 0; }
-  video { display: block; width: 100%; max-height: 70vh; margin-top: 16px; background: #000; border-radius: 8px; }
-  #status { color: #8f8; font-size: 14px; }
-  #hint { color: #fc6; }
-  #chat { max-height: 30vh; overflow-y: auto; margin-top: 12px; }
-  .msg { width: fit-content; max-width: 80%; margin: 4px 0; padding: 6px 10px; border-radius: 12px; background: #2a2a2a; overflow-wrap: anywhere; }
-  .msg.mine { margin-left: auto; background: #6b1015; }
-  .pick { display: block; width: 100%; margin-top: 6px; text-align: left; background: #33465a; }
-  h2 { font-size: 17px; margin: 20px 0 4px; }
+  video { display: block; width: 100%; max-height: 70vh; margin-top: 12px; background: #000; border-radius: 16px; box-shadow: 0 12px 40px #000a; }
+  #status { color: var(--ok); font-size: 14px; font-weight: 600; margin: 0 0 10px; }
+  #status::before { content: "● "; }
+  #hint { color: #fbbf24; text-align: center; }
+  .pick { display: block; width: 100%; margin-top: 8px; text-align: left; background: var(--field); border: 1px solid var(--line); font-weight: 500; }
   label select { display: block; margin-top: 4px; }
-  .note { color: #999; font-size: 14px; margin: 4px 0; }
+  .note { color: var(--muted); font-size: 14px; margin: 4px 0 8px; }
   video:not([src]) { display: none; } /* пустой плеер показывает значок «сломанного» видео */
-  #name { width: 100%; }
-  #joinMsg { color: #fc6; }
-  .line { display: flex; gap: 8px; align-items: flex-end; }
-  .msg b { display: block; font-size: 13px; color: #aaa; }
-  .ava { position: relative; flex: none; width: 32px; height: 32px; border-radius: 50%; display: inline-grid; place-items: center; font-weight: 700; color: #fff; }
-  .ava i { position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%; background: #666; border: 2px solid #111; }
-  .ava.on i { background: #3c3; } /* зелёная точка — в сети */
-  #people { display: flex; flex-wrap: wrap; gap: 12px; margin: 6px 0; font-size: 14px; color: #bbb; }
-  .person { display: flex; align-items: center; gap: 6px; }
-  #typing { color: #aaa; font-size: 14px; margin: 4px 0; }
-  .dots i { display: inline-block; width: 5px; height: 5px; margin-left: 3px; border-radius: 50%; background: #aaa; animation: blink 1.2s infinite; }
+  #name { width: 100%; margin-top: 6px; }
+  #joinMsg { color: #fbbf24; }
+  #share { width: 100%; }
+  #chat { max-height: 36vh; overflow-y: auto; margin: 8px -4px 0; padding: 0 4px; }
+  .line { display: flex; gap: 8px; align-items: flex-end; margin: 6px 0; }
+  .msg { width: fit-content; max-width: 78%; margin: 0; padding: 8px 12px; border-radius: 18px 18px 18px 6px; background: #262633; overflow-wrap: anywhere; }
+  .line:has(.mine) { flex-direction: row-reverse; }
+  .msg.mine { background: linear-gradient(135deg, var(--accent2), var(--accent)); border-radius: 18px 18px 6px 18px; }
+  .msg.big { background: none; padding: 0 4px; font-size: 40px; line-height: 1.15; }
+  .msg b { display: block; font-size: 12px; color: var(--muted); font-weight: 600; }
+  .reacts { display: flex; flex-wrap: wrap; gap: 4px; }
+  .reacts:not(:empty) { margin-top: 6px; }
+  .react { padding: 2px 8px; font-size: 14px; font-weight: 500; border-radius: 999px; background: #0007; border: 1px solid #fff2; }
+  .react[aria-pressed="true"] { border-color: #fff; background: #fff2; }
+  .addReact { flex: none; width: 30px; height: 30px; padding: 0; border-radius: 50%; background: transparent; color: var(--muted); font-size: 18px; font-weight: 400; }
+  #reactBar { display: flex; gap: 2px; width: fit-content; margin: 4px 0 8px 40px; padding: 4px; border-radius: 999px; background: var(--field); border: 1px solid var(--line); box-shadow: 0 8px 24px #000a; }
+  #reactBar button, #emojis button { padding: 6px; font-size: 24px; line-height: 1; background: transparent; border-radius: 12px; }
+  #emojis { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); margin-top: 8px; padding: 6px; border-radius: 16px; background: var(--field); }
+  #emojiBtn { flex: none; padding: 0 12px; font-size: 20px; }
+  .ava { position: relative; flex: none; width: 32px; height: 32px; border-radius: 50%; display: inline-grid; place-items: center; font-weight: 700; font-size: 14px; color: #fff; box-shadow: 0 0 0 2px var(--card); }
+  .ava i { position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%; background: #5b5b6e; border: 2px solid var(--card); }
+  .ava.on i { background: var(--ok); } /* зелёная точка — в сети */
+  #people { display: flex; flex-wrap: wrap; gap: 12px; margin: 6px 0; font-size: 14px; color: var(--muted); }
+  .person { display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; border-radius: 999px; background: var(--field); }
+  #typing { color: var(--muted); font-size: 14px; margin: 6px 0 0; }
+  .dots i { display: inline-block; width: 5px; height: 5px; margin-left: 3px; border-radius: 50%; background: var(--muted); animation: blink 1.2s infinite; }
   .dots i:nth-child(2) { animation-delay: .2s; }
   .dots i:nth-child(3) { animation-delay: .4s; }
   @keyframes blink { 0%, 80%, 100% { opacity: .2; } 40% { opacity: 1; } }
-  @media (prefers-reduced-motion: reduce) { .dots i { animation: none; opacity: .7; } }
+  @media (prefers-reduced-motion: reduce) { .dots i { animation: none; opacity: .7; } button { transition: none; } }
 </style>
 </head>
 <body>
-<h1>Кино вдвоём</h1>
+<h1>🎬 <span>Кино вдвоём</span></h1>
 
 <section id="join">
-  <label for="name">Ваше имя в чате</label>
-  <input id="name" maxlength="24" autocomplete="nickname" placeholder="Например: Аня">
-  <p id="joinMsg" role="alert" hidden></p>
+  <div class="card">
+    <label for="name" style="margin:0">Ваше имя в чате</label>
+    <input id="name" maxlength="24" autocomplete="nickname" placeholder="Например: Аня">
+    <p id="joinMsg" role="alert" hidden></p>
+  </div>
 
-  <div id="invited" hidden>
-    <h2>Вас пригласили посмотреть фильм</h2>
-    <button id="go">Войти в комнату</button>
+  <div id="invited" class="card" hidden>
+    <h2>Вас пригласили посмотреть фильм 🍿</h2>
+    <button id="go" style="width:100%">Войти в комнату</button>
   </div>
 
   <div id="create">
-    <h2>Комната для двоих</h2>
-    <p class="note">Зайти можно только по вашей ссылке-приглашению, третьего не пустит.</p>
-    <button id="newPrivate">Создать и пригласить</button>
-
-    <h2>Открытая комната</h2>
-    <p class="note">Видна всем на этой странице, зайти может любой.</p>
-    <div class="row"><input id="title" maxlength="40" placeholder="Название, например: Ужасы в пятницу" aria-label="Название открытой комнаты"><button id="newPublic">Открыть</button></div>
-
-    <h2>Открытые комнаты сейчас</h2>
-    <div id="publicRooms" class="note">Загрузка…</div>
+    <div class="card">
+      <h2>👫 Комната для двоих</h2>
+      <p class="note">Зайти можно только по вашей ссылке-приглашению, третьего не пустит.</p>
+      <button id="newPrivate" style="width:100%">Создать и пригласить</button>
+    </div>
+    <div class="card">
+      <h2>🌍 Открытая комната</h2>
+      <p class="note">Видна всем на этой странице, зайти может любой.</p>
+      <div class="row"><input id="title" maxlength="40" placeholder="Название, например: Ужасы в пятницу" aria-label="Название открытой комнаты"><button id="newPublic">Открыть</button></div>
+    </div>
+    <div class="card">
+      <h2>Открытые комнаты сейчас</h2>
+      <div id="publicRooms" class="note">Загрузка…</div>
+    </div>
   </div>
 </section>
 
 <section id="watch" hidden>
+  <div class="card">
   <p id="status" role="status"></p>
   <button id="share">Пригласить второго</button>
+  </div>
 
-  <h2>Найти фильм</h2>
+  <div class="card">
+  <h2>🔎 Найти фильм</h2>
   <form id="find" class="row">
     <input id="q" maxlength="100" autocomplete="off" placeholder="Например: nosferatu" aria-label="Название фильма">
     <button>Найти</button>
@@ -90,6 +133,7 @@
 
   <label for="file">или файл с телефона (у второго должен быть тот же файл)</label>
   <input id="file" type="file" accept="video/*,.mp4,.m4v,.mov,.webm">
+  </div>
 
   <video id="v" controls playsinline></video>
   <div class="row">
@@ -98,14 +142,19 @@
   </div>
   <p id="hint" hidden>Нажмите ▶, чтобы смотреть вместе</p>
 
-  <h2>Чат</h2>
+  <div class="card">
+  <h2>💬 Чат</h2>
   <div id="people" aria-label="Кто в комнате"></div>
   <div id="chat" aria-live="polite" aria-label="Чат"></div>
   <p id="typing" hidden><span id="typingWho"></span><span id="typingVerb"> печатает</span><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></p>
+  <div id="emojis" hidden aria-label="Смайлики"></div>
   <form id="say" class="row">
+    <button type="button" id="emojiBtn" class="ghost" aria-label="Смайлики" aria-expanded="false" aria-controls="emojis">😊</button>
     <input id="text" maxlength="500" autocomplete="off" placeholder="Сообщение…" aria-label="Сообщение">
-    <button>Отправить</button>
+    <button id="send">Отправить</button>
   </form>
+  <div id="reactBar" hidden role="toolbar" aria-label="Реакция на сообщение"></div>
+  </div>
 </section>
 
 <script>
@@ -193,6 +242,7 @@ function onMessage(m) {
   if (m.type === 'full') return roomFull();
   if (m.type === 'viewers') return showPeople(m);
   if (m.type === 'typing') return showTyping(m.from, m.name, true);
+  if (m.type === 'react') return setReaction(m);
   if (m.type === 'chat') {
     showTyping(m.from, m.name, false);
     return addChat(m);
@@ -292,12 +342,97 @@ function addChat(m) {
   const text = document.createElement('span');
   text.className = 'text';
   text.textContent = m.text; // только textContent: чужое сообщение не должно выполниться как HTML
-  p.append(text);
-  line.append(p);
+  if (/^[\p{Extended_Pictographic}\p{Emoji_Component}\u200d\ufe0f\s]{1,12}$/u.test(m.text) && !/^[\d#*\s]+$/.test(m.text)) p.classList.add('big'); // одни смайлики — крупно
+  const reacts = document.createElement('span');
+  reacts.className = 'reacts';
+  p.append(text, reacts);
+  const add = document.createElement('button');
+  add.type = 'button';
+  add.className = 'addReact';
+  add.textContent = '☺';
+  add.setAttribute('aria-label', 'Поставить реакцию');
+  line.dataset.id = m.id;
+  line.append(p, add);
   $('chat').append(line);
   paintOnline();
   $('chat').scrollTop = $('chat').scrollHeight; // прокручиваем только чат, не страницу с видео
 }
+
+// Реакции: нажали на сообщение или ☺ — под ним панель смайликов; нажали ещё раз на свою реакцию — сняли.
+const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥']; // такие же принимает сервер
+const reactions = new Map(); // id сообщения -> Map(смайлик -> Set(pid))
+const myReacts = new Set();  // `${id} ${смайлик}` — что поставил я
+$('reactBar').append(...REACTIONS.map((e) => {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = e;
+  b.dataset.emoji = e;
+  return b;
+}));
+
+function toggleReaction(id, emoji) {
+  $('reactBar').hidden = true;
+  post('react', { msg: id, emoji, on: !myReacts.has(`${id} ${emoji}`) });
+}
+
+function setReaction(m) {
+  if (m.mine) m.on ? myReacts.add(`${m.msg} ${m.emoji}`) : myReacts.delete(`${m.msg} ${m.emoji}`);
+  const byEmoji = reactions.get(m.msg) || new Map();
+  reactions.set(m.msg, byEmoji);
+  const who = byEmoji.get(m.emoji) || new Set();
+  m.on ? who.add(m.from) : who.delete(m.from);
+  who.size ? byEmoji.set(m.emoji, who) : byEmoji.delete(m.emoji);
+  const box = document.querySelector(`#chat .line[data-id="${m.msg}"] .reacts`);
+  if (!box) return; // сообщение было до нашего входа
+  box.replaceChildren(...[...byEmoji].map(([e, set]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'react';
+    b.dataset.emoji = e;
+    const pressed = myReacts.has(`${m.msg} ${e}`);
+    b.setAttribute('aria-pressed', pressed);
+    b.textContent = set.size > 1 ? `${e} ${set.size}` : e;
+    return b;
+  }));
+}
+
+$('chat').onclick = (e) => {
+  const line = e.target.closest('.line');
+  if (!line) return;
+  const chip = e.target.closest('.react');
+  if (chip) return toggleReaction(+line.dataset.id, chip.dataset.emoji);
+  const bar = $('reactBar');
+  const same = !bar.hidden && bar.dataset.id === line.dataset.id;
+  bar.dataset.id = line.dataset.id;
+  line.after(bar);
+  bar.hidden = same;
+  if (!same) bar.firstElementChild.focus({ preventScroll: true });
+};
+$('reactBar').onclick = (e) => {
+  const b = e.target.closest('button');
+  if (b) toggleReaction(+$('reactBar').dataset.id, b.dataset.emoji);
+};
+
+// Смайлики в сообщение: вставляются туда, где курсор.
+const EMOJIS = '😀 😂 🤣 😊 😍 🥰 😘 😎 🤔 😮 😱 😢 😭 😡 🥱 😴 👍 👎 👏 🙏 ❤️ 💔 🔥 🍿 🎬 🎉 💯 👀'.split(' ');
+$('emojis').append(...EMOJIS.map((e) => {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = e;
+  return b;
+}));
+$('emojiBtn').onclick = () => {
+  const open = $('emojis').hidden;
+  $('emojis').hidden = !open;
+  $('emojiBtn').setAttribute('aria-expanded', open);
+};
+$('emojis').onclick = (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const t = $('text');
+  t.setRangeText(b.textContent, t.selectionStart ?? t.value.length, t.selectionEnd ?? t.value.length, 'end');
+  t.dispatchEvent(new Event('input')); // второй увидит «печатает»
+};
 
 // «Печатает…»: сигнал приходит не чаще раза в 2 с, поэтому без нового сигнала прячем через 3,5 с.
 const typers = new Map(); // pid -> { name, timer }

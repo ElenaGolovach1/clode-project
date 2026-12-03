@@ -110,7 +110,7 @@ test('два телефона смотрят синхронно', async (t) => {
   await t.test('чат: сообщение видят оба, HTML в нём не выполняется', async () => {
     const evil = '<img src=x onerror="window.pwned=1">привет';
     await galaxy.fill('#text', evil);
-    await galaxy.click('#say button');
+    await galaxy.click('#send');
     await iphone.waitForSelector('#chat .msg');
     assert.strictEqual(await iphone.textContent('#chat .msg .text'), evil);
     assert.strictEqual(await iphone.textContent('#chat .msg b'), 'Аня');
@@ -125,8 +125,27 @@ test('два телефона смотрят синхронно', async (t) => {
     await iphone.waitForSelector('#typing:not([hidden])');
     assert.strictEqual(await iphone.textContent('#typing'), 'Аня печатает');
     assert.ok(await galaxy.isHidden('#typing')); // сам себе «печатает» не показывает
-    await galaxy.click('#say button');
+    await galaxy.click('#send');
     await iphone.waitForSelector('#typing', { state: 'hidden' });
+  });
+
+  await t.test('смайлики и реакции', async () => {
+    await galaxy.click('#emojiBtn');
+    await galaxy.click('#emojis button:has-text("🍿")');
+    await galaxy.click('#send');
+    await iphone.waitForSelector('#chat .msg.big:has-text("🍿")'); // одни смайлики показываются крупно
+    const last = iphone.locator('#chat .line').last();
+    await last.locator('.addReact').click();
+    await iphone.click('#reactBar button:has-text("🔥")');
+    const chip = galaxy.locator('#chat .line').last().locator('.react');
+    await chip.waitFor();
+    assert.strictEqual(await chip.textContent(), '🔥');
+    assert.strictEqual(await chip.getAttribute('aria-pressed'), 'false'); // поставил не он
+    await chip.click(); // присоединился к реакции
+    await galaxy.waitForFunction(() => document.querySelector('#chat .line:last-child .react')?.textContent === '🔥 2');
+    await iphone.locator('#chat .line').last().locator('.react').click(); // iPhone снимает свою
+    await galaxy.waitForFunction(() => document.querySelector('#chat .line:last-child .react')?.textContent === '🔥');
+    assert.strictEqual(await chip.getAttribute('aria-pressed'), 'true');
   });
 
   await t.test('комната для двоих: третий по ссылке не попадает', async () => {
@@ -152,7 +171,7 @@ test('два телефона смотрят синхронно', async (t) => {
     await guest.click('#publicRooms .pick:has-text("Ужасы в пятницу")');
     await host.waitForFunction(() => document.getElementById('status').textContent.includes('в комнате 2'));
     await guest.fill('#text', 'я тут');
-    await guest.click('#say button');
+    await guest.click('#send');
     await host.waitForSelector('#chat .line .ava.on');
     await guest.context().close();
     await host.waitForSelector('#chat .line .ava:not(.on)');

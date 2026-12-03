@@ -181,6 +181,14 @@ function parseChat(body) {
   return text && text.length <= 500 ? text : null;
 }
 
+const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
+function parseReact(body, lastId) {
+  let m;
+  try { m = JSON.parse(body); } catch { return null; }
+  if (!m || !Number.isInteger(m.msg) || m.msg < 1 || m.msg > lastId) return null;
+  return REACTIONS.includes(m.emoji) && typeof m.on === 'boolean' ? { msg: m.msg, emoji: m.emoji, on: m.on } : null;
+}
+
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://localhost');
 
@@ -246,7 +254,7 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (req.method === 'POST' && ['/state', '/chat', '/typing'].includes(u.pathname)) {
+  if (req.method === 'POST' && ['/state', '/chat', '/typing', '/react'].includes(u.pathname)) {
     let body = '';
     req.setEncoding('utf8'); // иначе буква, разрезанная между кусками, портится
     req.on('data', (c) => {
@@ -267,7 +275,15 @@ const server = http.createServer((req, res) => {
         const text = parseChat(body);
         if (!text || !from) return res.writeHead(400).end();
         // shortcut: история чата не хранится, вошедший позже не видит старые сообщения; хранить последние N в комнате, если понадобится.
-        for (const c of r.clients) send(c, { type: 'chat', text, mine: c.id === id, from: from.pid, name: from.name });
+        r.lastMsg = (r.lastMsg || 0) + 1; // номер сообщения: по нему ставят реакции
+        for (const c of r.clients) send(c, { type: 'chat', id: r.lastMsg, text, mine: c.id === id, from: from.pid, name: from.name });
+        return res.writeHead(204).end();
+      }
+      if (u.pathname === '/react') {
+        const x = parseReact(body, r.lastMsg || 0);
+        if (!x || !from) return res.writeHead(400).end();
+        // shortcut: реакции не хранятся на сервере, как и чат; поставил/снял — разослали всем.
+        for (const c of r.clients) send(c, { type: 'react', ...x, from: from.pid, mine: c.id === id });
         return res.writeHead(204).end();
       }
 
