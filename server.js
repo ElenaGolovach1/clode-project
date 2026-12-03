@@ -55,7 +55,7 @@ async function iaJson(path) {
 
 async function searchMovies(q) {
   const params = new URLSearchParams([
-    ['q', `title:(${q}) AND collection:feature_films AND mediatype:movies`],
+    ['q', `title:(${q}*) AND collection:feature_films AND mediatype:movies`], // * — по началу слова, для подсказок при вводе
     ['fl[]', 'identifier'], ['fl[]', 'title'], ['fl[]', 'year'],
     ['sort[]', 'downloads desc'], ['rows', '5'], ['output', 'json'],
   ]);
@@ -63,19 +63,49 @@ async function searchMovies(q) {
   return docs.map((d) => ({ id: d.identifier, title: String(d.title), year: d.year ? String(d.year) : '' }));
 }
 
-async function movieUrl(id) {
+const sizeLabel = (bytes) => {
+  const n = Number(bytes) || 0;
+  if (!n) return '';
+  return n >= 1e9 ? `${(n / 1e9).toFixed(1).replace('.', ',')} ГБ` : `${Math.round(n / 1e6)} МБ`;
+};
+
+// Варианты качества фильма: по одному файлу на каждое разрешение, от лучшего к худшему.
+async function movieOptions(id) {
   const files = (await iaJson(`/metadata/${encodeURIComponent(id)}`)).files || [];
-  // h.264 играет везде; старый «512Kb MPEG4» Chrome на Android может не открыть, поэтому он последний.
-  const rank = (f) => (/h\.264/i.test(f.format) ? 0 : /512kb/i.test(f.format) ? 2 : 1);
-  const f = files.filter((f) => isMp4Path(f.name)).sort((a, b) => rank(a) - rank(b))[0];
-  return f ? `/video?${new URLSearchParams({ id, file: f.name })}` : null;
+  // h.264 играет везде; старый «512Kb MPEG4» Chrome на Android может не открыть; webm на iPhone только с iOS 17.4.
+  const rank = (f) => (/h\.264/i.test(f.format) ? 0 : /512kb/i.test(f.format) ? 2 : 1) + (ext(f.name) === 'webm' ? 3 : 0);
+  const byHeight = new Map();
+  for (const f of files.filter((f) => isVideoPath(f.name))) {
+    const h = Number(f.height) || 0;
+    const cur = byHeight.get(h);
+    // при равном формате берём самый большой файл: части фильма (VTS_01_1…) меньше целого
+    if (!cur || rank(f) < rank(cur) || (rank(f) === rank(cur) && Number(f.size) > Number(cur.size))) byHeight.set(h, f);
+  }
+  const list = [...byHeight].sort((a, b) => b[0] - a[0]).map(([h, f]) => ({ h, r: rank(f), f }));
+  // по умолчанию — надёжный формат и не выше 720p, чтобы не тратить лишний трафик
+  const fit = (o) => (o.h <= 720 ? o.h : -o.h);
+  const pick = list.reduce((best, o, i) => {
+    const b = list[best];
+    return o.r < b.r || (o.r === b.r && fit(o) > fit(b)) ? i : best;
+  }, 0);
+  return {
+    pick,
+    options: list.map(({ h, f }) => ({
+      url: `/video?${new URLSearchParams({ id, file: f.name })}`,
+      label: [h ? `${h}p` : f.format, sizeLabel(f.size)].filter(Boolean).join(' · '),
+    })),
+  };
 }
 
 const ID = /^\w[\w.-]{0,99}$/; // идентификатор archive.org; первый символ не точка, иначе «..» выходит из /download/
 
-function isMp4Path(name) {
+// Форматы, которые открывает iPhone (webm — с iOS 17.4). ogv, mkv, avi, mpg он не воспроизводит.
+const PLAYABLE = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' };
+const ext = (name) => (/\.(\w+)$/.exec(name) || [])[1]?.toLowerCase();
+
+function isVideoPath(name) {
   // до 200 символов: закодированная ссылка (кириллица ×6) должна уложиться в лимит 2000 у parseState
-  return typeof name === 'string' && name.length <= 200 && /\.mp4$/i.test(name)
+  return typeof name === 'string' && name.length <= 200 && Object.hasOwn(PLAYABLE, ext(name))
     && !name.split('/').some((s) => s === '' || s === '.' || s === '..');
 }
 
@@ -110,7 +140,7 @@ function proxyVideo(req, res, id, file) {
         r.body?.cancel();
         return fail(`archive.org ${r.status}`);
       }
-      const out = { 'content-type': 'video/mp4', 'accept-ranges': 'bytes' };
+      const out = { 'content-type': PLAYABLE[ext(file)], 'accept-ranges': 'bytes' };
       for (const h of ['content-length', 'content-range']) if (r.headers.has(h)) out[h] = r.headers.get(h);
       res.writeHead(r.status, out);
       Readable.fromWeb(r.body).on('error', () => res.destroy()).pipe(res);
@@ -153,12 +183,12 @@ const server = http.createServer((req, res) => {
   if (req.method === 'GET' && u.pathname === '/movie') {
     const id = u.searchParams.get('id') || '';
     if (!ID.test(id)) return res.writeHead(400).end();
-    return replyJson(res, movieUrl(id));
+    return replyJson(res, movieOptions(id));
   }
   if (req.method === 'GET' && u.pathname === '/video') {
     const id = u.searchParams.get('id') || '';
     const file = u.searchParams.get('file') || '';
-    if (!ID.test(id) || !isMp4Path(file)) return res.writeHead(400).end();
+    if (!ID.test(id) || !isVideoPath(file)) return res.writeHead(400).end();
     return proxyVideo(req, res, id, file);
   }
 

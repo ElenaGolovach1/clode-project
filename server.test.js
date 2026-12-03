@@ -100,9 +100,14 @@ test('поиск фильмов идёт через сервер к archive.org'
       return Response.json({ response: { docs: [{ identifier: 'film-1', title: 'Nosferatu', year: 1922 }, { identifier: 'film-2', title: 'Без года' }] } });
     }
     return Response.json({ files: [
-      { name: 'film.ogv', format: 'Ogg Video' },
-      { name: 'film.mp4', format: 'MPEG4' },
-      { name: 'dir/film 1.ia.mp4', format: 'h.264 IA' },
+      { name: 'a.ogv', format: 'Ogg Video', height: '300' }, // iPhone не играет
+      { name: 'a.mkv', format: 'h.264 MPEG4', height: '1080' }, // iPhone не играет
+      { name: 'hd.mp4', format: 'h.264', height: '1080', size: '1863000000' },
+      { name: 'part_1.mp4', format: 'h.264', height: '480', size: '263000000' }, // часть фильма, меньше целого
+      { name: 'dir/sd 1.mp4', format: 'h.264', height: '480', size: '598000000' },
+      { name: 'sd_512kb.mp4', format: '512Kb MPEG4', height: '480', size: '700000000' }, // хуже формат при том же разрешении
+      { name: 'clip.mov', format: 'QuickTime', height: '360', size: '5000000' },
+      { name: 'low_512kb.mp4', format: '512Kb MPEG4', height: '240', size: '407000000' },
     ] });
   };
   await new Promise((ok) => server.listen(0, ok));
@@ -119,11 +124,23 @@ test('поиск фильмов идёт через сервер к archive.org'
     { id: 'film-1', title: 'Nosferatu', year: '1922' },
     { id: 'film-2', title: 'Без года', year: '' },
   ]);
-  assert.strictEqual(asked[0].url.searchParams.get('q'), 'title:(Носферату) AND collection:feature_films AND mediatype:movies');
+  assert.strictEqual(asked[0].url.searchParams.get('q'), 'title:(Носферату*) AND collection:feature_films AND mediatype:movies');
 
-  // Ссылка ведёт на наш /video; выбирается h.264, без него обычный MPEG4, «512Kb» последним.
-  assert.strictEqual(await (await get('/movie?id=film-1')).json(), '/video?id=film-1&file=dir%2Ffilm+1.ia.mp4');
-  assert.strictEqual(await (await get('/movie?id=film-2')).json(), '/video?id=film-2&file=new.mp4');
+  // Варианты качества: по одному файлу на разрешение, только форматы для iPhone; по умолчанию надёжный и не выше 720p.
+  assert.deepStrictEqual(await (await get('/movie?id=film-1')).json(), {
+    pick: 1,
+    options: [
+      { url: '/video?id=film-1&file=hd.mp4', label: '1080p · 1,9 ГБ' },
+      { url: '/video?id=film-1&file=dir%2Fsd+1.mp4', label: '480p · 598 МБ' },
+      { url: '/video?id=film-1&file=clip.mov', label: '360p · 5 МБ' },
+      { url: '/video?id=film-1&file=low_512kb.mp4', label: '240p · 407 МБ' },
+    ],
+  });
+  // Без разрешения и размера: обычный MPEG4 лучше «512Kb», подпись — формат.
+  assert.deepStrictEqual(await (await get('/movie?id=film-2')).json(), {
+    pick: 0,
+    options: [{ url: '/video?id=film-2&file=new.mp4', label: 'MPEG4' }],
+  });
 
   // /video отдаёт файл archive.org частями и пересылает Range.
   const video = await get('/video?id=film-1&file=dir%2Ffilm+1.ia.mp4', { range: 'bytes=0-2' });
@@ -134,6 +151,7 @@ test('поиск фильмов идёт через сервер к archive.org'
   const last = asked.at(-1);
   assert.strictEqual(last.url.href, 'https://archive.org/download/film-1/dir/film%201.ia.mp4');
   assert.deepStrictEqual(last.headers, { 'accept-encoding': 'identity', range: 'bytes=0-2' });
+  assert.strictEqual((await get('/video?id=film-1&file=clip.mov')).headers.get('content-type'), 'video/quicktime');
 
   // Перемотка за конец: 416 отдаём плееру как есть, а не 502.
   const end = await get('/video?id=end&file=x.mp4', { range: 'bytes=99-' });
@@ -155,7 +173,7 @@ test('поиск фильмов идёт через сервер к archive.org'
   open.forEach((c) => c.abort());
 
   // Только файлы .mp4 внутри archive.org/download/<id>/: без выхода наверх и без чужих адресов.
-  for (const bad of ['/video?id=film-1&file=..%2Fx.mp4', '/video?id=film-1&file=a%2F..%2Fb.mp4', '/video?id=film-1&file=x.exe',
+  for (const bad of ['/video?id=film-1&file=..%2Fx.mp4', '/video?id=film-1&file=a%2F..%2Fb.mp4', '/video?id=film-1&file=x.exe', '/video?id=film-1&file=x.mkv', '/video?id=film-1&file=x.ogv',
     '/video?id=..&file=x.mp4', '/video?id=film-1&file=%2Fetc.mp4', '/video?id=film-1']) {
     assert.strictEqual((await get(bad)).status, 400, bad);
   }

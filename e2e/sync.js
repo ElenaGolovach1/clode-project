@@ -117,26 +117,42 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.strictEqual(await galaxy.inputValue('#text'), ''); // поле очистилось после отправки
   });
 
-  await t.test('поиск отдельно от чата: находит фильм и открывает его у обоих', async () => {
+  await t.test('поиск: подсказки при вводе, фильм открывается у обоих, качество меняется у обоих', async () => {
     // Запросы страницы к нашим /search, /movie и /video подменяем; серверную часть проверяет server.test.js.
-    let query;
+    const queries = [];
     for (const p of [galaxy, iphone]) {
       await p.route(/\/video\?/, (r) => r.fulfill({ body: video, contentType: 'video/webm' }));
     }
     await galaxy.route(/\/search\?/, (r) => {
-      query = new URL(r.request().url()).searchParams.get('q');
+      queries.push(new URL(r.request().url()).searchParams.get('q'));
       r.fulfill({ json: [{ id: 'film-1', title: '<b>Носферату</b>', year: '1922' }] });
     });
-    await galaxy.route(/\/movie\?id=film-1$/, (r) => r.fulfill({ json: '/video?id=film-1&file=film.ia.mp4' }));
+    await galaxy.route(/\/movie\?id=film-1$/, (r) => r.fulfill({ json: {
+      pick: 1,
+      options: [
+        { url: '/video?id=film-1&file=hd.mp4', label: '1080p · 1,9 ГБ' },
+        { url: '/video?id=film-1&file=sd.mp4', label: '480p · 598 МБ' },
+      ],
+    } }));
 
     const chatBefore = await galaxy.locator('#chat .msg').count();
-    await galaxy.fill('#q', 'Носферату');
-    await galaxy.click('#find button');
-    await galaxy.click('.pick');
-    await iphone.waitForFunction((u) => document.getElementById('url').value === u, `${app}/video?id=film-1&file=film.ia.mp4`);
-    await iphone.waitForFunction(() => document.getElementById('v').readyState > 0); // видео через /video реально загрузилось
-    assert.strictEqual(query, 'Носферату');
+    await galaxy.locator('#q').pressSequentially('Нос', { delay: 50 }); // печатает по букве, кнопку «Найти» не жмём
+    await galaxy.waitForSelector('.pick');
+    assert.deepStrictEqual(queries, ['Нос']); // один запрос после паузы, а не на каждую букву
     assert.strictEqual(await galaxy.textContent('.pick'), '<b>Носферату</b> (1922)'); // HTML из названия не выполняется
+
+    await galaxy.click('.pick');
+    const sd = `${app}/video?id=film-1&file=sd.mp4`;
+    await iphone.waitForFunction((u) => document.getElementById('url').value === u, sd); // по умолчанию 480p
+    await iphone.waitForFunction(() => document.getElementById('v').readyState > 0); // видео через /video реально загрузилось
+    assert.strictEqual(await galaxy.inputValue('#quality'), sd);
+    assert.deepStrictEqual(await galaxy.locator('#quality option').allTextContents(), ['1080p · 1,9 ГБ', '480p · 598 МБ']);
+    assert.ok(await galaxy.isVisible('#qualityBox'));
+
+    await galaxy.selectOption('#quality', { index: 0 });
+    await iphone.waitForFunction((u) => document.getElementById('url').value === u, `${app}/video?id=film-1&file=hd.mp4`);
+
+    assert.ok(await galaxy.isHidden('#audioBox')); // в Chrome нет выбора звуковой дорожки, пустой список не показываем
     assert.strictEqual(await galaxy.locator('#chat .msg').count(), chatBefore); // в чат поиск ничего не пишет
     assert.strictEqual(await iphone.locator('.pick').count(), 0); // результаты видит только тот, кто искал
   });

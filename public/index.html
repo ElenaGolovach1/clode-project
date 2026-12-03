@@ -13,7 +13,8 @@
   body { margin: 0; padding: max(12px, env(safe-area-inset-top)) 12px 24px; font: 16px system-ui, sans-serif; background: #111; color: #eee; }
   h1 { font-size: 22px; margin: 8px 0 16px; }
   label { display: block; margin-top: 12px; color: #bbb; font-size: 14px; }
-  input, button { box-sizing: border-box; max-width: 100%; font: inherit; padding: 10px 12px; border-radius: 8px; border: 1px solid #444; background: #222; color: #eee; }
+  [hidden] { display: none !important; } /* иначе label { display: block } пересиливает hidden */
+  input, button, select { box-sizing: border-box; max-width: 100%; font: inherit; padding: 10px 12px; border-radius: 8px; border: 1px solid #444; background: #222; color: #eee; }
   button { background: #e50914; border: 0; color: #fff; }
   .row { display: flex; gap: 8px; margin: 6px 0; }
   .row input { flex: 1; min-width: 0; }
@@ -25,6 +26,7 @@
   .msg.mine { margin-left: auto; background: #6b1015; }
   .pick { display: block; width: 100%; margin-top: 6px; text-align: left; background: #33465a; }
   h2 { font-size: 17px; margin: 20px 0 4px; }
+  label select { display: block; margin-top: 4px; }
   .note { color: #999; font-size: 14px; margin: 4px 0; }
   video:not([src]) { display: none; } /* пустой плеер показывает значок «сломанного» видео */
 </style>
@@ -46,16 +48,20 @@
     <input id="q" maxlength="100" autocomplete="off" placeholder="Например: nosferatu" aria-label="Название фильма">
     <button>Найти</button>
   </form>
-  <p id="findStatus" class="note" role="status">Свободные фильмы из Internet Archive. Названия чаще на английском.</p>
+  <p id="findStatus" class="note" role="status">Свободные фильмы из Internet Archive. Начните вводить название (чаще на английском), появятся подсказки.</p>
   <div id="found"></div>
 
-  <label for="url">или прямая ссылка на mp4: откроется у обоих</label>
+  <label for="url">или прямая ссылка на видео (mp4, m4v, mov, webm, m3u8): откроется у обоих</label>
   <div class="row"><input id="url" type="url" inputmode="url" placeholder="https://…"><button id="load">Открыть</button></div>
 
   <label for="file">или файл с телефона (у второго должен быть тот же файл)</label>
-  <input id="file" type="file" accept="video/*">
+  <input id="file" type="file" accept="video/*,.mp4,.m4v,.mov,.webm">
 
   <video id="v" controls playsinline></video>
+  <div class="row">
+    <label id="qualityBox" hidden>Качество <select id="quality"></select></label>
+    <label id="audioBox" hidden>Озвучка <select id="audio"></select></label>
+  </div>
   <p id="hint" hidden>Нажмите ▶, чтобы смотреть вместе</p>
 
   <h2>Чат</h2>
@@ -157,14 +163,16 @@ $('say').onsubmit = (e) => {
 // Поиск видит только тот, кто искал; выбранный фильм открывается у обоих.
 const findStatus = (text) => { $('findStatus').textContent = text; };
 
-$('find').onsubmit = async (e) => {
-  e.preventDefault();
-  const q = $('q').value.trim();
-  if (!q) return;
+let searching; // текущий поиск: ответ на старый запрос не должен затереть новый
+let typing;
+
+async function search(q) {
+  searching?.abort();
+  const ctrl = (searching = new AbortController());
   $('found').replaceChildren();
   findStatus(`Ищу «${q}»…`);
   try {
-    const r = await fetch('/search?q=' + encodeURIComponent(q));
+    const r = await fetch('/search?q=' + encodeURIComponent(q), { signal: ctrl.signal });
     if (r.status === 400) return findStatus('Напишите название буквами или цифрами');
     if (!r.ok) throw new Error();
     const list = await r.json();
@@ -175,28 +183,61 @@ $('find').onsubmit = async (e) => {
       b.type = 'button';
       b.className = 'pick';
       b.textContent = m.year && !m.title.includes(m.year) ? `${m.title} (${m.year})` : m.title; // textContent: название с archive.org не выполняется как HTML
-      b.onclick = () => openMovie(m.id);
+      b.onclick = () => openMovie(m);
       $('found').append(b);
     }
-  } catch {
-    findStatus('Поиск не ответил, попробуйте ещё раз через минуту');
+  } catch (e) {
+    if (e.name !== 'AbortError') findStatus('Поиск не ответил, попробуйте ещё раз через минуту');
   }
+}
+
+// Подсказки при вводе: ищем, когда человек на 0,4 с перестал печатать, а не на каждую букву.
+$('q').addEventListener('input', () => {
+  clearTimeout(typing);
+  const q = $('q').value.trim();
+  if (q.length >= 2) typing = setTimeout(() => search(q), 400);
+});
+
+$('find').onsubmit = (e) => {
+  e.preventDefault();
+  clearTimeout(typing);
+  const q = $('q').value.trim();
+  if (q) search(q);
 };
 
-async function openMovie(id) {
+async function openMovie(m) {
   findStatus('Открываю…');
   try {
-    const r = await fetch('/movie?id=' + encodeURIComponent(id));
+    const r = await fetch('/movie?id=' + encodeURIComponent(m.id));
     if (!r.ok) throw new Error();
-    const url = await r.json();
-    if (!url) return findStatus('У этого фильма нет mp4, выберите другой');
-    findStatus('Фильм открыт у обоих. Нажмите ▶');
-    $('url').value = new URL(url, location.href).href; // сервер даёт путь /video?..., второму нужен полный адрес
-    $('load').click(); // дальше как обычная ссылка
+    const { options, pick } = await r.json();
+    if (!options.length) return findStatus('У этого фильма нет видео в формате для телефона, выберите другой');
+    // сервер даёт путь /video?..., второму телефону нужен полный адрес
+    $('quality').replaceChildren(...options.map((o, i) => new Option(o.label, new URL(o.url, location.href).href, false, i === pick)));
+    $('qualityBox').hidden = false;
+    findStatus(`«${m.title}» открыт у обоих. Нажмите ▶`);
+    shareUrl($('quality').value);
   } catch {
     findStatus('Не удалось открыть фильм, попробуйте другой');
   }
 }
+
+// Другое качество открывается у обоих с того же места.
+$('quality').onchange = () => shareUrl($('quality').value, v.currentTime);
+
+// Озвучка: выбрать звуковую дорожку умеет Safari на iPhone (audioTracks); Chrome на Android — нет.
+// Выбор у каждого свой и второму не передаётся.
+function fillAudio() {
+  const tracks = v.audioTracks;
+  const list = tracks ? Array.from({ length: tracks.length }, (_, i) => tracks[i]) : [];
+  $('audioBox').hidden = list.length < 2;
+  $('audio').replaceChildren(...list.map((t, i) => new Option(t.label || t.language || `Дорожка ${i + 1}`, i, false, t.enabled)));
+}
+$('audio').onchange = () => {
+  const tracks = v.audioTracks;
+  for (let i = 0; i < tracks.length; i++) tracks[i].enabled = i === Number($('audio').value);
+};
+v.addEventListener('loadedmetadata', fillAudio);
 
 // Общее состояние уже «играет» (например, iPhone не дал запуститься сам): догоняем, а не рассылаем свою отстающую позицию.
 v.addEventListener('play', () => (shared && shared.playing ? sync() : report()));
@@ -205,13 +246,19 @@ v.addEventListener('loadedmetadata', sync);
 v.addEventListener('error', () => status('Видео не открывается: файл недоступен или его формат не поддерживается. Выберите другой фильм или прямую ссылку на .mp4'));
 setInterval(sync, 5000); // подтягиваемся, если видео отстало из-за подгрузки
 
+function shareUrl(url, time = 0) {
+  sharedUrl = url;
+  $('url').value = url;
+  v.src = url;
+  shared = { playing: false, time, at: Date.now() };
+  post('state', { playing: false, time, url });
+}
+
 $('load').onclick = () => {
   const url = $('url').value.trim();
   if (!/^https?:\/\//i.test(url)) return alert('Нужна ссылка, которая начинается с https://');
-  sharedUrl = url;
-  v.src = url;
-  shared = { playing: false, time: 0, at: Date.now() };
-  post('state', { playing: false, time: 0, url });
+  $('qualityBox').hidden = true; // качество относится к фильму из поиска
+  shareUrl(url);
 };
 
 $('file').onchange = () => {
