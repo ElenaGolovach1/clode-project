@@ -78,3 +78,48 @@ test('синхронизация: второй получает действие
   assert.strictEqual((await chat('я'.repeat(501))).status, 400);
   assert.strictEqual((await chat('привет', 'nobody-here')).status, 400);
 });
+
+test('поиск фильмов идёт через сервер к archive.org', async (t) => {
+  const realFetch = globalThis.fetch;
+  const asked = [];
+  let archiveDown = false;
+  // Подменяем только запросы сервера к archive.org; запросы теста к нашему серверу идут как обычно.
+  globalThis.fetch = async (url, opts) => {
+    if (!String(url).startsWith('https://archive.org')) return realFetch(url, opts);
+    asked.push(new URL(url));
+    if (archiveDown) return new Response('', { status: 503 });
+    if (String(url).includes('/advancedsearch.php')) {
+      return Response.json({ response: { docs: [{ identifier: 'film-1', title: 'Nosferatu', year: 1922 }, { identifier: 'film-2', title: 'Без года' }] } });
+    }
+    return Response.json({ files: [
+      { name: 'film.ogv', format: 'Ogg Video' },
+      { name: 'film.mp4', format: 'MPEG4' },
+      { name: 'dir/film 1.ia.mp4', format: 'h.264 IA' },
+    ] });
+  };
+  await new Promise((ok) => server.listen(0, ok));
+  t.after(() => {
+    globalThis.fetch = realFetch;
+    server.close();
+  });
+  const get = (path) => realFetch(`http://localhost:${server.address().port}${path}`);
+
+  const found = await get('/search?q=' + encodeURIComponent('Носферату!'));
+  assert.strictEqual(found.status, 200);
+  assert.deepStrictEqual(await found.json(), [
+    { id: 'film-1', title: 'Nosferatu', year: '1922' },
+    { id: 'film-2', title: 'Без года', year: '' },
+  ]);
+  assert.strictEqual(asked[0].searchParams.get('q'), 'title:(Носферату) AND collection:feature_films AND mediatype:movies');
+
+  const movie = await get('/movie?id=film-1');
+  assert.strictEqual(await movie.json(), 'https://archive.org/download/film-1/dir/film%201.ia.mp4'); // h.264, путь закодирован
+
+  assert.strictEqual((await get('/search?q=' + encodeURIComponent('!!!'))).status, 400);
+  assert.strictEqual((await get('/search?q=' + 'a'.repeat(101))).status, 400);
+  assert.strictEqual((await get('/movie?id=' + encodeURIComponent('../x'))).status, 400);
+
+  archiveDown = true;
+  assert.strictEqual((await get('/search?q=nosferatu')).status, 502);
+  assert.strictEqual((await get('/movie?id=film-1')).status, 502);
+});

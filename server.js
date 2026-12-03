@@ -43,6 +43,39 @@ function parseState(body, prev) {
   return { playing: s.playing, time: s.time, url, at: Date.now() };
 }
 
+// Поиск свободных фильмов Internet Archive идёт через наш сервер: телефону не нужен прямой доступ к archive.org.
+const IA = 'https://archive.org';
+
+async function iaJson(path) {
+  const r = await fetch(IA + path, { signal: AbortSignal.timeout(10000) });
+  if (!r.ok) throw new Error(`archive.org ${r.status}`);
+  return r.json();
+}
+
+async function searchMovies(q) {
+  const params = new URLSearchParams([
+    ['q', `title:(${q}) AND collection:feature_films AND mediatype:movies`],
+    ['fl[]', 'identifier'], ['fl[]', 'title'], ['fl[]', 'year'],
+    ['sort[]', 'downloads desc'], ['rows', '5'], ['output', 'json'],
+  ]);
+  const docs = (await iaJson(`/advancedsearch.php?${params}`)).response.docs;
+  return docs.map((d) => ({ id: d.identifier, title: String(d.title), year: d.year ? String(d.year) : '' }));
+}
+
+async function movieUrl(id) {
+  const files = (await iaJson(`/metadata/${encodeURIComponent(id)}`)).files || [];
+  const mp4 = files.filter((f) => /\.mp4$/i.test(f.name));
+  const f = mp4.find((f) => /h\.264/i.test(f.format)) || mp4[0]; // h.264 играет и на iPhone
+  return f ? `${IA}/download/${[id, ...f.name.split('/')].map(encodeURIComponent).join('/')}` : null;
+}
+
+function replyJson(res, job) {
+  job.then(
+    (data) => res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify(data)),
+    () => res.writeHead(502).end(),
+  );
+}
+
 function parseChat(body) {
   let m;
   try { m = JSON.parse(body); } catch { return null; }
@@ -58,6 +91,17 @@ const server = http.createServer((req, res) => {
     res.writeHead(200, { 'content-type': type });
     fs.createReadStream(path.join(__dirname, 'public', file)).pipe(res);
     return;
+  }
+
+  if (req.method === 'GET' && u.pathname === '/search') {
+    const q = (u.searchParams.get('q') || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim(); // спецсимволы ломают язык запросов archive.org
+    if (!q || q.length > 100) return res.writeHead(400).end();
+    return replyJson(res, searchMovies(q));
+  }
+  if (req.method === 'GET' && u.pathname === '/movie') {
+    const id = u.searchParams.get('id') || '';
+    if (!/^[\w.-]{1,100}$/.test(id)) return res.writeHead(400).end();
+    return replyJson(res, movieUrl(id));
   }
 
   const name = u.searchParams.get('room') || '';

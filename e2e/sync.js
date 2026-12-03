@@ -117,33 +117,34 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.strictEqual(await galaxy.inputValue('#text'), ''); // поле очистилось после отправки
   });
 
-  await t.test('бот находит фильм и открывает его у обоих', async () => {
-    const cors = { 'access-control-allow-origin': '*' };
+  await t.test('поиск отдельно от чата: находит фильм и открывает его у обоих', async () => {
+    // Запросы страницы к нашему /search и /movie подменяем; серверную часть проверяет server.test.js.
     let query;
     for (const p of [galaxy, iphone]) {
       await p.route(/archive\.org\/download\//, (r) => r.fulfill({ body: video, contentType: 'video/webm' }));
     }
-    await galaxy.route(/archive\.org\/advancedsearch\.php/, (r) => {
+    await galaxy.route(/\/search\?/, (r) => {
       query = new URL(r.request().url()).searchParams.get('q');
-      r.fulfill({ headers: cors, json: { response: { docs: [{ identifier: 'film-1', title: '<b>Носферату</b>', year: 1922 }] } } });
+      r.fulfill({ json: [{ id: 'film-1', title: '<b>Носферату</b>', year: '1922' }] });
     });
-    await galaxy.route(/archive\.org\/metadata\/film-1$/, (r) => r.fulfill({
-      headers: cors,
-      json: { files: [
-        { name: 'film.ogv', format: 'Ogg Video' },
-        { name: 'film.mp4', format: 'MPEG4' },
-        { name: 'film.ia.mp4', format: 'h.264 IA' },
-      ] },
-    }));
+    await galaxy.route(/\/movie\?id=film-1$/, (r) => r.fulfill({ json: 'https://archive.org/download/film-1/film.ia.mp4' }));
 
-    await galaxy.fill('#text', '/фильм Носферату!');
-    await galaxy.click('#say button');
+    const chatBefore = await galaxy.locator('#chat .msg').count();
+    await galaxy.fill('#q', 'Носферату');
+    await galaxy.click('#find button');
     await galaxy.click('.pick');
-    const url = 'https://archive.org/download/film-1/film.ia.mp4';
-    await iphone.waitForFunction((u) => document.getElementById('url').value === u, url);
-    assert.strictEqual(query, 'title:(Носферату) AND collection:feature_films AND mediatype:movies');
+    await iphone.waitForFunction(() => document.getElementById('url').value === 'https://archive.org/download/film-1/film.ia.mp4');
+    assert.strictEqual(query, 'Носферату');
     assert.strictEqual(await galaxy.textContent('.pick'), '<b>Носферату</b> (1922)'); // HTML из названия не выполняется
-    assert.strictEqual(await iphone.locator('.msg.bot').count(), 0); // поиск видит только тот, кто искал
+    assert.strictEqual(await galaxy.locator('#chat .msg').count(), chatBefore); // в чат поиск ничего не пишет
+    assert.strictEqual(await iphone.locator('.pick').count(), 0); // результаты видит только тот, кто искал
+  });
+
+  await t.test('поиск не ответил: понятное сообщение', async () => {
+    await galaxy.route(/\/search\?/, (r) => r.fulfill({ status: 502 }));
+    await galaxy.fill('#q', 'nosferatu');
+    await galaxy.click('#find button');
+    await galaxy.waitForFunction(() => document.getElementById('findStatus').textContent.includes('не ответил'));
   });
 
   await t.test('ссылка не на видео: показывается подсказка', async () => {
