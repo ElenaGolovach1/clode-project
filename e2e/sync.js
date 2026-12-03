@@ -121,6 +121,15 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.strictEqual(await galaxy.inputValue('#text'), ''); // поле очистилось после отправки
   });
 
+  await t.test('двойное нажатие «Отправить»: одно сообщение и никакой записи голосового', async () => {
+    await galaxy.fill('#text', 'один раз');
+    await galaxy.dblclick('#send');
+    await iphone.locator('#chat .text', { hasText: 'один раз' }).first().waitFor();
+    await galaxy.waitForTimeout(400);
+    assert.strictEqual(await iphone.locator('#chat .text', { hasText: 'один раз' }).count(), 1);
+    assert.ok(await galaxy.isHidden('#recBox')); // второе касание попало в 🎤, но запись не началась
+  });
+
   await t.test('«печатает…»: второй видит анимацию, после отправки она пропадает', async () => {
     await galaxy.locator('#text').pressSequentially('прив');
     await iphone.waitForSelector('#typing:not([hidden])');
@@ -183,7 +192,7 @@ test('два телефона смотрят синхронно', async (t) => {
   });
 
   await t.test('фото и голосовые', async () => {
-    // Большое фото на телефоне уменьшается до 1600 px и приходит второму; по нажатию открывается на весь экран.
+    // Большое фото на телефоне уменьшается до 1280 px и приходит второму; по нажатию открывается на весь экран.
     const png = await galaxy.evaluate(() => {
       const c = document.createElement('canvas');
       c.width = 2000;
@@ -197,7 +206,7 @@ test('два телефона смотрят синхронно', async (t) => {
     const img = iphone.locator('#chat .line').last().locator('img.photo');
     await img.waitFor();
     await iphone.waitForFunction((i) => i.naturalWidth > 0, await img.elementHandle());
-    assert.strictEqual(await img.evaluate((i) => i.naturalWidth), 1600);
+    assert.strictEqual(await img.evaluate((i) => i.naturalWidth), 1280);
     await img.click();
     assert.ok(await iphone.isVisible('#viewer img'));
     await iphone.click('#viewer');
@@ -205,6 +214,7 @@ test('два телефона смотрят синхронно', async (t) => {
 
     // Голосовое: при пустом поле вместо «Отправить» — микрофон; нажал — пишет, нажал ещё раз — отправил.
     assert.ok(await galaxy.isHidden('#send'));
+    await galaxy.waitForTimeout(800); // 🎤 сразу после отправки текста считается вторым касанием двойного нажатия
     await galaxy.click('#mic');
     await galaxy.waitForSelector('#recBox:not([hidden])');
     await galaxy.waitForTimeout(1500);

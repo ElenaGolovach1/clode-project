@@ -4,7 +4,7 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 const server = require('./server');
 
-const pid = (id) => crypto.createHash('sha256').update(id).digest('hex').slice(0, 10);
+const pid = (id) => crypto.createHash('sha256').update(id).digest('hex').slice(0, 32);
 const guest = (id) => ({ pid: pid(id), name: 'Гость' });
 
 function reader(res) {
@@ -16,7 +16,13 @@ function reader(res) {
       if (i >= 0) {
         const chunk = buf.slice(0, i);
         buf = buf.slice(i + 2);
-        if (chunk.startsWith('data: ')) return JSON.parse(chunk.slice(6));
+        if (!chunk.startsWith('data: ')) continue;
+        const m = JSON.parse(chunk.slice(6));
+        if (m.type === 'viewers') { // номер «поколения» комнаты случайный: проверяем вид и убираем
+          assert.match(m.epoch, /^[0-9a-f]{8}$/);
+          delete m.epoch;
+        }
+        return m;
         continue;
       }
       buf += (await r.read()).value;
@@ -31,17 +37,16 @@ test('синхронизация: второй получает действие
     server.close();
   });
   const base = `http://localhost:${server.address().port}`;
-  const post = (body, room = 'r1') =>
-    fetch(`${base}/state?room=${room}&id=a`, { method: 'POST', body: JSON.stringify(body) });
+  const post = (body, room = 'r1', id = 'b') =>
+    fetch(`${base}/state?room=${room}&id=${id}`, { method: 'POST', body: JSON.stringify(body) });
 
   const b = reader(await fetch(`${base}/events?room=r1&id=b`));
   assert.deepStrictEqual(await b(), { type: 'viewers', n: 1, mode: 'private', title: '', members: [guest('b')] }); // по умолчанию — для двоих
 
+  // Управлять фильмом может только тот, кто в комнате (раньше хватало знать код комнаты).
+  assert.strictEqual((await post({ playing: true, time: 1, url: 'https://evil.example/x.mp4' }, 'r1', 'a')).status, 400);
+
   assert.strictEqual((await post({ playing: true, time: 10, url: 'https://e.com/a.mp4' })).status, 204);
-  const m = await b();
-  assert.strictEqual(m.playing, true);
-  assert.strictEqual(m.url, 'https://e.com/a.mp4');
-  assert.ok(m.time >= 10 && m.time < 11);
 
   assert.strictEqual((await post({ playing: true, time: 1, url: 'javascript:alert(1)' })).status, 400);
   assert.strictEqual((await post({ playing: 'yes', time: 1 })).status, 400);
@@ -49,8 +54,9 @@ test('синхронизация: второй получает действие
 
   const c = reader(await fetch(`${base}/events?room=r1&id=c`));
   const s = await c();
-  assert.strictEqual(s.url, 'https://e.com/a.mp4'); // ссылка сохраняется
-  assert.ok(s.time >= 10);
+  assert.strictEqual(s.url, 'https://e.com/a.mp4'); // новичок получает текущий фильм и место
+  assert.strictEqual(s.playing, true);
+  assert.ok(s.time >= 10 && s.time < 11);
   assert.deepStrictEqual(await c(), { type: 'viewers', n: 2, mode: 'private', title: '', members: [guest('b'), guest('c')] });
 
   // Русская буква разрезана между двумя кусками тела запроса.
@@ -58,7 +64,7 @@ test('синхронизация: второй получает действие
   const body = Buffer.from(JSON.stringify({ playing: false, time: 0, url }));
   const cut = body.indexOf(Buffer.from('ф')) + 1;
   const status = await new Promise((done, fail) => {
-    const req = http.request(`${base}/state?room=r1&id=a`, { method: 'POST' }, (res) => done(res.statusCode));
+    const req = http.request(`${base}/state?room=r1&id=b`, { method: 'POST' }, (res) => done(res.statusCode));
     req.on('error', fail);
     req.write(body.subarray(0, cut));
     setTimeout(() => req.end(body.subarray(cut)), 50);
@@ -84,7 +90,7 @@ test('синхронизация: второй получает действие
   assert.strictEqual((await chat('   ')).status, 400);
   assert.strictEqual((await chat('я'.repeat(501))).status, 400);
   assert.strictEqual((await chat('привет', 'nobody-here')).status, 400);
-  // Писать в чат может только тот, кто в комнате (a шлёт state, но не подключён).
+  // Писать в чат может только тот, кто в комнате (a не подключён).
   assert.strictEqual((await fetch(`${base}/chat?room=r1&id=a`, { method: 'POST', body: '{"text":"hi"}' })).status, 400);
 
   // Комната для двоих: третьего не пускает, а переподключение того же человека пускает.
@@ -184,7 +190,7 @@ test('открытые комнаты, имена и «печатает»', asyn
   assert.strictEqual(await up('photo', Buffer.from('<html>'), 'image/jpeg'), 400); // не JPEG
   assert.strictEqual(await up('photo', jpeg, 'text/html'), 415);
   assert.strictEqual(await up('photo', jpeg, 'image/jpeg', '', 'z'), 400); // не участник
-  assert.strictEqual(await up('voice', Buffer.alloc(2 * 1024 * 1024 + 1), 'audio/mp4').catch(() => 413), 413);
+  assert.strictEqual(await up('voice', Buffer.alloc(2 * 1024 * 1024 + 1), 'audio/mp4'), 413); // телефон видит причину, а не обрыв
 
   assert.strictEqual(await up('voice', Buffer.from('ogg'), 'audio/webm;codecs=opus', '&dur=7.4'), 204);
   const voice = await next(w, 'chat');
@@ -306,3 +312,71 @@ test('поиск фильмов идёт через сервер к archive.org'
   assert.strictEqual((await get('/movie?id=film-1')).status, 502);
   assert.strictEqual((await get('/video?id=film-1&file=x.mp4')).status, 502);
 });
+
+test('защита: сервер не падает, комнаты живут после ухода, лимиты на файлы', async (t) => {
+  await new Promise((ok) => server.listen(0, ok));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const base = `http://localhost:${server.address().port}`;
+  const join = async (q, signal) => reader(await fetch(`${base}/events?${new URLSearchParams(q)}`, { signal }));
+  const next = async (read, type) => { for (;;) { const m = await read(); if (m.type === type) return m; } };
+
+  // Запросы, которые раньше роняли весь сервер.
+  const raw = await new Promise((done) => {
+    const sock = require('node:net').connect(server.address().port, 'localhost', () => sock.end('GET //[ HTTP/1.1\r\nHost: x\r\n\r\n'));
+    let out = '';
+    sock.on('data', (d) => { out += d; });
+    sock.on('close', () => done(out));
+  });
+  assert.match(raw, /^HTTP\/1\.1 400/);
+  const ctrl = new AbortController();
+  const a = await join({ room: 'safe', id: 'a', mode: 'public' }, ctrl.signal);
+  await a();
+  for (const kind of ['__proto__', 'constructor', 'toString']) {
+    const r = await fetch(`${base}/upload?room=safe&id=a&kind=${kind}`, { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: 'x' });
+    assert.strictEqual(r.status, 415);
+  }
+  assert.strictEqual((await fetch(`${base}/favicon.ico`)).status, 404);
+  assert.strictEqual((await fetch(`${base}/`)).headers.get('content-security-policy')?.includes("frame-ancestors 'none'"), true);
+
+  // Файл больше 2 МБ отбрасывается сразу по заголовку, не читая тело.
+  const big = await fetch(`${base}/upload?room=safe&id=a&kind=photo`, { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: Buffer.alloc(3 * 1024 * 1024) });
+  assert.strictEqual(big.status, 413);
+  // Не участник не может даже начать загрузку.
+  const stranger = await fetch(`${base}/upload?room=safe&id=zz&kind=photo`, { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: Buffer.from([0xff, 0xd8]) });
+  assert.strictEqual(stranger.status, 400);
+
+  // В комнате не больше 20 МБ файлов: у самых старых файл пропадает, новые хранятся.
+  const photo = Buffer.alloc(2 * 1024 * 1024 - 10, 1);
+  photo[0] = 0xff;
+  photo[1] = 0xd8;
+  for (let i = 0; i < 11; i++) {
+    const r = await fetch(`${base}/upload?room=safe&id=a&kind=photo`, { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: photo });
+    assert.strictEqual(r.status, 204);
+  }
+  assert.strictEqual((await fetch(`${base}/media?room=safe&id=a&msg=1`)).status, 404);
+  assert.strictEqual((await fetch(`${base}/media?room=safe&id=a&msg=11`)).status, 200);
+  // Неверный ответ (на несуществующее) не оставляет «занятые» байты.
+  assert.strictEqual((await fetch(`${base}/upload?room=safe&id=a&kind=photo&reply=999`, { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: photo })).status, 400);
+
+  // Все вышли — комната ещё живёт: тот же номер поколения, история и вид «открытая» на месте.
+  await a(); // первое сообщение истории/новые
+  const before = (await fetch(`${base}/rooms`).then((r) => r.json())).length;
+  ctrl.abort();
+  await new Promise((ok) => setTimeout(ok, 100));
+  assert.strictEqual((await fetch(`${base}/rooms`).then((r) => r.json())).length, before - 1); // в списке только комнаты, где кто-то есть
+  const back = await join({ room: 'safe', id: 'a' }); // переподключение без mode
+  const raw2 = await (async () => { for (;;) { const m = await back(); if (m.type === 'viewers') return m; } })();
+  assert.strictEqual(raw2.mode, 'public');
+  const first = await next(back, 'chat');
+  assert.strictEqual(first.id, 1);
+  assert.strictEqual(first.media.gone, true); // файл вытеснен, сообщение осталось
+
+  // Спам: больше ~30 действий подряд с одного соединения — 429.
+  const codes = [];
+  for (let i = 0; i < 40; i++) codes.push((await fetch(`${base}/typing?room=safe&id=a`, { method: 'POST' })).status);
+  assert.ok(codes.includes(429), codes.join(','));
+});
+

@@ -4,14 +4,26 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { Readable } = require('node:stream');
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
 
-const files = {
-  '/': ['index.html', 'text/html; charset=utf-8'],
-  '/manifest.json': ['manifest.json', 'application/manifest+json'],
+// Страницу читаем и сжимаем один раз при запуске: первый заход после «сна» Render и так долгий.
+const PAGE_HEADERS = {
+  'content-security-policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob: data:; media-src http: https: blob:; connect-src 'self'; frame-ancestors 'none'",
+  'referrer-policy': 'no-referrer', // код комнаты из адреса не утекает на сайты с видео
+  'x-content-type-options': 'nosniff',
+  'cache-control': 'no-cache',
 };
+const files = {};
+for (const [url, file, type] of [['/', 'index.html', 'text/html; charset=utf-8'], ['/manifest.json', 'manifest.json', 'application/manifest+json']]) {
+  const body = fs.readFileSync(path.join(__dirname, 'public', file));
+  files[url] = { type, body, gz: zlib.gzipSync(body) };
+}
 const ROOM = /^[a-z0-9-]{1,32}$/;
 // shortcut: комнаты живут в памяти и пропадают, когда все вышли или сервер перезапустился; нужна база, если состояние должно жить дольше.
-const rooms = new Map(); // имя -> { clients: Set<res>, state, msgs: Map<id, сообщение>, lastMsg, mode: 'private' | 'public', title }
+const rooms = new Map(); // имя -> { clients: Set<res>, state, msgs: Map<id, сообщение>, lastMsg, mediaBytes, epoch, mode: 'private' | 'public', title }
+const MAX_ROOMS = 500;
+const MAX_CLIENTS = 50; // соединений в одной открытой комнате
+const EMPTY_ROOM_TTL = 10 * 60 * 1000;
 
 // Строка от пользователя для показа другим: без управляющих символов и не длиннее max.
 const cleanText = (s, max) => String(s || '').replace(/\p{C}/gu, '').trim().slice(0, max);
@@ -20,15 +32,39 @@ const cleanText = (s, max) => String(s || '').replace(/\p{C}/gu, '').trim().slic
 function getRoom(name, mode, title) {
   let r = rooms.get(name);
   if (!r) {
+    if (rooms.size >= MAX_ROOMS) return null;
     const open = mode === 'public';
-    r = { clients: new Set(), state: null, msgs: new Map(), mediaBytes: 0, mode: open ? 'public' : 'private', title: open ? cleanText(title, 40) || 'Открытая комната' : '' };
+    r = {
+      clients: new Set(), state: null, msgs: new Map(), mediaBytes: 0,
+      epoch: crypto.randomBytes(4).toString('hex'), // новая комната с тем же именем: телефон сбрасывает старый чат
+      mode: open ? 'public' : 'private', title: open ? cleanText(title, 40) || 'Открытая комната' : '',
+    };
     rooms.set(name, r);
   }
+  clearTimeout(r.emptyTimer);
   return r;
 }
 
+// Опустевшая комната живёт ещё 10 минут: оба iPhone заблокировали экран — чат и фильм не пропадают.
+function leaveRoom(name, r) {
+  if (r.clients.size) return announceViewers(r);
+  clearTimeout(r.emptyTimer);
+  r.emptyTimer = setTimeout(() => { if (!r.clients.size) rooms.delete(name); }, EMPTY_ROOM_TTL).unref();
+}
+
 // Другим зрителям показываем pid, а не id: по секретному id можно действовать от чужого имени.
-const pidOf = (id) => crypto.createHash('sha256').update(id).digest('hex').slice(0, 10);
+// 128 бит: подобрать id с таким же pid нельзя.
+const pidOf = (id) => crypto.createHash('sha256').update(id).digest('hex').slice(0, 32);
+
+// Не больше ~3 действий в секунду с одного соединения (запас 30): спам не забивает комнату.
+function allow(c) {
+  const now = Date.now();
+  c.tokens = Math.min(30, (c.tokens ?? 30) + ((now - (c.tokensAt || now)) / 1000) * 3);
+  c.tokensAt = now;
+  if (c.tokens < 1) return false;
+  c.tokens -= 1;
+  return true;
+}
 
 // Люди в комнате (без повторов: при переподключении у человека ненадолго два соединения).
 const members = (r) => [...new Map([...r.clients].map((c) => [c.pid, { pid: c.pid, name: c.name }])).values()];
@@ -40,12 +76,13 @@ function snapshot(s) {
 }
 
 function send(res, msg) {
+  if (res.writableLength > 256 * 1024) return res.destroy(); // телефон не читает поток: не копим ему память
   res.write(`data: ${JSON.stringify(msg)}\n\n`);
 }
 
 function announceViewers(r) {
   const list = members(r);
-  for (const c of r.clients) send(c, { type: 'viewers', n: list.length, mode: r.mode, title: r.title, members: list });
+  for (const c of r.clients) send(c, { type: 'viewers', n: list.length, mode: r.mode, title: r.title, members: list, epoch: r.epoch });
 }
 
 function parseState(body, prev) {
@@ -66,6 +103,7 @@ const IA = 'https://archive.org';
 async function iaJson(path) {
   const r = await fetch(IA + path, { signal: AbortSignal.timeout(10000) });
   if (!r.ok) throw new Error(`archive.org ${r.status}`);
+  if (Number(r.headers.get('content-length')) > 5e6) throw new Error('archive.org: слишком большой ответ'); // память сервера
   return r.json();
 }
 
@@ -145,7 +183,7 @@ function proxyVideo(req, res, id, file) {
   const headers = { 'accept-encoding': 'identity', ...(range && /^bytes=\d*-\d*$/.test(range) && { range }) };
   const url = `${IA}/download/${[id, ...file.split('/')].map(encodeURIComponent).join('/')}`;
   const fail = (why) => {
-    console.error('video proxy:', id, file, why);
+    console.error('video proxy:', id, JSON.stringify(file), why);
     if (res.headersSent) res.destroy();
     else res.writeHead(502).end();
   };
@@ -159,7 +197,10 @@ function proxyVideo(req, res, id, file) {
       const out = { 'content-type': PLAYABLE[ext(file)], 'accept-ranges': 'bytes' };
       for (const h of ['content-length', 'content-range']) if (r.headers.has(h)) out[h] = r.headers.get(h);
       res.writeHead(r.status, out);
-      Readable.fromWeb(r.body).on('error', () => res.destroy()).pipe(res);
+      Readable.fromWeb(r.body).on('error', (e) => {
+        if (!res.destroyed) console.error('video proxy stream:', id, JSON.stringify(file), e.message);
+        res.destroy();
+      }).pipe(res);
     })
     .catch((e) => {
       clearTimeout(waiting);
@@ -170,7 +211,10 @@ function proxyVideo(req, res, id, file) {
 function replyJson(res, job) {
   job.then(
     (data) => res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify(data)),
-    () => res.writeHead(502).end(),
+    (e) => {
+      console.error('archive.org:', e.message);
+      res.writeHead(502).end();
+    },
   );
 }
 
@@ -178,7 +222,11 @@ function replyJson(res, job) {
 const MAX_MSGS = 200;
 const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
 const parseJson = (body) => { try { return JSON.parse(body) || {}; } catch { return {}; } };
-const chatText = (t) => (typeof t === 'string' && t.trim().length <= 500 ? t.trim() : '');
+// Без управляющих символов и «переворачивающих» текст (RLO и т. п.); склейку смайликов (ZWJ) не трогаем.
+const chatText = (t) => {
+  const s = typeof t === 'string' ? t.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, '').trim() : '';
+  return s.length <= 500 ? s : '';
+};
 
 // Сообщение так, как его видит зритель c: «моё», прочитано ли, какие реакции его.
 function chatEvent(m, c) {
@@ -225,7 +273,8 @@ const MAX_FILE = 2 * 1024 * 1024;
 const ROOM_MEDIA = 20 * 1024 * 1024;
 const ALL_MEDIA = 150 * 1024 * 1024; // бесплатный Render даёт 512 МБ памяти на всё
 const MEDIA_TYPES = { photo: ['image/jpeg'], voice: ['audio/mp4', 'audio/x-m4a', 'audio/aac', 'audio/webm', 'audio/ogg', 'audio/mpeg'] };
-const totalMedia = () => [...rooms.values()].reduce((sum, r) => sum + r.mediaBytes, 0);
+let uploading = 0; // байты загрузок, которые ещё идут: тоже занимают память
+const totalMedia = () => uploading + [...rooms.values()].reduce((sum, r) => sum + r.mediaBytes, 0);
 function dropMedia(r, m) {
   if (!m.media?.buf) return;
   r.mediaBytes -= m.media.buf.length;
@@ -276,14 +325,40 @@ function chatAction(r, from, action, body) {
 
 const CHAT_ACTIONS = ['/chat', '/react', '/seen', '/edit', '/delete'];
 
-const server = http.createServer((req, res) => {
-  const u = new URL(req.url, 'http://localhost');
+const ROOM_ROUTES = new Set(['/events', '/media', '/upload', '/state', '/typing', ...CHAT_ACTIONS]);
+
+// Тело небольшого POST-запроса; больше 4 КБ — 413.
+function readBody(req, res, done) {
+  let body = '';
+  req.setEncoding('utf8'); // иначе буква, разрезанная между кусками, портится
+  req.on('data', (c) => {
+    body += c;
+    if (body.length > 4096) tooBig(req, res);
+  });
+  req.on('end', () => { if (!res.headersSent) done(body); });
+}
+
+// 413 и закрыть соединение после ответа (если оборвать сразу, телефон не увидит причину).
+function tooBig(req, res) {
+  if (res.headersSent) return;
+  req.removeAllListeners('data');
+  res.writeHead(413, { connection: 'close' }).end();
+  res.on('finish', () => req.destroy());
+}
+
+function handle(req, res) {
+  let u;
+  try { u = new URL(req.url, 'http://localhost'); } catch { return res.writeHead(400).end(); }
 
   if (req.method === 'GET' && files[u.pathname]) {
-    const [file, type] = files[u.pathname];
-    res.writeHead(200, { 'content-type': type });
-    fs.createReadStream(path.join(__dirname, 'public', file)).pipe(res);
-    return;
+    const f = files[u.pathname];
+    const gzip = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+    return res.writeHead(200, {
+      ...PAGE_HEADERS,
+      'content-type': f.type,
+      vary: 'accept-encoding',
+      ...(gzip && { 'content-encoding': 'gzip' }),
+    }).end(gzip ? f.gz : f.body);
   }
 
   if (req.method === 'GET' && u.pathname === '/search') {
@@ -309,42 +384,46 @@ const server = http.createServer((req, res) => {
     return replyJson(res, Promise.resolve(list));
   }
 
+  if (!ROOM_ROUTES.has(u.pathname)) return res.writeHead(404).end();
   const name = u.searchParams.get('room') || '';
   const id = u.searchParams.get('id') || '';
   if (!ROOM.test(name) || !id || id.length > 64) return res.writeHead(400).end();
+  const r = rooms.get(name);
+  const from = r && [...r.clients].find((c) => c.id === id); // действовать в комнате может только тот, кто в ней
 
   if (req.method === 'GET' && u.pathname === '/events') {
+    const room = getRoom(name, u.searchParams.get('mode'), u.searchParams.get('title'));
+    if (!room) return res.writeHead(503).end(); // слишком много комнат
     res.writeHead(200, {
       'content-type': 'text/event-stream',
       'cache-control': 'no-cache',
       'x-accel-buffering': 'no',
     });
-    const r = getRoom(name, u.searchParams.get('mode'), u.searchParams.get('title'));
+    const others = new Set([...room.clients].filter((c) => c.id !== id).map((c) => c.id));
     // shortcut: комнату для двоих защищает только длинный случайный код в ссылке; пароль или вход по аккаунту — если ссылки начнут утекать.
-    if (r.mode === 'private' && new Set([...r.clients].filter((c) => c.id !== id).map((c) => c.id)).size >= 2) {
+    if ((room.mode === 'private' && others.size >= 2) || room.clients.size >= MAX_CLIENTS) {
       send(res, { type: 'full' });
+      if (!room.clients.size) leaveRoom(name, room); // комнату могли создать только что — пустую не держим вечно
       return res.end();
     }
     res.id = id;
     res.pid = pidOf(id);
     res.name = cleanText(u.searchParams.get('name'), 24) || 'Гость';
-    r.clients.add(res);
-    if (r.state) send(res, snapshot(r.state));
-    announceViewers(r);
-    for (const m of r.msgs.values()) send(res, chatEvent(m, res)); // история чата для вошедшего
+    room.clients.add(res);
+    if (room.state) send(res, snapshot(room.state));
+    announceViewers(room);
+    for (const m of room.msgs.values()) send(res, chatEvent(m, res)); // история чата для вошедшего
     const ping = setInterval(() => res.write(': ping\n\n'), 25000); // хостинги рвут молчащие соединения
     req.on('close', () => {
       clearInterval(ping);
-      r.clients.delete(res);
-      if (r.clients.size) announceViewers(r);
-      else rooms.delete(name);
+      room.clients.delete(res);
+      leaveRoom(name, room);
     });
     return;
   }
 
   if (req.method === 'GET' && u.pathname === '/media') {
-    const r = rooms.get(name);
-    const m = r && [...r.clients].some((c) => c.id === id) && r.msgs.get(Number(u.searchParams.get('msg')));
+    const m = from && r.msgs.get(Number(u.searchParams.get('msg')));
     if (!m?.media?.buf) return res.writeHead(404).end(); // файлы комнаты видят только те, кто в ней
     return res.writeHead(200, {
       'content-type': m.media.type,
@@ -354,23 +433,35 @@ const server = http.createServer((req, res) => {
     }).end(m.media.buf);
   }
 
-  if (req.method === 'POST' && u.pathname === '/upload') {
+  if (req.method !== 'POST') return res.writeHead(404).end();
+  if (!from) return res.writeHead(400).end();
+  if (!allow(from)) return res.writeHead(429).end();
+
+  if (u.pathname === '/upload') {
     const kind = u.searchParams.get('kind');
     const type = (req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-    if (!MEDIA_TYPES[kind]?.includes(type)) return res.writeHead(415).end();
+    if (!Object.hasOwn(MEDIA_TYPES, kind) || !MEDIA_TYPES[kind].includes(type)) return res.writeHead(415).end();
+    const declared = Number(req.headers['content-length']) || 0;
+    if (declared > MAX_FILE) return tooBig(req, res);
+    if (totalMedia() + Math.max(declared, 1) > ALL_MEDIA) return res.writeHead(507).end();
     const chunks = [];
     let size = 0;
+    const settle = () => { uploading -= size; size = 0; };
     req.on('data', (c) => {
+      if (size + c.length > MAX_FILE) {
+        settle();
+        return tooBig(req, res);
+      }
       size += c.length;
-      if (size <= MAX_FILE) return chunks.push(c);
-      res.writeHead(413).end();
-      req.destroy();
+      uploading += c.length;
+      chunks.push(c);
     });
+    req.on('close', settle);
     req.on('end', () => {
-      const r = rooms.get(name);
-      const from = r && [...r.clients].find((c) => c.id === id);
+      if (res.headersSent) return;
       const buf = Buffer.concat(chunks);
-      if (!from || !buf.length) return res.writeHead(400).end();
+      settle();
+      if (!buf.length || !r.clients.has(from)) return res.writeHead(400).end();
       if (kind === 'photo' && !(buf[0] === 0xff && buf[1] === 0xd8)) return res.writeHead(400).end(); // не JPEG
       if (totalMedia() + buf.length > ALL_MEDIA) return res.writeHead(507).end();
       const media = { kind, type, buf };
@@ -384,41 +475,38 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (req.method === 'POST' && ['/state', '/typing', ...CHAT_ACTIONS].includes(u.pathname)) {
-    let body = '';
-    req.setEncoding('utf8'); // иначе буква, разрезанная между кусками, портится
-    req.on('data', (c) => {
-      body += c;
-      if (body.length > 4096) req.destroy();
-    });
-    req.on('end', () => {
-      const r = rooms.get(name);
-      if (!r) return res.writeHead(400).end();
+  readBody(req, res, (body) => {
+    if (u.pathname === '/typing') {
+      // от спама «печатает» защищает общий лимит allow(): не больше ~3 действий в секунду
+      for (const c of r.clients) if (c.id !== id) send(c, { type: 'typing', from: from.pid, name: from.name });
+      return res.writeHead(204).end();
+    }
+    if (CHAT_ACTIONS.includes(u.pathname)) {
+      return res.writeHead(chatAction(r, from, u.pathname, body) ? 204 : 400).end();
+    }
+    const s = parseState(body, r.state); // /state
+    if (!s) return res.writeHead(400).end();
+    r.state = s;
+    const msg = snapshot(s);
+    for (const c of r.clients) if (c.id !== id) send(c, msg); // отправителю эхо не шлём
+    res.writeHead(204).end();
+  });
+}
 
-      const from = [...r.clients].find((c) => c.id === id); // писать в чат может только тот, кто в комнате
-      if (u.pathname === '/typing') {
-        if (!from) return res.writeHead(400).end();
-        for (const c of r.clients) if (c.id !== id) send(c, { type: 'typing', from: from.pid, name: from.name });
-        return res.writeHead(204).end();
-      }
-      if (CHAT_ACTIONS.includes(u.pathname)) {
-        return res.writeHead(from && chatAction(r, from, u.pathname, body) ? 204 : 400).end();
-      }
-
-      const s = parseState(body, r.state);
-      if (!s) return res.writeHead(400).end();
-      r.state = s;
-      const msg = snapshot(s);
-      for (const c of r.clients) if (c.id !== id) send(c, msg); // отправителю эхо не шлём
-      res.writeHead(204).end();
-    });
-    return;
+const server = http.createServer((req, res) => {
+  try {
+    handle(req, res);
+  } catch (e) { // одна ошибка в запросе не должна ронять все комнаты
+    console.error('request failed:', req.method, JSON.stringify(req.url), e);
+    if (!res.headersSent) res.writeHead(500).end();
+    else res.destroy();
   }
-
-  res.writeHead(404).end();
 });
 
 if (require.main === module) {
+  // Ошибка внутри обработчика событий (не в самом запросе) тоже не должна ронять всех: пишем в лог и работаем дальше.
+  process.on('uncaughtException', (e) => console.error('uncaught:', e));
+  process.on('unhandledRejection', (e) => console.error('unhandled rejection:', e));
   const port = process.env.PORT || 3000;
   server.listen(port, () => console.log(`Кино вдвоём: http://localhost:${port}`));
 }
