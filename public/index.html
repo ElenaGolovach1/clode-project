@@ -13,7 +13,7 @@
   body { margin: 0; padding: max(12px, env(safe-area-inset-top)) 12px 24px; font: 16px system-ui, sans-serif; background: #111; color: #eee; }
   h1 { font-size: 22px; margin: 8px 0 16px; }
   label { display: block; margin-top: 12px; color: #bbb; font-size: 14px; }
-  input, button { font: inherit; padding: 10px 12px; border-radius: 8px; border: 1px solid #444; background: #222; color: #eee; }
+  input, button { box-sizing: border-box; max-width: 100%; font: inherit; padding: 10px 12px; border-radius: 8px; border: 1px solid #444; background: #222; color: #eee; }
   button { background: #e50914; border: 0; color: #fff; }
   .row { display: flex; gap: 8px; margin: 6px 0; }
   .row input { flex: 1; min-width: 0; }
@@ -23,6 +23,8 @@
   #chat { max-height: 30vh; overflow-y: auto; margin-top: 12px; }
   .msg { width: fit-content; max-width: 80%; margin: 4px 0; padding: 6px 10px; border-radius: 12px; background: #2a2a2a; overflow-wrap: anywhere; }
   .msg.mine { margin-left: auto; background: #6b1015; }
+  .msg.bot { background: #1d2b3a; }
+  .pick { display: block; width: 100%; margin-top: 6px; text-align: left; background: #33465a; }
 </style>
 </head>
 <body>
@@ -48,7 +50,7 @@
 
   <div id="chat" aria-live="polite" aria-label="Чат"></div>
   <form id="say" class="row">
-    <input id="text" maxlength="500" autocomplete="off" placeholder="Сообщение…" aria-label="Сообщение">
+    <input id="text" maxlength="500" autocomplete="off" placeholder="Сообщение или /фильм название" aria-label="Сообщение">
     <button>Отправить</button>
   </form>
 </section>
@@ -129,16 +131,65 @@ function post(path, data) {
 
 function addChat(m) {
   const p = document.createElement('p');
-  p.className = m.mine ? 'msg mine' : 'msg';
+  p.className = m.mine ? 'msg mine' : m.bot ? 'msg bot' : 'msg';
   p.textContent = m.text; // только textContent: чужое сообщение не должно выполниться как HTML
   $('chat').append(p);
   $('chat').scrollTop = $('chat').scrollHeight; // прокручиваем только чат, не страницу с видео
+  return p;
+}
+
+const botSay = (text) => addChat({ text: '🎬 ' + text, bot: true });
+
+// Бот ищет только свободные фильмы Internet Archive (коллекция feature_films). Результаты видит только тот, кто искал.
+async function findMovies(query) {
+  const q = query.replace(/[^\p{L}\p{N}\s]/gu, ' ').trim(); // спецсимволы ломают язык запросов archive.org
+  if (!q) return botSay('Напишите название после /фильм, например: /фильм nosferatu');
+  botSay(`Ищу «${q}»…`);
+  const params = new URLSearchParams([
+    ['q', `title:(${q}) AND collection:feature_films AND mediatype:movies`],
+    ['fl[]', 'identifier'], ['fl[]', 'title'], ['fl[]', 'year'],
+    ['sort[]', 'downloads desc'], ['rows', '5'], ['output', 'json'],
+  ]);
+  try {
+    const docs = (await (await fetch(`https://archive.org/advancedsearch.php?${params}`)).json()).response.docs;
+    if (!docs.length) return botSay('Ничего не нашёл. Попробуйте по-английски: многие фильмы подписаны так.');
+    const p = botSay('Нашёл, нажмите, чтобы открыть у обоих:');
+    for (const d of docs) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pick';
+      b.textContent = d.year ? `${d.title} (${d.year})` : `${d.title}`;
+      b.onclick = () => openMovie(d.identifier);
+      p.append(b);
+    }
+  } catch {
+    botSay('Поиск сейчас недоступен, попробуйте позже');
+  }
+}
+
+async function openMovie(id) {
+  try {
+    const files = (await (await fetch(`https://archive.org/metadata/${encodeURIComponent(id)}`)).json()).files || [];
+    const mp4 = files.filter((f) => /\.mp4$/i.test(f.name));
+    const f = mp4.find((f) => /h\.264/i.test(f.format)) || mp4[0]; // h.264 играет и на iPhone
+    if (!f) return botSay('У этого фильма нет mp4, выберите другой');
+    const path = [id, ...f.name.split('/')].map(encodeURIComponent).join('/');
+    $('url').value = `https://archive.org/download/${path}`;
+    $('load').click(); // дальше как обычная ссылка: откроется у обоих
+  } catch {
+    botSay('Не удалось открыть фильм, попробуйте другой');
+  }
 }
 
 $('say').onsubmit = (e) => {
   e.preventDefault();
   const text = $('text').value.trim();
-  if (text) post('chat', { text }).then((ok) => { if (ok) $('text').value = ''; });
+  if (text.toLowerCase().startsWith('/фильм')) {
+    $('text').value = '';
+    findMovies(text.slice(6));
+  } else if (text) {
+    post('chat', { text }).then((ok) => { if (ok) $('text').value = ''; });
+  }
 };
 
 // Общее состояние уже «играет» (например, iPhone не дал запуститься сам): догоняем, а не рассылаем свою отстающую позицию.
