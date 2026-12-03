@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Кино">
+<meta name="theme-color" content="#111111">
+<link rel="manifest" href="/manifest.json">
+<title>Кино вдвоём</title>
+<style>
+  body { margin: 0; padding: max(12px, env(safe-area-inset-top)) 12px 24px; font: 16px system-ui, sans-serif; background: #111; color: #eee; }
+  h1 { font-size: 22px; margin: 8px 0 16px; }
+  label { display: block; margin-top: 12px; color: #bbb; font-size: 14px; }
+  input, button { font: inherit; padding: 10px 12px; border-radius: 8px; border: 1px solid #444; background: #222; color: #eee; }
+  button { background: #e50914; border: 0; color: #fff; }
+  .row { display: flex; gap: 8px; margin: 6px 0; }
+  .row input { flex: 1; min-width: 0; }
+  video { display: block; width: 100%; max-height: 70vh; margin-top: 16px; background: #000; border-radius: 8px; }
+  #status { color: #8f8; font-size: 14px; }
+  #hint { color: #fc6; }
+</style>
+</head>
+<body>
+<h1>Кино вдвоём</h1>
+
+<section id="join">
+  <label for="room">Код комнаты (одинаковый у вас обоих)</label>
+  <div class="row"><input id="room" autocomplete="off" autocapitalize="off" maxlength="32"><button id="go">Войти</button></div>
+</section>
+
+<section id="watch" hidden>
+  <p id="status" role="status"></p>
+  <button id="share">Пригласить второго</button>
+
+  <label for="url">Ссылка на видео (прямая ссылка на mp4): откроется у обоих</label>
+  <div class="row"><input id="url" type="url" inputmode="url" placeholder="https://…"><button id="load">Открыть</button></div>
+
+  <label for="file">или файл с телефона (у второго должен быть тот же файл)</label>
+  <input id="file" type="file" accept="video/*">
+
+  <video id="v" controls playsinline></video>
+  <p id="hint" hidden>Нажмите ▶, чтобы смотреть вместе</p>
+</section>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const v = $('v');
+const me = Math.random().toString(36).slice(2); // crypto.randomUUID нет на http://, а по Wi-Fi адресу будет http
+let room;
+let shared = null;     // последнее общее состояние: { playing, time, at }
+let sharedUrl = '';    // последняя общая ссылка
+
+const params = new URLSearchParams(location.search);
+$('room').value = params.get('room') || Math.random().toString(36).slice(2, 8);
+$('go').onclick = join;
+
+function status(text) { $('status').textContent = text; }
+function hint(show) { $('hint').hidden = !show; }
+
+function join() {
+  room = $('room').value.trim().toLowerCase();
+  if (!/^[a-z0-9-]{1,32}$/.test(room)) return alert('Код комнаты: латинские буквы, цифры и дефис');
+  history.replaceState(null, '', '?room=' + room);
+  $('join').hidden = true;
+  $('watch').hidden = false;
+  status('Подключение…');
+  const es = new EventSource(`/events?room=${room}&id=${me}`); // сам переподключается при обрыве
+  es.onmessage = (e) => onMessage(JSON.parse(e.data));
+  es.onerror = () => status('Связь потеряна, переподключаемся…');
+}
+
+function onMessage(m) {
+  if (m.type === 'viewers') return status(m.n > 1 ? `Вы вместе: ${m.n} в комнате` : 'Ждём второго зрителя…');
+  if (m.url && m.url !== sharedUrl) {
+    sharedUrl = m.url;
+    $('url').value = m.url;
+    v.src = m.url;
+  }
+  shared = { playing: m.playing, time: m.time, at: Date.now() };
+  sync();
+}
+
+function expectedTime() {
+  return shared.time + (shared.playing ? (Date.now() - shared.at) / 1000 : 0);
+}
+
+// Подогнать своё видео под общее состояние.
+function sync() {
+  if (!shared || v.readyState === 0) return; // видео ещё не загружено: догоним в loadedmetadata
+  const t = expectedTime();
+  if (Math.abs(v.currentTime - t) > 1) v.currentTime = t;
+  if (shared.playing && v.paused) v.play().then(() => hint(false), () => hint(true)); // iPhone не даёт запуск без нажатия
+  if (!shared.playing && !v.paused) v.pause();
+}
+
+// Пользователь сам нажал play/pause/перемотку: сообщить второму.
+function report() {
+  if (!room) return;
+  hint(false);
+  const playing = !v.paused;
+  // Совпадает с общим состоянием: это наш же sync(), второму слать нечего.
+  if (shared && shared.playing === playing && Math.abs(expectedTime() - v.currentTime) < 1) return;
+  shared = { playing, time: v.currentTime, at: Date.now() };
+  post({ playing, time: v.currentTime });
+}
+
+function post(state) {
+  fetch(`/state?room=${room}&id=${me}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(state),
+  }).then((r) => { if (!r.ok) status('Сервер не принял действие'); }, () => status('Нет связи с сервером'));
+}
+
+['play', 'pause', 'seeked'].forEach((e) => v.addEventListener(e, report));
+v.addEventListener('loadedmetadata', sync);
+
+$('load').onclick = () => {
+  const url = $('url').value.trim();
+  if (!/^https?:\/\//i.test(url)) return alert('Нужна ссылка, которая начинается с https://');
+  sharedUrl = url;
+  v.src = url;
+  shared = { playing: false, time: 0, at: Date.now() };
+  post({ playing: false, time: 0, url });
+};
+
+$('file').onchange = () => {
+  const f = $('file').files[0];
+  if (f) v.src = URL.createObjectURL(f);
+};
+
+$('share').onclick = () => {
+  const link = location.href;
+  if (navigator.share) navigator.share({ title: 'Кино вдвоём', text: 'Смотрим вместе', url: link }).catch(() => {});
+  else prompt('Отправьте эту ссылку второму:', link);
+};
+</script>
+</body>
+</html>
