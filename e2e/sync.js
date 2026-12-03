@@ -1,0 +1,107 @@
+// Синхронизация в настоящем браузере: два эмулированных телефона в одной комнате.
+// Запуск: npm run test:e2e (один раз до этого: npm install && npx playwright install chromium)
+const test = require('node:test');
+const assert = require('node:assert');
+const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium, devices } = require('playwright');
+const server = require('../server');
+
+const video = fs.readFileSync(path.join(__dirname, 'video.webm'));
+// Отдаёт видео по частям (Range): без этого браузер не умеет перематывать.
+const videoServer = http.createServer((req, res) => {
+  if (req.url !== '/video.webm') return res.writeHead(404).end();
+  const m = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '');
+  const start = m ? +m[1] : 0;
+  const end = m && m[2] ? +m[2] : video.length - 1;
+  res.writeHead(m ? 206 : 200, {
+    'content-type': 'video/webm',
+    'accept-ranges': 'bytes',
+    'content-length': end - start + 1,
+    ...(m && { 'content-range': `bytes ${start}-${end}/${video.length}` }),
+  });
+  res.end(video.subarray(start, end + 1));
+});
+
+const listen = (s) => new Promise((ok) => s.listen(0, () => ok(`http://localhost:${s.address().port}`)));
+const state = (p) => p.evaluate(() => {
+  const v = document.getElementById('v');
+  return { paused: v.paused, t: v.currentTime };
+});
+const near = (a, b, d) => assert.ok(Math.abs(a - b) < d, `расхождение ${a.toFixed(1)} и ${b.toFixed(1)}`);
+
+test('два телефона смотрят синхронно', async (t) => {
+  const app = await listen(server);
+  const media = await listen(videoServer);
+  const browser = await chromium.launch();
+  t.after(async () => {
+    await browser.close();
+    server.closeAllConnections();
+    server.close();
+    videoServer.close();
+  });
+
+  const phone = async (name) => (await browser.newContext(devices[name])).newPage();
+  const galaxy = await phone('Galaxy S9+');
+  const iphone = await phone('iPhone 13');
+  // Как настоящий iPhone: сам запустить видео не может, пока человек не нажмёт ▶.
+  await iphone.addInitScript(() => {
+    const play = HTMLMediaElement.prototype.play;
+    window.blockPlay = true;
+    HTMLMediaElement.prototype.play = function () {
+      return window.blockPlay ? Promise.reject(new DOMException('', 'NotAllowedError')) : play.call(this);
+    };
+  });
+
+  for (const p of [galaxy, iphone]) {
+    await p.goto(`${app}/?room=e2e`);
+    await p.click('#go');
+  }
+  await iphone.waitForFunction(() => document.getElementById('status').textContent.includes('2'));
+  await galaxy.fill('#url', `${media}/video.webm`);
+  await galaxy.click('#load');
+  await iphone.waitForFunction(() => document.getElementById('v').readyState > 0);
+
+  await t.test('iPhone нажал ▶ позже: он догоняет, а не отматывает второго назад', async () => {
+    await galaxy.evaluate(() => document.getElementById('v').play());
+    await iphone.waitForSelector('#hint:not([hidden])');
+    await iphone.waitForTimeout(2500);
+    const before = (await state(galaxy)).t;
+    await iphone.evaluate(() => {
+      window.blockPlay = false;
+      document.getElementById('v').play(); // нажатие ▶
+    });
+    await iphone.waitForTimeout(1000);
+    const g = await state(galaxy);
+    const i = await state(iphone);
+    assert.ok(g.t >= before, `Galaxy отмотало назад: ${before.toFixed(1)} → ${g.t.toFixed(1)}`);
+    assert.strictEqual(i.paused, false);
+    near(g.t, i.t, 1);
+  });
+
+  await t.test('телефон, отставший из-за подгрузки, подтягивается сам', async () => {
+    await iphone.evaluate(() => { document.getElementById('v').playbackRate = 0.5; }); // отстаёт на 0,5 с каждую секунду
+    await iphone.waitForTimeout(10000); // без подтягивания отстал бы на 5 с
+    near((await state(galaxy)).t, (await state(iphone)).t, 3);
+    await iphone.evaluate(() => { document.getElementById('v').playbackRate = 1; });
+  });
+
+  await t.test('перемотка и пауза повторяются у второго', async () => {
+    await galaxy.evaluate(() => { document.getElementById('v').currentTime = 60; });
+    await iphone.waitForTimeout(1500);
+    const i = await state(iphone);
+    assert.ok(i.t > 59, `iPhone не перемотал: ${i.t.toFixed(1)}`);
+    near((await state(galaxy)).t, i.t, 1);
+
+    await iphone.evaluate(() => document.getElementById('v').pause());
+    await galaxy.waitForTimeout(1000);
+    assert.strictEqual((await state(galaxy)).paused, true);
+  });
+
+  await t.test('ссылка не на видео: показывается подсказка', async () => {
+    await galaxy.fill('#url', `${media}/nope.mp4`);
+    await galaxy.click('#load');
+    await galaxy.waitForFunction(() => document.getElementById('status').textContent.includes('не открывается'));
+  });
+});

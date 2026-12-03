@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
+const http = require('node:http');
 const server = require('./server');
 
 function reader(res) {
@@ -19,8 +20,12 @@ function reader(res) {
   };
 }
 
-test('синхронизация: второй получает действие, новичок получает текущее состояние', async () => {
+test('синхронизация: второй получает действие, новичок получает текущее состояние', async (t) => {
   await new Promise((ok) => server.listen(0, ok));
+  t.after(() => {
+    server.closeAllConnections(); // открытые SSE-соединения иначе держат процесс, и упавший тест зависает
+    server.close();
+  });
   const base = `http://localhost:${server.address().port}`;
   const post = (body, room = 'r1') =>
     fetch(`${base}/state?room=${room}&id=a`, { method: 'POST', body: JSON.stringify(body) });
@@ -44,6 +49,16 @@ test('синхронизация: второй получает действие
   assert.ok(s.time >= 10);
   assert.deepStrictEqual(await c(), { type: 'viewers', n: 2 });
 
-  server.closeAllConnections();
-  server.close();
+  // Русская буква разрезана между двумя кусками тела запроса.
+  const url = 'https://e.com/фильм.mp4';
+  const body = Buffer.from(JSON.stringify({ playing: false, time: 0, url }));
+  const cut = body.indexOf(Buffer.from('ф')) + 1;
+  const status = await new Promise((done, fail) => {
+    const req = http.request(`${base}/state?room=r1&id=a`, { method: 'POST' }, (res) => done(res.statusCode));
+    req.on('error', fail);
+    req.write(body.subarray(0, cut));
+    setTimeout(() => req.end(body.subarray(cut)), 50);
+  });
+  assert.strictEqual(status, 204);
+  assert.strictEqual((await c()).url, url);
 });

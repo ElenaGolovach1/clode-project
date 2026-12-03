@@ -80,6 +80,7 @@ const server = http.createServer((req, res) => {
 
   if (req.method === 'POST' && u.pathname === '/state') {
     let body = '';
+    req.setEncoding('utf8'); // иначе буква, разрезанная между кусками, портится
     req.on('data', (c) => {
       body += c;
       if (body.length > 4096) req.destroy();

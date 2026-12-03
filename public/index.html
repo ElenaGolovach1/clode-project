@@ -114,8 +114,12 @@ function post(state) {
   }).then((r) => { if (!r.ok) status('Сервер не принял действие'); }, () => status('Нет связи с сервером'));
 }
 
-['play', 'pause', 'seeked'].forEach((e) => v.addEventListener(e, report));
+// Общее состояние уже «играет» (например, iPhone не дал запуститься сам): догоняем, а не рассылаем свою отстающую позицию.
+v.addEventListener('play', () => (shared && shared.playing ? sync() : report()));
+['pause', 'seeked'].forEach((e) => v.addEventListener(e, report));
 v.addEventListener('loadedmetadata', sync);
+v.addEventListener('error', () => status('Видео не открывается: нужна прямая ссылка на файл .mp4 (https://)'));
+setInterval(sync, 5000); // подтягиваемся, если видео отстало из-за подгрузки
 
 $('load').onclick = () => {
   const url = $('url').value.trim();

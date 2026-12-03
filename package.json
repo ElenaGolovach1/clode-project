@@ -6,7 +6,11 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "test:e2e": "node --test e2e/sync.js"
+  },
+  "devDependencies": {
+    "playwright": "^1.63.0"
   },
   "engines": {
     "node": ">=18"
