@@ -118,22 +118,23 @@ test('два телефона смотрят синхронно', async (t) => {
   });
 
   await t.test('поиск отдельно от чата: находит фильм и открывает его у обоих', async () => {
-    // Запросы страницы к нашему /search и /movie подменяем; серверную часть проверяет server.test.js.
+    // Запросы страницы к нашим /search, /movie и /video подменяем; серверную часть проверяет server.test.js.
     let query;
     for (const p of [galaxy, iphone]) {
-      await p.route(/archive\.org\/download\//, (r) => r.fulfill({ body: video, contentType: 'video/webm' }));
+      await p.route(/\/video\?/, (r) => r.fulfill({ body: video, contentType: 'video/webm' }));
     }
     await galaxy.route(/\/search\?/, (r) => {
       query = new URL(r.request().url()).searchParams.get('q');
       r.fulfill({ json: [{ id: 'film-1', title: '<b>Носферату</b>', year: '1922' }] });
     });
-    await galaxy.route(/\/movie\?id=film-1$/, (r) => r.fulfill({ json: 'https://archive.org/download/film-1/film.ia.mp4' }));
+    await galaxy.route(/\/movie\?id=film-1$/, (r) => r.fulfill({ json: '/video?id=film-1&file=film.ia.mp4' }));
 
     const chatBefore = await galaxy.locator('#chat .msg').count();
     await galaxy.fill('#q', 'Носферату');
     await galaxy.click('#find button');
     await galaxy.click('.pick');
-    await iphone.waitForFunction(() => document.getElementById('url').value === 'https://archive.org/download/film-1/film.ia.mp4');
+    await iphone.waitForFunction((u) => document.getElementById('url').value === u, `${app}/video?id=film-1&file=film.ia.mp4`);
+    await iphone.waitForFunction(() => document.getElementById('v').readyState > 0); // видео через /video реально загрузилось
     assert.strictEqual(query, 'Носферату');
     assert.strictEqual(await galaxy.textContent('.pick'), '<b>Носферату</b> (1922)'); // HTML из названия не выполняется
     assert.strictEqual(await galaxy.locator('#chat .msg').count(), chatBefore); // в чат поиск ничего не пишет

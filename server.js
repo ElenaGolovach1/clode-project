@@ -2,6 +2,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const { Readable } = require('node:stream');
 
 const files = {
   '/': ['index.html', 'text/html; charset=utf-8'],
@@ -64,9 +65,39 @@ async function searchMovies(q) {
 
 async function movieUrl(id) {
   const files = (await iaJson(`/metadata/${encodeURIComponent(id)}`)).files || [];
-  const mp4 = files.filter((f) => /\.mp4$/i.test(f.name));
-  const f = mp4.find((f) => /h\.264/i.test(f.format)) || mp4[0]; // h.264 играет и на iPhone
-  return f ? `${IA}/download/${[id, ...f.name.split('/')].map(encodeURIComponent).join('/')}` : null;
+  // h.264 играет везде; старый «512Kb MPEG4» Chrome на Android может не открыть, поэтому он последний.
+  const rank = (f) => (/h\.264/i.test(f.format) ? 0 : /512kb/i.test(f.format) ? 2 : 1);
+  const f = files.filter((f) => isMp4Path(f.name)).sort((a, b) => rank(a) - rank(b))[0];
+  return f ? `/video?${new URLSearchParams({ id, file: f.name })}` : null;
+}
+
+const ID = /^\w[\w.-]{0,99}$/; // идентификатор archive.org; первый символ не точка, иначе «..» выходит из /download/
+
+function isMp4Path(name) {
+  return typeof name === 'string' && name.length <= 300 && /\.mp4$/i.test(name)
+    && !name.split('/').some((s) => s === '' || s === '.' || s === '..');
+}
+
+// Видео идёт через наш сервер: у части зрителей archive.org не открывается напрямую.
+// shortcut: весь трафик фильмов проходит через сервер и тратит лимит трафика хостинга; при частом просмотре нужен свой CDN или прямые ссылки.
+function proxyVideo(req, res, id, file) {
+  const ctrl = new AbortController();
+  res.on('close', () => ctrl.abort()); // зритель ушёл или перемотал: дальше не качаем
+  const range = req.headers.range;
+  const headers = range && /^bytes=\d*-\d*$/.test(range) ? { range } : {};
+  const url = `${IA}/download/${[id, ...file.split('/')].map(encodeURIComponent).join('/')}`;
+  fetch(url, { headers, signal: ctrl.signal })
+    .then((r) => {
+      if (r.status !== 200 && r.status !== 206) {
+        r.body?.cancel();
+        return res.writeHead(502).end();
+      }
+      const out = { 'content-type': 'video/mp4', 'accept-ranges': 'bytes' };
+      for (const h of ['content-length', 'content-range']) if (r.headers.has(h)) out[h] = r.headers.get(h);
+      res.writeHead(r.status, out);
+      Readable.fromWeb(r.body).on('error', () => res.destroy()).pipe(res);
+    })
+    .catch(() => (res.headersSent ? res.destroy() : res.writeHead(502).end()));
 }
 
 function replyJson(res, job) {
@@ -100,8 +131,14 @@ const server = http.createServer((req, res) => {
   }
   if (req.method === 'GET' && u.pathname === '/movie') {
     const id = u.searchParams.get('id') || '';
-    if (!/^[\w.-]{1,100}$/.test(id)) return res.writeHead(400).end();
+    if (!ID.test(id)) return res.writeHead(400).end();
     return replyJson(res, movieUrl(id));
+  }
+  if (req.method === 'GET' && u.pathname === '/video') {
+    const id = u.searchParams.get('id') || '';
+    const file = u.searchParams.get('file') || '';
+    if (!ID.test(id) || !isMp4Path(file)) return res.writeHead(400).end();
+    return proxyVideo(req, res, id, file);
   }
 
   const name = u.searchParams.get('room') || '';

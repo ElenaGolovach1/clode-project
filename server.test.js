@@ -86,8 +86,14 @@ test('поиск фильмов идёт через сервер к archive.org'
   // Подменяем только запросы сервера к archive.org; запросы теста к нашему серверу идут как обычно.
   globalThis.fetch = async (url, opts) => {
     if (!String(url).startsWith('https://archive.org')) return realFetch(url, opts);
-    asked.push(new URL(url));
+    asked.push({ url: new URL(url), headers: opts?.headers });
     if (archiveDown) return new Response('', { status: 503 });
+    if (String(url).includes('/download/')) {
+      return new Response('abc', { status: 206, headers: { 'content-range': 'bytes 0-2/10', 'content-length': '3', 'content-type': 'text/html' } });
+    }
+    if (String(url).includes('/metadata/film-2')) {
+      return Response.json({ files: [{ name: 'old.mp4', format: '512Kb MPEG4' }, { name: 'new.mp4', format: 'MPEG4' }] });
+    }
     if (String(url).includes('/advancedsearch.php')) {
       return Response.json({ response: { docs: [{ identifier: 'film-1', title: 'Nosferatu', year: 1922 }, { identifier: 'film-2', title: 'Без года' }] } });
     }
@@ -102,7 +108,7 @@ test('поиск фильмов идёт через сервер к archive.org'
     globalThis.fetch = realFetch;
     server.close();
   });
-  const get = (path) => realFetch(`http://localhost:${server.address().port}${path}`);
+  const get = (path, headers) => realFetch(`http://localhost:${server.address().port}${path}`, { headers });
 
   const found = await get('/search?q=' + encodeURIComponent('Носферату!'));
   assert.strictEqual(found.status, 200);
@@ -110,10 +116,27 @@ test('поиск фильмов идёт через сервер к archive.org'
     { id: 'film-1', title: 'Nosferatu', year: '1922' },
     { id: 'film-2', title: 'Без года', year: '' },
   ]);
-  assert.strictEqual(asked[0].searchParams.get('q'), 'title:(Носферату) AND collection:feature_films AND mediatype:movies');
+  assert.strictEqual(asked[0].url.searchParams.get('q'), 'title:(Носферату) AND collection:feature_films AND mediatype:movies');
 
-  const movie = await get('/movie?id=film-1');
-  assert.strictEqual(await movie.json(), 'https://archive.org/download/film-1/dir/film%201.ia.mp4'); // h.264, путь закодирован
+  // Ссылка ведёт на наш /video; выбирается h.264, без него обычный MPEG4, «512Kb» последним.
+  assert.strictEqual(await (await get('/movie?id=film-1')).json(), '/video?id=film-1&file=dir%2Ffilm+1.ia.mp4');
+  assert.strictEqual(await (await get('/movie?id=film-2')).json(), '/video?id=film-2&file=new.mp4');
+
+  // /video отдаёт файл archive.org частями и пересылает Range.
+  const video = await get('/video?id=film-1&file=dir%2Ffilm+1.ia.mp4', { range: 'bytes=0-2' });
+  assert.strictEqual(video.status, 206);
+  assert.strictEqual(await video.text(), 'abc');
+  assert.strictEqual(video.headers.get('content-range'), 'bytes 0-2/10');
+  assert.strictEqual(video.headers.get('content-type'), 'video/mp4'); // чужой тип не пропускаем
+  const last = asked.at(-1);
+  assert.strictEqual(last.url.href, 'https://archive.org/download/film-1/dir/film%201.ia.mp4');
+  assert.deepStrictEqual(last.headers, { range: 'bytes=0-2' });
+
+  // Только файлы .mp4 внутри archive.org/download/<id>/: без выхода наверх и без чужих адресов.
+  for (const bad of ['/video?id=film-1&file=..%2Fx.mp4', '/video?id=film-1&file=a%2F..%2Fb.mp4', '/video?id=film-1&file=x.exe',
+    '/video?id=..&file=x.mp4', '/video?id=film-1&file=%2Fetc.mp4', '/video?id=film-1']) {
+    assert.strictEqual((await get(bad)).status, 400, bad);
+  }
 
   assert.strictEqual((await get('/search?q=' + encodeURIComponent('!!!'))).status, 400);
   assert.strictEqual((await get('/search?q=' + 'a'.repeat(101))).status, 400);
@@ -122,4 +145,5 @@ test('поиск фильмов идёт через сервер к archive.org'
   archiveDown = true;
   assert.strictEqual((await get('/search?q=nosferatu')).status, 502);
   assert.strictEqual((await get('/movie?id=film-1')).status, 502);
+  assert.strictEqual((await get('/video?id=film-1&file=x.mp4')).status, 502);
 });

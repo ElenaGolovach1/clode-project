@@ -191,7 +191,7 @@ async function openMovie(id) {
     const url = await r.json();
     if (!url) return findStatus('У этого фильма нет mp4, выберите другой');
     findStatus('Фильм открыт у обоих. Нажмите ▶');
-    $('url').value = url;
+    $('url').value = new URL(url, location.href).href; // сервер даёт путь /video?..., второму нужен полный адрес
     $('load').click(); // дальше как обычная ссылка
   } catch {
     findStatus('Не удалось открыть фильм, попробуйте другой');
