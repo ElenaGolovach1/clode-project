@@ -202,7 +202,7 @@ async function openMovie(id) {
 v.addEventListener('play', () => (shared && shared.playing ? sync() : report()));
 ['pause', 'seeked'].forEach((e) => v.addEventListener(e, report));
 v.addEventListener('loadedmetadata', sync);
-v.addEventListener('error', () => status('Видео не открывается: нужна прямая ссылка на файл .mp4 (https://)'));
+v.addEventListener('error', () => status('Видео не открывается: файл недоступен или его формат не поддерживается. Выберите другой фильм или прямую ссылку на .mp4'));
 setInterval(sync, 5000); // подтягиваемся, если видео отстало из-за подгрузки
 
 $('load').onclick = () => {

@@ -74,30 +74,51 @@ async function movieUrl(id) {
 const ID = /^\w[\w.-]{0,99}$/; // идентификатор archive.org; первый символ не точка, иначе «..» выходит из /download/
 
 function isMp4Path(name) {
-  return typeof name === 'string' && name.length <= 300 && /\.mp4$/i.test(name)
+  // до 200 символов: закодированная ссылка (кириллица ×6) должна уложиться в лимит 2000 у parseState
+  return typeof name === 'string' && name.length <= 200 && /\.mp4$/i.test(name)
     && !name.split('/').some((s) => s === '' || s === '.' || s === '..');
 }
 
 // Видео идёт через наш сервер: у части зрителей archive.org не открывается напрямую.
 // shortcut: весь трафик фильмов проходит через сервер и тратит лимит трафика хостинга; при частом просмотре нужен свой CDN или прямые ссылки.
+const MAX_STREAMS = 20; // несколько пар зрителей; браузер держит 1–2 потока на видео
+let streams = 0;
+
 function proxyVideo(req, res, id, file) {
+  if (streams >= MAX_STREAMS) return res.writeHead(503).end();
+  streams++;
   const ctrl = new AbortController();
-  res.on('close', () => ctrl.abort()); // зритель ушёл или перемотал: дальше не качаем
+  res.on('close', () => {
+    streams--;
+    ctrl.abort(); // зритель ушёл или перемотал: дальше не качаем
+  });
+  // Ждём ответа archive.org не дольше 15 с; на сам фильм таймаута нет, он идёт часами.
+  const waiting = setTimeout(() => ctrl.abort(), 15000);
   const range = req.headers.range;
-  const headers = range && /^bytes=\d*-\d*$/.test(range) ? { range } : {};
+  // identity: иначе fetch распакует gzip, а content-length останется от сжатого ответа
+  const headers = { 'accept-encoding': 'identity', ...(range && /^bytes=\d*-\d*$/.test(range) && { range }) };
   const url = `${IA}/download/${[id, ...file.split('/')].map(encodeURIComponent).join('/')}`;
+  const fail = (why) => {
+    console.error('video proxy:', id, file, why);
+    if (res.headersSent) res.destroy();
+    else res.writeHead(502).end();
+  };
   fetch(url, { headers, signal: ctrl.signal })
     .then((r) => {
-      if (r.status !== 200 && r.status !== 206) {
+      clearTimeout(waiting);
+      if (![200, 206, 416].includes(r.status)) { // 416 (перемотка за конец) отдаём как есть, плеер с ним справляется
         r.body?.cancel();
-        return res.writeHead(502).end();
+        return fail(`archive.org ${r.status}`);
       }
       const out = { 'content-type': 'video/mp4', 'accept-ranges': 'bytes' };
       for (const h of ['content-length', 'content-range']) if (r.headers.has(h)) out[h] = r.headers.get(h);
       res.writeHead(r.status, out);
       Readable.fromWeb(r.body).on('error', () => res.destroy()).pipe(res);
     })
-    .catch(() => (res.headersSent ? res.destroy() : res.writeHead(502).end()));
+    .catch((e) => {
+      clearTimeout(waiting);
+      if (!res.destroyed) fail(e.message); // зритель сам закрыл соединение: это не ошибка
+    });
 }
 
 function replyJson(res, job) {

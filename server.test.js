@@ -88,6 +88,8 @@ test('поиск фильмов идёт через сервер к archive.org'
     if (!String(url).startsWith('https://archive.org')) return realFetch(url, opts);
     asked.push({ url: new URL(url), headers: opts?.headers });
     if (archiveDown) return new Response('', { status: 503 });
+    if (String(url).includes('/download/slow/')) return new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array([0])); } }), { status: 200 }); // фильм, который качается вечно
+    if (String(url).includes('/download/end/')) return new Response('', { status: 416, headers: { 'content-range': 'bytes */10' } });
     if (String(url).includes('/download/')) {
       return new Response('abc', { status: 206, headers: { 'content-range': 'bytes 0-2/10', 'content-length': '3', 'content-type': 'text/html' } });
     }
@@ -106,6 +108,7 @@ test('поиск фильмов идёт через сервер к archive.org'
   await new Promise((ok) => server.listen(0, ok));
   t.after(() => {
     globalThis.fetch = realFetch;
+    server.closeAllConnections();
     server.close();
   });
   const get = (path, headers) => realFetch(`http://localhost:${server.address().port}${path}`, { headers });
@@ -130,7 +133,26 @@ test('поиск фильмов идёт через сервер к archive.org'
   assert.strictEqual(video.headers.get('content-type'), 'video/mp4'); // чужой тип не пропускаем
   const last = asked.at(-1);
   assert.strictEqual(last.url.href, 'https://archive.org/download/film-1/dir/film%201.ia.mp4');
-  assert.deepStrictEqual(last.headers, { range: 'bytes=0-2' });
+  assert.deepStrictEqual(last.headers, { 'accept-encoding': 'identity', range: 'bytes=0-2' });
+
+  // Перемотка за конец: 416 отдаём плееру как есть, а не 502.
+  const end = await get('/video?id=end&file=x.mp4', { range: 'bytes=99-' });
+  assert.strictEqual(end.status, 416);
+  assert.strictEqual(end.headers.get('content-range'), 'bytes */10');
+
+  // Не больше 20 потоков одновременно; закрытый поток освобождает место.
+  const open = [];
+  for (let i = 0; i < 20; i++) {
+    const ctrl = new AbortController();
+    const r = await realFetch(`http://localhost:${server.address().port}/video?id=slow&file=x.mp4`, { signal: ctrl.signal });
+    assert.strictEqual(r.status, 200);
+    open.push(ctrl);
+  }
+  assert.strictEqual((await get('/video?id=film-1&file=x.mp4')).status, 503);
+  open.pop().abort();
+  await new Promise((ok) => setTimeout(ok, 100)); // сервер замечает закрытие соединения
+  assert.strictEqual((await get('/video?id=film-1&file=x.mp4')).status, 206);
+  open.forEach((c) => c.abort());
 
   // Только файлы .mp4 внутри archive.org/download/<id>/: без выхода наверх и без чужих адресов.
   for (const bad of ['/video?id=film-1&file=..%2Fx.mp4', '/video?id=film-1&file=a%2F..%2Fb.mp4', '/video?id=film-1&file=x.exe',
