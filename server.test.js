@@ -170,6 +170,32 @@ test('открытые комнаты, имена и «печатает»', asyn
   assert.deepStrictEqual(history[1].reply, { id: 1, name: 'Боря', text: '' });
   assert.strictEqual(history[1].seen, undefined);
   assert.strictEqual(history[1].mine, false);
+
+  // Фото и голосовые: загрузить может только участник, видеть файл — только участники комнаты.
+  const up = (kind, body, type, q = '', id = 'x') => fetch(`${base}/upload?room=pub&id=${id}&kind=${kind}${q}`, { method: 'POST', headers: { 'content-type': type }, body }).then((r) => r.status);
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+  assert.strictEqual(await up('photo', jpeg, 'image/jpeg', '&reply=2'), 204);
+  const photo = await next(w, 'chat');
+  assert.deepStrictEqual([photo.text, photo.media, photo.reply.id], ['', { kind: 'photo' }, 2]);
+  const got = await fetch(`${base}/media?room=pub&id=w&msg=${photo.id}`);
+  assert.strictEqual(got.headers.get('content-type'), 'image/jpeg');
+  assert.deepStrictEqual(Buffer.from(await got.arrayBuffer()), jpeg);
+  assert.strictEqual((await fetch(`${base}/media?room=pub&id=stranger&msg=${photo.id}`)).status, 404);
+  assert.strictEqual(await up('photo', Buffer.from('<html>'), 'image/jpeg'), 400); // не JPEG
+  assert.strictEqual(await up('photo', jpeg, 'text/html'), 415);
+  assert.strictEqual(await up('photo', jpeg, 'image/jpeg', '', 'z'), 400); // не участник
+  assert.strictEqual(await up('voice', Buffer.alloc(2 * 1024 * 1024 + 1), 'audio/mp4').catch(() => 413), 413);
+
+  assert.strictEqual(await up('voice', Buffer.from('ogg'), 'audio/webm;codecs=opus', '&dur=7.4'), 204);
+  const voice = await next(w, 'chat');
+  assert.deepStrictEqual(voice.media, { kind: 'voice', dur: 7 });
+  assert.strictEqual((await fetch(`${base}/media?room=pub&id=w&msg=${voice.id}`)).headers.get('content-type'), 'audio/webm');
+  // Ответ на голосовое цитирует «🎤 Голосовое»; фото нельзя «изменить»; удалённое фото больше не отдаётся.
+  assert.strictEqual(await act('chat', { text: 'смешно', reply: voice.id }, 'w'), 204);
+  assert.strictEqual((await next(w, 'chat')).reply.text, '🎤 Голосовое');
+  assert.strictEqual(await act('edit', { msg: photo.id, text: 'x' }), 400);
+  assert.strictEqual(await act('delete', { msg: photo.id }), 204);
+  assert.strictEqual((await fetch(`${base}/media?room=pub&id=w&msg=${photo.id}`)).status, 404);
 });
 
 test('поиск фильмов идёт через сервер к archive.org', async (t) => {

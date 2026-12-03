@@ -34,7 +34,8 @@ const near = (a, b, d) => assert.ok(Math.abs(a - b) < d, `расхождение
 test('два телефона смотрят синхронно', async (t) => {
   const app = await listen(server);
   const media = await listen(videoServer);
-  const browser = await chromium.launch();
+  // Ненастоящий микрофон: для проверки голосовых.
+  const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
   t.after(async () => {
     await browser.close();
     server.closeAllConnections();
@@ -179,6 +180,44 @@ test('два телефона смотрят синхронно', async (t) => {
     await iphone.locator(`#chat .line[data-id="${id}"] .msg.deleted`).waitFor();
     await iphone.locator('#chat .line').last().locator('.quote:has-text("Сообщение удалено")').waitFor();
     assert.strictEqual(await iphone.locator(`#chat .line[data-id="${id}"] .addReact`).count(), 0);
+  });
+
+  await t.test('фото и голосовые', async () => {
+    // Большое фото на телефоне уменьшается до 1600 px и приходит второму; по нажатию открывается на весь экран.
+    const png = await galaxy.evaluate(() => {
+      const c = document.createElement('canvas');
+      c.width = 2000;
+      c.height = 1000;
+      const g = c.getContext('2d');
+      g.fillStyle = '#a855f7';
+      g.fillRect(0, 0, 2000, 1000);
+      return c.toDataURL('image/png').split(',')[1];
+    });
+    await galaxy.setInputFiles('#photoInput', { name: 'big.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+    const img = iphone.locator('#chat .line').last().locator('img.photo');
+    await img.waitFor();
+    await iphone.waitForFunction((i) => i.naturalWidth > 0, await img.elementHandle());
+    assert.strictEqual(await img.evaluate((i) => i.naturalWidth), 1600);
+    await img.click();
+    assert.ok(await iphone.isVisible('#viewer img'));
+    await iphone.click('#viewer');
+    assert.ok(await iphone.isHidden('#viewer'));
+
+    // Голосовое: при пустом поле вместо «Отправить» — микрофон; нажал — пишет, нажал ещё раз — отправил.
+    assert.ok(await galaxy.isHidden('#send'));
+    await galaxy.click('#mic');
+    await galaxy.waitForSelector('#recBox:not([hidden])');
+    await galaxy.waitForTimeout(1500);
+    await galaxy.click('#mic');
+    const voice = iphone.locator('#chat .line').last().locator('.voice');
+    await voice.waitFor();
+    assert.match(await voice.locator('.dur').textContent(), /^0:0[12]$/);
+    await voice.locator('.play').click(); // Playwright ждёт, пока кнопка станет активной (файл загрузился)
+    await iphone.waitForFunction((v) => v.querySelector('.play').textContent === '⏸' || parseFloat(v.querySelector('.bar i').style.width) > 0, await voice.elementHandle());
+    assert.ok(await galaxy.isHidden('#recBox'));
+    await galaxy.fill('#text', 'а');
+    assert.ok(await galaxy.isVisible('#send')); // есть текст — снова «Отправить»
+    await galaxy.fill('#text', '');
   });
 
   await t.test('комната для двоих: третий по ссылке не попадает', async () => {

@@ -83,7 +83,26 @@
   #menu .acts .danger { color: #fca5a5; }
   #menu .emo button, #emojis button { padding: 6px; font-size: 24px; line-height: 1; background: transparent; border-radius: 12px; }
   #emojis { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); margin-top: 8px; padding: 6px; border-radius: 16px; background: var(--field); }
-  #emojiBtn { flex: none; padding: 0 12px; font-size: 20px; }
+  #emojiBtn, #photoBtn, #mic { flex: none; padding: 0 12px; font-size: 20px; }
+  #photoBtn { display: grid; place-items: center; margin: 0; border-radius: 14px; background: var(--field); cursor: pointer; }
+  #photoBtn:focus-within { outline: 3px solid #fff8; }
+  #photoInput { position: absolute; width: 1px; height: 1px; opacity: 0; } /* сам input прячем, нажимают на 📷 */
+  #mic.on { background: linear-gradient(135deg, #f87171, #dc2626); }
+  #mic.on::after { content: " ➤"; font-size: 16px; }
+  #recBox { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; color: #fca5a5; font-size: 14px; }
+  #recBox button { margin-left: auto; padding: 4px 10px; background: transparent; color: var(--muted); }
+  .recDot { width: 10px; height: 10px; border-radius: 50%; background: #ef4444; animation: blink 1s infinite; }
+  .photo { display: block; max-width: min(240px, 100%); max-height: 320px; margin: 2px 0; border-radius: 12px; cursor: zoom-in; }
+  .voice { display: flex; align-items: center; gap: 10px; min-width: 190px; }
+  .voice .play:disabled { opacity: .4; }
+  .voice .play { flex: none; width: 36px; height: 36px; padding: 0; border-radius: 50%; background: #ffffff26; font-size: 14px; }
+  .voice .bar { flex: 1; height: 4px; border-radius: 2px; background: #ffffff33; overflow: hidden; }
+  .voice .bar i { display: block; width: 0; height: 100%; background: currentColor; }
+  .voice .dur { font-size: 13px; font-variant-numeric: tabular-nums; opacity: .85; }
+  .gone { font-style: italic; opacity: .7; }
+  #viewer { max-width: 100vw; max-height: 100vh; padding: 0; border: 0; background: transparent; }
+  #viewer::backdrop { background: #000d; }
+  #viewer img { display: block; max-width: 100vw; max-height: 100vh; object-fit: contain; }
   .ava { position: relative; flex: none; width: 32px; height: 32px; border-radius: 50%; display: inline-grid; place-items: center; font-weight: 700; font-size: 14px; color: #fff; box-shadow: 0 0 0 2px var(--card); }
   .ava i { position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%; background: #5b5b6e; border: 2px solid var(--card); }
   .ava.on i { background: var(--ok); } /* зелёная точка — в сети */
@@ -94,7 +113,7 @@
   .dots i:nth-child(2) { animation-delay: .2s; }
   .dots i:nth-child(3) { animation-delay: .4s; }
   @keyframes blink { 0%, 80%, 100% { opacity: .2; } 40% { opacity: 1; } }
-  @media (prefers-reduced-motion: reduce) { .dots i, .line.flash .msg { animation: none; } button { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { .dots i, .line.flash .msg, .recDot { animation: none; } button { transition: none; } }
 </style>
 </head>
 <body>
@@ -169,10 +188,13 @@
     <div><b id="composeWho"></b><span id="composeText"></span></div>
     <button type="button" id="composeCancel" aria-label="Отменить">✕</button>
   </div>
+  <p id="recBox" hidden><span class="recDot" aria-hidden="true"></span>Запись <span id="recTime">0:00</span> — ➤ отправить <button type="button" id="recCancel" aria-label="Отменить запись">✕</button></p>
   <form id="say" class="row">
     <button type="button" id="emojiBtn" class="ghost" aria-label="Смайлики" aria-expanded="false" aria-controls="emojis">😊</button>
+    <label id="photoBtn" class="ghost">📷<input id="photoInput" type="file" accept="image/*" aria-label="Отправить фото"></label>
     <input id="text" maxlength="500" autocomplete="off" placeholder="Сообщение…" aria-label="Сообщение">
     <button id="send">Отправить</button>
+    <button type="button" id="mic" hidden aria-label="Записать голосовое">🎤</button>
   </form>
   <div id="menu" hidden role="toolbar" aria-label="Действия с сообщением">
     <div class="emo"></div>
@@ -185,6 +207,8 @@
   </div>
   </div>
 </section>
+
+<dialog id="viewer" aria-label="Фото"><img alt="Фото"></dialog>
 
 <script>
 const $ = (id) => document.getElementById(id);
@@ -236,6 +260,9 @@ function join(code, mode = '', title = '') {
   if (!/^[a-z0-9-]{1,32}$/.test(code || '')) return showJoinMsg('Ссылка-приглашение неверная. Попросите прислать её ещё раз.');
   room = code;
   msgs.clear();
+  mediaUrls.clear(); // номера сообщений в другой комнате начинаются заново
+  for (const a of audios.values()) a.pause();
+  audios.clear();
   const menu = $('menu');
   menu.hidden = true;
   $('chat').replaceChildren();
@@ -405,6 +432,8 @@ function addChat(m) {
   if (m.deleted) {
     p.classList.add('deleted');
     p.append(el('span', 'text', 'Сообщение удалено'));
+  } else if (m.media) {
+    p.append(m.media.gone ? el('span', 'text gone', `${mediaLabel(m)}: файл больше не хранится`) : m.media.kind === 'photo' ? photoEl(m) : voiceEl(m));
   } else {
     if (onlyEmoji(m.text) && !m.reply) p.classList.add('big'); // одни смайлики — крупно
     p.append(el('span', 'text', m.text));
@@ -441,6 +470,64 @@ function addChat(m) {
   paintOnline();
   $('chat').scrollTop = $('chat').scrollHeight; // прокручиваем только чат, не страницу с видео
   if (!m.mine) markSeen(m.id);
+}
+
+// Фото и голосовые. Файл загружаем один раз и держим как blob: при перерисовке строки не качаем заново,
+// а голосовое запускается сразу по нажатию (iPhone не даёт включить звук после ожидания загрузки).
+const mediaLabel = (m) => (m.media.kind === 'photo' ? '📷 Фото' : '🎤 Голосовое');
+const mediaUrls = new Map(); // id сообщения -> Promise<blob: URL>
+const audios = new Map();    // id сообщения -> Audio
+const mediaUrl = (id) => {
+  if (!mediaUrls.has(id)) {
+    mediaUrls.set(id, fetch(`/media?room=${room}&id=${me}&msg=${id}`)
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error())))
+      .then((b) => URL.createObjectURL(b)));
+  }
+  return mediaUrls.get(id);
+};
+const clock = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+
+function photoEl(m) {
+  const img = el('img', 'photo');
+  img.alt = `Фото от ${m.name}`;
+  mediaUrl(m.id).then((u) => { img.src = u; }, () => { img.alt = 'Фото не загрузилось'; });
+  return img;
+}
+
+function voiceEl(m) {
+  const box = el('span', 'voice');
+  box.dataset.id = m.id;
+  const play = el('button', 'play', '▶');
+  play.type = 'button';
+  play.setAttribute('aria-label', 'Слушать голосовое');
+  play.disabled = true; // пока не загрузилось
+  const bar = el('span', 'bar');
+  bar.append(el('i'));
+  box.append(play, bar, el('span', 'dur', clock(m.media.dur || 0)));
+  mediaUrl(m.id).then((u) => {
+    if (audios.has(m.id)) return paintVoice(m.id);
+    const a = new Audio(u);
+    a.preload = 'auto';
+    audios.set(m.id, a);
+    for (const ev of ['play', 'pause', 'timeupdate', 'ended']) a.addEventListener(ev, () => paintVoice(m.id));
+    paintVoice(m.id);
+  }, () => { play.setAttribute('aria-label', 'Голосовое не загрузилось'); });
+  return box;
+}
+
+// Кнопка, полоска и время голосового — по состоянию его Audio (строка могла перерисоваться).
+function paintVoice(id) {
+  const a = audios.get(id);
+  const box = document.querySelector(`#chat .voice[data-id="${id}"]`);
+  if (!a || !box) return;
+  const playing = !a.paused && !a.ended;
+  box.querySelector('.play').disabled = false;
+  box.querySelector('.play').textContent = playing ? '⏸' : '▶';
+  box.querySelector('.play').setAttribute('aria-label', playing ? 'Пауза' : 'Слушать голосовое');
+  const total = Number.isFinite(a.duration) ? a.duration : msgs.get(id)?.media.dur || 0;
+  box.querySelector('.bar i').style.width = `${total ? Math.min(100, (a.currentTime / total) * 100) : 0}%`;
+  box.querySelector('.dur').textContent = clock(playing || a.currentTime ? a.currentTime : total);
+  if (a.ended) a.currentTime = 0;
 }
 
 function changeMsg(id, change) {
@@ -482,6 +569,21 @@ function toggleReaction(id, emoji) {
 }
 
 $('chat').onclick = (e) => {
+  const play = e.target.closest('.voice .play');
+  if (play) {
+    const a = audios.get(+play.closest('.voice').dataset.id);
+    if (!a) return;
+    if (a.paused) {
+      for (const other of audios.values()) if (other !== a) other.pause(); // одно голосовое за раз
+      a.play().catch(() => {});
+    } else a.pause();
+    return;
+  }
+  const photo = e.target.closest('img.photo');
+  if (photo?.src) {
+    $('viewer').querySelector('img').src = photo.src;
+    return $('viewer').showModal();
+  }
   const quote = e.target.closest('.quote');
   if (quote) { // к исходному сообщению
     const to = document.querySelector(`#chat .line[data-id="${quote.dataset.goto}"]`);
@@ -502,7 +604,8 @@ $('chat').onclick = (e) => {
   const same = !menu.hidden && menu.dataset.id === line.dataset.id;
   menu.dataset.id = line.dataset.id;
   for (const b of menu.querySelectorAll('.own')) b.hidden = !m.mine;
-  menu.querySelector('[data-act=copy]').hidden = !navigator.clipboard;
+  menu.querySelector('[data-act=edit]').hidden ||= Boolean(m.media); // у фото и голосового нечего править
+  menu.querySelector('[data-act=copy]').hidden = !navigator.clipboard || Boolean(m.media);
   line.after(menu);
   menu.hidden = same;
   if (!same) menu.querySelector('button').focus({ preventScroll: true });
@@ -526,10 +629,11 @@ let composing = null; // { mode: 'reply' | 'edit', m }
 function compose(mode, m) {
   composing = mode && { mode, m };
   $('composeBox').hidden = !mode;
-  if (!mode) return;
+  if (!mode) return sendOrMic();
   $('composeWho').textContent = mode === 'reply' ? `Ответ: ${m.name}` : 'Редактирование';
-  $('composeText').textContent = m.text;
+  $('composeText').textContent = m.media ? mediaLabel(m) : m.text;
   if (mode === 'edit') $('text').value = m.text;
+  sendOrMic();
   $('text').focus();
 }
 $('composeCancel').onclick = () => {
@@ -587,10 +691,100 @@ $('say').onsubmit = (e) => {
   send.then((ok) => {
     if (!ok) return;
     $('text').value = '';
+    sendOrMic();
     if (composing === c) compose(null);
   });
   typingSentAt = 0;
 };
+
+// Пустое поле — кнопка микрофона, есть текст — «Отправить», как в мессенджерах.
+const canRecord = Boolean(navigator.mediaDevices?.getUserMedia && window.MediaRecorder); // только по https
+function sendOrMic() {
+  const mic = canRecord && !$('text').value.trim() && composing?.mode !== 'edit';
+  $('send').hidden = mic;
+  $('mic').hidden = !mic;
+}
+$('text').addEventListener('input', sendOrMic);
+sendOrMic();
+
+// Отправка файла: фото или голосовое. Ответ на сообщение работает и для них.
+async function upload(kind, blob, extra = {}) {
+  const c = composing?.mode === 'reply' ? composing : null;
+  const q = new URLSearchParams({ room, id: me, kind, ...extra, ...(c && { reply: c.m.id }) });
+  $('text').placeholder = kind === 'photo' ? 'Отправляю фото…' : 'Отправляю голосовое…';
+  try {
+    const r = await fetch('/upload?' + q, { method: 'POST', headers: { 'content-type': blob.type }, body: blob });
+    if (r.status === 413) alert('Файл слишком большой');
+    else if (r.status === 507) alert('На сервере закончилось место для файлов, попробуйте позже');
+    else if (!r.ok) alert('Не удалось отправить');
+    else if (composing === c && c) compose(null);
+  } catch {
+    alert('Нет связи с сервером');
+  }
+  $('text').placeholder = 'Сообщение…';
+}
+
+// Фото уменьшаем на телефоне до 1600 px и JPEG: с камеры приходит 5–10 МБ (на iPhone ещё и HEIC).
+$('photoInput').onchange = async () => {
+  const file = $('photoInput').files[0];
+  $('photoInput').value = '';
+  if (!file) return;
+  const img = new Image();
+  img.src = URL.createObjectURL(file);
+  try { await img.decode(); } catch { return alert('Это не фото или формат не поддерживается'); }
+  const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(img.naturalWidth * k);
+  canvas.height = Math.round(img.naturalHeight * k);
+  canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+  URL.revokeObjectURL(img.src);
+  canvas.toBlob((b) => (b ? upload('photo', b) : alert('Не удалось подготовить фото')), 'image/jpeg', 0.82);
+};
+
+// Голосовое: нажал 🎤 — пишет, нажал ещё раз — отправил, ✕ — отменил. Не дольше 2 минут.
+let rec = null;
+$('mic').onclick = async () => {
+  if (rec) return stopRec(true);
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch {
+    return alert('Нет доступа к микрофону. Разрешите его в настройках браузера.');
+  }
+  // mp4 играет и на iPhone, и на Android; webm — только если mp4 записывать не умеет
+  const type = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find((t) => MediaRecorder.isTypeSupported(t));
+  const mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+  const chunks = [];
+  const r = (rec = { mr, start: Date.now(), send: false });
+  mr.ondataavailable = (e) => chunks.push(e.data);
+  mr.onstop = () => {
+    stream.getTracks().forEach((t) => t.stop());
+    const blob = new Blob(chunks, { type: (mr.mimeType || type || 'audio/mp4') });
+    if (r.send && blob.size) upload('voice', blob, { dur: (Date.now() - r.start) / 1000 });
+  };
+  mr.start();
+  r.timer = setInterval(() => {
+    const sec = (Date.now() - r.start) / 1000;
+    $('recTime').textContent = clock(sec);
+    if (sec >= 120) stopRec(true);
+  }, 250);
+  $('recTime').textContent = '0:00';
+  $('recBox').hidden = false;
+  $('mic').classList.add('on');
+  $('mic').setAttribute('aria-label', 'Отправить голосовое');
+};
+function stopRec(send) {
+  if (!rec) return;
+  rec.send = send;
+  clearInterval(rec.timer);
+  rec.mr.stop();
+  rec = null;
+  $('recBox').hidden = true;
+  $('mic').classList.remove('on');
+  $('mic').setAttribute('aria-label', 'Записать голосовое');
+}
+$('recCancel').onclick = () => stopRec(false);
+$('viewer').onclick = () => $('viewer').close();
 
 // Поиск видит только тот, кто искал; выбранный фильм открывается у обоих.
 const findStatus = (text) => { $('findStatus').textContent = text; };

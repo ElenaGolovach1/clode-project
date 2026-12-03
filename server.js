@@ -21,7 +21,7 @@ function getRoom(name, mode, title) {
   let r = rooms.get(name);
   if (!r) {
     const open = mode === 'public';
-    r = { clients: new Set(), state: null, msgs: new Map(), mode: open ? 'public' : 'private', title: open ? cleanText(title, 40) || 'Открытая комната' : '' };
+    r = { clients: new Set(), state: null, msgs: new Map(), mediaBytes: 0, mode: open ? 'public' : 'private', title: open ? cleanText(title, 40) || 'Открытая комната' : '' };
     rooms.set(name, r);
   }
   return r;
@@ -185,6 +185,7 @@ function chatEvent(m, c) {
   const mine = m.pid === c.pid;
   const ev = { type: 'chat', id: m.id, text: m.text, mine, from: m.pid, name: m.name, at: m.at };
   if (m.reply) ev.reply = m.reply;
+  if (m.media && !m.deleted) ev.media = { kind: m.media.kind, ...(m.media.dur !== undefined && { dur: m.media.dur }), ...(m.media.gone && { gone: true }) };
   if (m.edited) ev.edited = true;
   if (m.deleted) ev.deleted = true;
   if (mine && m.seen) ev.seen = true;
@@ -194,21 +195,51 @@ function chatEvent(m, c) {
 }
 const reactsFor = (m, c) => [...m.reacts].map(([emoji, who]) => ({ emoji, n: who.size, mine: who.has(c.pid) }));
 
+const mediaLabel = (m) => (m.media.kind === 'photo' ? '📷 Фото' : '🎤 Голосовое');
+
+// Новое сообщение (текст или файл); reply — номер сообщения, на которое отвечают.
+function addMsg(r, from, fields, reply) {
+  const q = reply !== undefined && r.msgs.get(reply);
+  if (reply !== undefined && !q) return false;
+  r.lastMsg = (r.lastMsg || 0) + 1;
+  const msg = { id: r.lastMsg, pid: from.pid, name: from.name, at: Date.now(), reacts: new Map(), ...fields };
+  if (q) msg.reply = { id: q.id, name: q.name, text: q.deleted ? '' : q.media ? mediaLabel(q) : q.text.slice(0, 100) }; // цитата на момент ответа
+  r.msgs.set(msg.id, msg);
+  if (r.msgs.size > MAX_MSGS) {
+    const oldest = r.msgs.values().next().value;
+    dropMedia(r, oldest);
+    r.msgs.delete(oldest.id);
+  }
+  // В комнате держим не больше ROOM_MEDIA байт файлов: у самых старых файл пропадает, сообщение остаётся.
+  for (const old of r.msgs.values()) {
+    if (r.mediaBytes <= ROOM_MEDIA) break;
+    if (old !== msg) dropMedia(r, old);
+  }
+  for (const c of r.clients) send(c, chatEvent(msg, c));
+  return true;
+}
+
+// Голосовые и фото живут в памяти сервера, поэтому их объём ограничен.
+// shortcut: файлы пропадают вместе с комнатой и при перезапуске; хранить в S3/R2, если нужна долгая история.
+const MAX_FILE = 2 * 1024 * 1024;
+const ROOM_MEDIA = 20 * 1024 * 1024;
+const ALL_MEDIA = 150 * 1024 * 1024; // бесплатный Render даёт 512 МБ памяти на всё
+const MEDIA_TYPES = { photo: ['image/jpeg'], voice: ['audio/mp4', 'audio/x-m4a', 'audio/aac', 'audio/webm', 'audio/ogg', 'audio/mpeg'] };
+const totalMedia = () => [...rooms.values()].reduce((sum, r) => sum + r.mediaBytes, 0);
+function dropMedia(r, m) {
+  if (!m.media?.buf) return;
+  r.mediaBytes -= m.media.buf.length;
+  m.media.buf = null;
+  m.media.gone = true;
+}
+
 // Действия с сообщениями: что прислал зритель from. Возвращает false, если запрос неверный.
 function chatAction(r, from, action, body) {
   const x = parseJson(body);
   const m = r.msgs.get(x.msg);
   if (action === '/chat') {
     const text = chatText(x.text);
-    if (!text || (x.reply !== undefined && !r.msgs.get(x.reply))) return false;
-    const q = x.reply !== undefined && r.msgs.get(x.reply);
-    r.lastMsg = (r.lastMsg || 0) + 1;
-    const msg = { id: r.lastMsg, pid: from.pid, name: from.name, text, at: Date.now(), reacts: new Map() };
-    if (q) msg.reply = { id: q.id, name: q.name, text: q.deleted ? '' : q.text.slice(0, 100) }; // цитата на момент ответа
-    r.msgs.set(msg.id, msg);
-    if (r.msgs.size > MAX_MSGS) r.msgs.delete(r.msgs.keys().next().value);
-    for (const c of r.clients) send(c, chatEvent(msg, c));
-    return true;
+    return Boolean(text) && addMsg(r, from, { text }, x.reply);
   }
   if (action === '/seen' && m) {
     for (const old of r.msgs.values()) if (old.id <= m.id && old.pid !== from.pid) old.seen = true;
@@ -227,7 +258,7 @@ function chatAction(r, from, action, body) {
   if (m.pid !== from.pid) return false; // менять и удалять можно только своё
   if (action === '/edit') {
     const text = chatText(x.text);
-    if (!text) return false;
+    if (!text || m.media) return false;
     m.text = text;
     m.edited = true;
     for (const o of r.msgs.values()) if (o.reply?.id === m.id) o.reply.text = text.slice(0, 100);
@@ -236,6 +267,7 @@ function chatAction(r, from, action, body) {
   }
   m.deleted = true; // /delete
   m.text = '';
+  dropMedia(r, m);
   m.reacts.clear();
   for (const o of r.msgs.values()) if (o.reply?.id === m.id) o.reply.text = ''; // удалённое не остаётся в цитатах
   for (const c of r.clients) send(c, { type: 'delete', msg: m.id });
@@ -306,6 +338,48 @@ const server = http.createServer((req, res) => {
       r.clients.delete(res);
       if (r.clients.size) announceViewers(r);
       else rooms.delete(name);
+    });
+    return;
+  }
+
+  if (req.method === 'GET' && u.pathname === '/media') {
+    const r = rooms.get(name);
+    const m = r && [...r.clients].some((c) => c.id === id) && r.msgs.get(Number(u.searchParams.get('msg')));
+    if (!m?.media?.buf) return res.writeHead(404).end(); // файлы комнаты видят только те, кто в ней
+    return res.writeHead(200, {
+      'content-type': m.media.type,
+      'content-length': m.media.buf.length,
+      'cache-control': 'private, max-age=86400',
+      'x-content-type-options': 'nosniff',
+    }).end(m.media.buf);
+  }
+
+  if (req.method === 'POST' && u.pathname === '/upload') {
+    const kind = u.searchParams.get('kind');
+    const type = (req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    if (!MEDIA_TYPES[kind]?.includes(type)) return res.writeHead(415).end();
+    const chunks = [];
+    let size = 0;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size <= MAX_FILE) return chunks.push(c);
+      res.writeHead(413).end();
+      req.destroy();
+    });
+    req.on('end', () => {
+      const r = rooms.get(name);
+      const from = r && [...r.clients].find((c) => c.id === id);
+      const buf = Buffer.concat(chunks);
+      if (!from || !buf.length) return res.writeHead(400).end();
+      if (kind === 'photo' && !(buf[0] === 0xff && buf[1] === 0xd8)) return res.writeHead(400).end(); // не JPEG
+      if (totalMedia() + buf.length > ALL_MEDIA) return res.writeHead(507).end();
+      const media = { kind, type, buf };
+      if (kind === 'voice') media.dur = Math.round(Math.min(Math.max(Number(u.searchParams.get('dur')) || 0, 0), 600));
+      const replyTo = u.searchParams.get('reply');
+      r.mediaBytes += buf.length;
+      if (addMsg(r, from, { text: '', media }, replyTo === null ? undefined : Number(replyTo))) return res.writeHead(204).end();
+      r.mediaBytes -= buf.length;
+      res.writeHead(400).end();
     });
     return;
   }
