@@ -100,12 +100,15 @@ function parseState(body, prev) {
 // Поиск свободных фильмов Internet Archive идёт через наш сервер: телефону не нужен прямой доступ к archive.org.
 const IA = 'https://archive.org';
 
-async function iaJson(path) {
-  const r = await fetch(IA + path, { signal: AbortSignal.timeout(10000) });
-  if (!r.ok) throw new Error(`archive.org ${r.status}`);
-  if (Number(r.headers.get('content-length')) > 5e6) throw new Error('archive.org: слишком большой ответ'); // память сервера
+async function getJson(url) {
+  // Wikidata без своего User-Agent отвечает 403
+  const r = await fetch(url, { signal: AbortSignal.timeout(10000), headers: { 'user-agent': 'KinoVdvoem/1.0 (watch-together app)' } });
+  const host = new URL(url).host;
+  if (!r.ok) throw new Error(`${host} ${r.status}`);
+  if (Number(r.headers.get('content-length')) > 5e6) throw new Error(`${host}: слишком большой ответ`); // память сервера
   return r.json();
 }
+const iaJson = (path) => getJson(IA + path);
 
 async function searchMovies(q) {
   const params = new URLSearchParams([
@@ -115,6 +118,50 @@ async function searchMovies(q) {
   ]);
   const docs = (await iaJson(`/advancedsearch.php?${params}`)).response.docs;
   return docs.map((d) => ({ id: d.identifier, title: String(d.title), year: d.year ? String(d.year) : '' }));
+}
+
+// «Где посмотреть законно»: Wikidata знает, на каких сервисах есть фильм (Кинопоиск, Okko, ivi, Netflix…). Бесплатно, без ключа.
+// Номера полей не зашиты: берём у фильма все внешние ID, чьё название — сервис, а адрес ссылки — из шаблона в самой Wikidata.
+const WD = 'https://www.wikidata.org/w/api.php?format=json&';
+const SERVICE = /^(netflix|okko|ivi|kinopoisk|apple tv|itunes|amazon prime video|prime video|disney\+|hbo max|hulu|wink|kion|premier|start|megogo|amediateka|more\.tv|google play)\b/i;
+const RU_NAMES = { Kinopoisk: 'Кинопоиск', Ivi: 'ivi' };
+const services = new Map(); // P-номер → { name, fmt } или null, если это не сервис; поля Wikidata не меняются, храним всё время работы
+const wdEntities = async (ids, props) => (await getJson(WD + new URLSearchParams({
+  action: 'wbgetentities', ids: ids.join('|'), props, languages: 'ru|en',
+}))).entities || {};
+const best = (claims = []) => (claims.find((c) => c.rank === 'preferred') || claims.find((c) => c.rank === 'normal'))?.mainsnak?.datavalue?.value;
+
+async function whereToWatch(q) {
+  const found = (await getJson(WD + new URLSearchParams({
+    action: 'wbsearchentities', search: q, language: 'ru', uselang: 'ru', type: 'item', limit: '7',
+  }))).search || [];
+  if (!found.length) return [];
+  const items = await wdEntities(found.map((f) => f.id), 'labels|claims');
+  const ids = (it) => Object.values(it?.claims || {}).flat().filter((c) => c.mainsnak?.datatype === 'external-id' && c.rank !== 'deprecated');
+  const unknown = [...new Set(Object.values(items).flatMap(ids).map((c) => c.mainsnak.property))].filter((p) => !services.has(p));
+  for (let i = 0; i < unknown.length; i += 50) { // больше 50 за раз API не отдаёт
+    const props = await wdEntities(unknown.slice(i, i + 50), 'labels|claims');
+    for (const p of unknown.slice(i, i + 50)) {
+      const label = props[p]?.labels?.en?.value || '';
+      const fmt = best(props[p]?.claims?.P1630); // P1630 — шаблон адреса, «$1» заменяется на ID
+      services.set(p, SERVICE.test(label) && typeof fmt === 'string' && fmt.startsWith('https://')
+        ? { name: RU_NAMES[label.split(' ')[0]] || label.replace(/\s+((film|movie|work|title|show|series)\s+)?ID$/i, ''), fmt } : null);
+    }
+  }
+  return found.map((f) => {
+    const links = new Map(); // у Apple TV бывает и movie, и show ID — одна ссылка на сервис
+    for (const c of ids(items[f.id])) {
+      const sv = services.get(c.mainsnak.property);
+      const v = c.mainsnak.datavalue?.value;
+      if (sv && typeof v === 'string' && !links.has(sv.name)) links.set(sv.name, sv.fmt.replace('$1', v.split('/').map(encodeURIComponent).join('/')));
+    }
+    const year = best(items[f.id]?.claims?.P577)?.time?.slice(1, 5); // P577 — дата выхода, «+1999-03-31T…»
+    return {
+      title: items[f.id]?.labels?.ru?.value || items[f.id]?.labels?.en?.value || f.label || '',
+      desc: f.description || year || '',
+      links: [...links].map(([name, url]) => ({ name, url })),
+    };
+  }).filter((m) => m.links.length).slice(0, 5);
 }
 
 const sizeLabel = (bytes) => {
@@ -212,7 +259,7 @@ function replyJson(res, job) {
   job.then(
     (data) => res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify(data)),
     (e) => {
-      console.error('archive.org:', e.message);
+      console.error('поиск:', e.message);
       res.writeHead(502).end();
     },
   );
@@ -365,6 +412,11 @@ function handle(req, res) {
     const q = (u.searchParams.get('q') || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim(); // спецсимволы ломают язык запросов archive.org
     if (!q || q.length > 100) return res.writeHead(400).end();
     return replyJson(res, searchMovies(q));
+  }
+  if (req.method === 'GET' && u.pathname === '/where') {
+    const q = (u.searchParams.get('q') || '').trim();
+    if (!q || q.length > 100) return res.writeHead(400).end();
+    return replyJson(res, whereToWatch(q));
   }
   if (req.method === 'GET' && u.pathname === '/movie') {
     const id = u.searchParams.get('id') || '';

@@ -380,3 +380,66 @@ test('защита: сервер не падает, комнаты живут п
   assert.ok(codes.includes(429), codes.join(','));
 });
 
+
+test('где посмотреть законно: ссылки на сервисы из Wikidata', async (t) => {
+  const realFetch = globalThis.fetch;
+  const asked = [];
+  const claim = (property, value, rank = 'normal') => ({ rank, mainsnak: { property, datatype: 'external-id', datavalue: { value } } });
+  const fmt = (url, rank = 'normal') => [{ rank, mainsnak: { datavalue: { value: url } } }];
+  const props = {
+    P1874: { labels: { en: { value: 'Netflix ID' } }, claims: { P1630: [...fmt('https://www.netflix.com/gb/title/$1'), ...fmt('https://www.netflix.com/title/$1', 'preferred')] } },
+    P14727: { labels: { en: { value: 'Okko movie ID' } }, claims: { P1630: fmt('https://okko.tv/movie/$1') } },
+    P9586: { labels: { en: { value: 'Apple TV movie ID' } }, claims: { P1630: fmt('https://tv.apple.com/movie/$1') } },
+    P9751: { labels: { en: { value: 'Apple TV show ID' } }, claims: { P1630: fmt('https://tv.apple.com/show/$1') } },
+    P345: { labels: { en: { value: 'IMDb ID' } }, claims: { P1630: fmt('https://www.imdb.com/title/$1/') } }, // не сервис для просмотра
+    P2603: { labels: { en: { value: 'Kinopoisk film ID' } }, claims: { P1630: fmt('javascript:alert($1)') } }, // не https — ссылки не будет
+  };
+  globalThis.fetch = async (url, opts) => {
+    if (!String(url).startsWith('https://www.wikidata.org')) return realFetch(url, opts);
+    const u = new URL(url);
+    asked.push({ u, ua: opts?.headers?.['user-agent'] });
+    if (u.searchParams.get('action') === 'wbsearchentities') {
+      return Response.json({ search: [{ id: 'Q1', label: 'Matrix', description: 'фильм 1999 года' }, { id: 'Q2', label: 'Матрица (математика)' }] });
+    }
+    const ids = u.searchParams.get('ids').split('|');
+    if (ids[0].startsWith('P')) return Response.json({ entities: Object.fromEntries(ids.map((p) => [p, props[p] || { missing: '' }])) });
+    return Response.json({ entities: {
+      Q1: { labels: { ru: { value: 'Матрица' } }, claims: {
+        P1874: [claim('P1874', '20557937')],
+        P14727: [claim('P14727', 'matritsa/sezon 1')],
+        P9586: [claim('P9586', 'umc.1')], P9751: [claim('P9751', 'umc.2')],
+        P345: [claim('P345', 'tt0133093')], P2603: [claim('P2603', '301')],
+        P577: [{ rank: 'normal', mainsnak: { datavalue: { value: { time: '+1999-03-31T00:00:00Z' } } } }],
+      } },
+      Q2: { labels: { ru: { value: 'Матрица' } }, claims: { P345: [claim('P345', 'tt1')] } }, // не фильм: ссылок нет, в ответ не попадает
+    } });
+  };
+  await new Promise((ok) => server.listen(0, ok));
+  t.after(() => {
+    globalThis.fetch = realFetch;
+    server.closeAllConnections();
+    server.close();
+  });
+  const get = (q) => realFetch(`http://localhost:${server.address().port}/where?q=${encodeURIComponent(q)}`);
+
+  const r = await get('Матрица');
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(await r.json(), [{
+    title: 'Матрица',
+    desc: 'фильм 1999 года',
+    links: [
+      { name: 'Netflix', url: 'https://www.netflix.com/title/20557937' }, // основной шаблон, а не британский
+      { name: 'Okko', url: 'https://okko.tv/movie/matritsa/sezon%201' },
+      { name: 'Apple TV', url: 'https://tv.apple.com/movie/umc.1' }, // movie и show — одна кнопка
+    ],
+  }]);
+  assert.strictEqual(asked[0].u.searchParams.get('search'), 'Матрица');
+  assert.ok(asked.every((a) => a.ua)); // без User-Agent Wikidata отвечает 403
+
+  // Поля Wikidata запомнены: второй поиск не спрашивает их снова.
+  asked.length = 0;
+  await (await get('Matrix')).json();
+  assert.deepStrictEqual(asked.map((a) => a.u.searchParams.get('action')), ['wbsearchentities', 'wbgetentities']);
+
+  assert.strictEqual((await get('')).status, 400);
+});
