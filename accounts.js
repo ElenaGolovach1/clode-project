@@ -19,6 +19,19 @@ const AVATAR_MAX = 150 * 1024;
 const HEADERS = { apikey: KEY, 'content-type': 'application/json', ...(KEY && !KEY.startsWith('sb_') && { authorization: `Bearer ${KEY}` }) };
 
 async function rest(method, query, body) {
+  try {
+    return await call(method, query, body);
+  } catch (e) {
+    // Колонку recovery добавляют руками (alter table): пока её нет, этот запрос повторяем без неё —
+    // вход и регистрация работают, а восстановление включится само, как только колонка появится.
+    if (!/recovery/.test(e.message)) throw e;
+    console.error('в базе нет колонки recovery: alter table public.users add column recovery text;');
+    const { recovery, ...others } = body || {};
+    if (body && !Object.keys(others).length) throw e; // запрос был только про код
+    return call(method, query.replace(',recovery', ''), body && others);
+  }
+}
+async function call(method, query, body) {
   const r = await fetch(`${BASE}/rest/v1/users${query}`, {
     method,
     headers: { ...HEADERS, ...(method !== 'GET' && { prefer: 'return=representation' }) },
@@ -221,7 +234,7 @@ function route(req, res, u) {
         .then((user) => {
           if (!user) return fail(res, 409, TAKEN);
           setSession(req, res, user.id);
-          done(remember(user), { code }); // код показываем один раз — сохранить его должен сам человек
+          done(remember(user), user.recovery ? { code } : {}); // код показываем один раз (и только если он сохранился)
         }, oops);
     }
     // Забыл пароль: логин + код восстановления → новый пароль. Код одноразовый: взамен выдаём новый.
@@ -237,7 +250,7 @@ function route(req, res, u) {
           const saved = await db.update(user.id, { pass: hash, recovery });
           if (!saved) return fail(res, 401, 'Аккаунт не найден');
           setSession(req, res, user.id);
-          done(remember(saved), { code });
+          done(remember(saved), saved.recovery ? { code } : {});
         })
         .catch(oops);
     }
@@ -266,7 +279,9 @@ function route(req, res, u) {
           const full = await db.byLogin(cur.login);
           if (!full || !(await checkPass(pass, full.pass))) return fail(res, 401, 'Неверный пароль');
           const code = newCode();
-          done(remember(await db.update(uid, { recovery: await hashCode(code) })), { code });
+          const saved = await db.update(uid, { recovery: await hashCode(code) });
+          if (!saved?.recovery) return fail(res, 503, 'Восстановление пароля пока недоступно');
+          done(remember(saved), { code });
         })
         .catch(oops);
     }

@@ -529,11 +529,15 @@ test('аккаунты: регистрация, вход, фото в комна
 test('аккаунты в Supabase: правильные запросы к REST API', async (t) => {
   const rows = [];
   const seen = [];
+  let noRecovery = true; // как в базе до «alter table … add column recovery»
   const fake = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => (body += c));
     req.on('end', () => {
       const u = new URL(req.url, 'http://x');
+      if (noRecovery && /recovery/.test(u.search + body)) {
+        return res.writeHead(400, { 'content-type': 'application/json' }).end('{"code":"42703","message":"column users.recovery does not exist"}');
+      }
       seen.push(`${req.method} ${u.searchParams.get('select')} ${req.headers.apikey} ${req.headers.authorization}`);
       assert.strictEqual(u.pathname, '/rest/v1/users');
       const [col, val] = [...u.searchParams].find(([k]) => k === 'login' || k === 'id') || [];
@@ -565,10 +569,20 @@ test('аккаунты в Supabase: правильные запросы к REST 
   const base = `http://localhost:${app.address().port}`;
   const api = (p, body, cookie = '') => fetch(`${base}/api/${p}`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body) });
 
+  // Колонки ещё нет: регистрация и вход работают, кода не показываем.
+  const old = await api('register', { login: 'olga', password: 'secret-pass' });
+  assert.strictEqual(old.status, 200);
+  assert.deepStrictEqual(Object.keys(await old.json()), ['user']);
+  assert.strictEqual((await api('login', { login: 'olga', password: 'secret-pass' })).status, 200);
+  noRecovery = false; // колонку добавили — без перезапуска сервера
+  rows.length = 0;
+
   const reg = await api('register', { login: 'boris', password: 'secret-pass' });
   assert.strictEqual(reg.status, 200);
   assert.strictEqual(rows[0].login, 'boris');
   assert.match(rows[0].pass, /^s1\$/); // в базе только хэш
+  assert.match(rows[0].recovery, /^s1\$/);
+  assert.ok((await reg.clone().json()).code);
   assert.strictEqual((await api('register', { login: 'boris', password: 'secret-pass' })).status, 409);
   const me = /^hiki=[^;]*/.exec(reg.headers.get('set-cookie'))[0];
   assert.strictEqual((await api('login', { login: 'boris', password: 'secret-pass' })).status, 200);
