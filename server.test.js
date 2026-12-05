@@ -394,3 +394,52 @@ test('защита: сервер не падает, комнаты живут п
   assert.ok(codes.includes(429), codes.join(','));
 });
 
+
+test('анимированные эмодзи Noto через сервер и «взрыв» у собеседника', async (t) => {
+  const realFetch = globalThis.fetch;
+  const asked = [];
+  let down = true;
+  globalThis.fetch = async (url, opts) => {
+    if (!String(url).startsWith('https://fonts.gstatic.com')) return realFetch(url, opts);
+    const code = String(url).split('/').at(-2);
+    asked.push(code);
+    if (code === '1f4a5' && down) return new Response('', { status: 503 });
+    if (code === '2764' || code === '1f4a5') return Response.json({ v: '5.7.4', nm: code });
+    return new Response('', { status: 404 }); // 2764_fe0f и смайлики без анимации
+  };
+  await new Promise((ok) => server.listen(0, ok));
+  t.after(() => {
+    globalThis.fetch = realFetch;
+    server.closeAllConnections();
+    server.close();
+  });
+  const base = `http://localhost:${server.address().port}`;
+  const get = (code) => realFetch(`${base}/emoji/${code}.json`);
+
+  const heart = await get('2764_fe0f');
+  assert.strictEqual(heart.status, 200);
+  assert.deepStrictEqual(await heart.json(), { v: '5.7.4', nm: '2764' }); // нашли без fe0f
+  assert.deepStrictEqual(asked, ['2764_fe0f', '2764']);
+  assert.strictEqual((await get('2764_fe0f')).status, 200);
+  assert.strictEqual(asked.length, 2); // второй раз из памяти
+
+  assert.strictEqual((await get('1f600')).status, 404); // анимации нет — телефон покажет обычный смайлик
+  await get('1f600');
+  assert.strictEqual(asked.filter((c) => c === '1f600').length, 1); // и это тоже запомнено
+
+  assert.strictEqual((await get('1f4a5')).status, 502); // Google не ответил
+  down = false;
+  assert.strictEqual((await get('1f4a5')).status, 200); // сбой не запомнен, со второго раза получилось
+  assert.strictEqual((await get('..%2Fsecret')).status, 400);
+  assert.strictEqual((await get('1f600_<b>')).status, 400);
+
+  // «Взрыв»: нажал на крупный смайлик — второй получает событие; на несуществующее сообщение — 400.
+  const a = reader(await realFetch(`${base}/events?room=boom&id=a`));
+  const b = reader(await realFetch(`${base}/events?room=boom&id=b`));
+  const act = (path, body) => realFetch(`${base}/${path}?room=boom&id=a`, { method: 'POST', body: JSON.stringify(body) }).then((r) => r.status);
+  assert.strictEqual(await act('chat', { text: '🔥' }), 204);
+  assert.strictEqual(await act('burst', { msg: 1 }), 204);
+  assert.strictEqual(await act('burst', { msg: 99 }), 400);
+  for (let m = await b(); ; m = await b()) if (m.type === 'burst') { assert.deepStrictEqual(m, { type: 'burst', msg: 1 }); break; }
+  void a;
+});

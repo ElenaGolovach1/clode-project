@@ -167,12 +167,19 @@ test('два телефона смотрят синхронно', async (t) => {
   });
 
   await t.test('смайлики и реакции', async () => {
+    // Анимации Noto подменяем своей (настоящие сервер берёт у Google, это проверяет server.test.js).
+    const lottieJson = fs.readFileSync(path.join(__dirname, 'emoji.json'));
+    for (const p of [galaxy, iphone]) await p.route(/\/emoji\/1f37f\.json$/, (r) => r.fulfill({ body: lottieJson, contentType: 'application/json' }));
     await galaxy.click('#emojiBtn');
     await galaxy.click('#emojis button:has-text("🍿")');
     await galaxy.click('#send');
     await iphone.waitForSelector('#chat .msg.big:has-text("🍿")'); // одни смайлики показываются крупно
-    const emo = iphone.locator('#chat .msg.big .emo').last();
-    assert.deepStrictEqual(await emo.evaluate((e) => [e.textContent, e.classList.contains('play'), getComputedStyle(e).animationName]), ['🍿', true, 'jelly']); // новый смайлик играет
+    // Один смайлик — крупная покадровая анимация, как в Telegram; нажал — у второго разлетается «взрыв».
+    await iphone.waitForSelector('#chat .line:last-child .msg.big .sticker1 .emo svg');
+    assert.ok(await iphone.evaluate(() => document.querySelector('#chat .line:last-child .emo').anim.isPaused === false || document.querySelector('#chat .line:last-child .emo').anim.currentFrame > 0)); // новый смайлик играет
+    await iphone.click('#chat .line:last-child .msg.big .text');
+    await galaxy.waitForSelector('.particle');
+    assert.ok(await iphone.locator('.particle').count()); // и у того, кто нажал
     const last = iphone.locator('#chat .line').last();
     await last.locator('.addReact').click();
     await iphone.click('#menu button:has-text("🔥")');

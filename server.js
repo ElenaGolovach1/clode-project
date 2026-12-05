@@ -19,6 +19,7 @@ for (const [url, file, type] of [
   ['/manifest.json', 'manifest.json', 'application/manifest+json'],
   ['/robots.txt', 'robots.txt', 'text/plain; charset=utf-8'],
   ['/sw.js', 'sw.js', 'text/javascript; charset=utf-8'],
+  ['/lottie.min.js', 'lottie.min.js', 'text/javascript; charset=utf-8'], // плеер анимированных эмодзи, грузится только когда нужен
   ['/icon.svg', 'icon.svg', 'image/svg+xml'],
   ['/icon-192.png', 'icon-192.png', 'image/png'],
   ['/icon-512.png', 'icon-512.png', 'image/png'],
@@ -128,6 +129,30 @@ async function searchMovies(q) {
   ]);
   const docs = (await iaJson(`/advancedsearch.php?${params}`)).response.docs;
   return docs.map((d) => ({ id: d.identifier, title: String(d.title), year: d.year ? String(d.year) : '' }));
+}
+
+// Анимированные эмодзи Noto от Google (CC BY 4.0) в формате Lottie, как стикеры-эмодзи в Telegram.
+// Берём через наш сервер: телефон не ходит на сторонний адрес, а один и тот же смайлик не качаем повторно.
+const NOTO = 'https://fonts.gstatic.com/s/e/notoemoji/latest/';
+const EMOJI_CODE = /^[0-9a-f]{2,6}(_[0-9a-f]{2,6}){0,9}$/; // кодовые точки эмодзи: 1f602, 2764_fe0f, 1f468_200d_1f469
+const emojiCache = new Map(); // код → Promise<{ body, gz } | null>; null — у этого смайлика нет анимации
+function notoEmoji(code) {
+  if (!emojiCache.has(code)) {
+    const get = async (c) => {
+      const r = await fetch(`${NOTO}${c}/lottie.json`, { signal: AbortSignal.timeout(10000) });
+      if (r.status === 404) return null;
+      if (!r.ok) throw new Error(`fonts.gstatic.com ${r.status}`);
+      if (Number(r.headers.get('content-length')) > 1e6) return null;
+      return Buffer.from(await r.arrayBuffer());
+    };
+    // ❤️ у Google может лежать и как 2764_fe0f, и как 2764
+    const job = get(code).then((b) => b || (code.includes('_fe0f') ? get(code.replaceAll('_fe0f', '')) : null))
+      .then((b) => b && b.length <= 1e6 ? { body: b, gz: zlib.gzipSync(b) } : null);
+    job.catch(() => emojiCache.delete(code)); // сбой сети не запоминаем
+    emojiCache.set(code, job);
+    if (emojiCache.size > 300) emojiCache.delete(emojiCache.keys().next().value); // ~300 × 50 КБ памяти максимум
+  }
+  return emojiCache.get(code);
 }
 
 const sizeLabel = (bytes) => {
@@ -338,7 +363,7 @@ function chatAction(r, from, action, body) {
 
 const CHAT_ACTIONS = ['/chat', '/react', '/seen', '/edit', '/delete'];
 
-const ROOM_ROUTES = new Set(['/events', '/media', '/upload', '/state', '/typing', ...CHAT_ACTIONS]);
+const ROOM_ROUTES = new Set(['/events', '/media', '/upload', '/state', '/typing', '/burst', ...CHAT_ACTIONS]);
 
 // Тело небольшого POST-запроса; больше 4 КБ — 413.
 function readBody(req, res, done) {
@@ -379,6 +404,21 @@ function handle(req, res) {
     const q = (u.searchParams.get('q') || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim(); // спецсимволы ломают язык запросов archive.org
     if (!q || q.length > 100) return res.writeHead(400).end();
     return replyJson(res, searchMovies(q));
+  }
+  const emoji = req.method === 'GET' && /^\/emoji\/(.+)\.json$/.exec(u.pathname);
+  if (emoji) {
+    if (!EMOJI_CODE.test(emoji[1])) return res.writeHead(400).end();
+    return notoEmoji(emoji[1]).then((a) => {
+      if (!a) return res.writeHead(404, { 'cache-control': 'public, max-age=86400' }).end();
+      const gzip = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+      res.writeHead(200, {
+        'content-type': 'application/json', 'cache-control': 'public, max-age=604800', vary: 'accept-encoding',
+        ...(gzip && { 'content-encoding': 'gzip' }),
+      }).end(gzip ? a.gz : a.body);
+    }, (e) => {
+      console.error('эмодзи:', e.message);
+      res.writeHead(502).end();
+    });
   }
   if (req.method === 'GET' && u.pathname === '/movie') {
     const id = u.searchParams.get('id') || '';
@@ -496,6 +536,13 @@ function handle(req, res) {
     if (u.pathname === '/typing') {
       // от спама «печатает» защищает общий лимит allow(): не больше ~3 действий в секунду
       for (const c of r.clients) if (c.id !== id) send(c, { type: 'typing', from: from.pid, name: from.name });
+      return res.writeHead(204).end();
+    }
+    if (u.pathname === '/burst') { // нажали на крупный смайлик: второй тоже видит «взрыв», как в Telegram
+      let m;
+      try { m = r.msgs.get(Number(JSON.parse(body).msg)); } catch {}
+      if (!m || m.deleted || !m.text) return res.writeHead(400).end();
+      for (const c of r.clients) if (c.id !== id) send(c, { type: 'burst', msg: m.id });
       return res.writeHead(204).end();
     }
     if (CHAT_ACTIONS.includes(u.pathname)) {
