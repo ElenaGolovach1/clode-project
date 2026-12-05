@@ -97,6 +97,24 @@
   .msg.mine .quote { background: #0006; }
   .quote span, #composeText { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; opacity: .85; }
   .meta { float: right; margin: 6px 0 -4px 10px; font-size: 11px; opacity: .85; }
+  /* Анимированные эмодзи, как в Telegram: своя анимация для частых, проигрывается при появлении и по нажатию */
+  .msg.big .text { cursor: pointer; }
+  .emo { display: inline-block; }
+  .emo.play { animation: jelly .9s ease-in-out 2 both; }
+  .emo.play[data-a=beat] { animation-name: beat; }
+  .emo.play[data-a=shake] { animation-name: shake; }
+  .emo.play[data-a=wave] { animation-name: wave; transform-origin: 70% 90%; }
+  .emo.play[data-a=flare] { animation-name: flare; }
+  .emo.play[data-a=nod] { animation-name: nod; }
+  .react.bump { animation: bump .45s cubic-bezier(.2, .9, .3, 1.4); }
+  #emojis button:active, #menu .emo button:active { transform: scale(1.35); }
+  @keyframes jelly { 0%, 100% { transform: none; } 30% { transform: scale(1.25, .8); } 50% { transform: scale(.85, 1.15) translateY(-6px); } 70% { transform: scale(1.05, .95); } }
+  @keyframes beat { 0%, 40%, 100% { transform: none; } 15% { transform: scale(1.3); } 30% { transform: scale(1.1); } 45% { transform: scale(1.35); } 60% { transform: none; } }
+  @keyframes shake { 0%, 100% { transform: none; } 15%, 45%, 75% { transform: rotate(-14deg) scale(1.1); } 30%, 60%, 90% { transform: rotate(14deg) scale(1.1); } }
+  @keyframes wave { 0%, 100% { transform: none; } 20%, 60% { transform: rotate(-20deg); } 40%, 80% { transform: rotate(16deg); } }
+  @keyframes flare { 0%, 100% { transform: none; filter: none; } 25% { transform: scale(1.3) translateY(-6px); filter: brightness(1.4); } 50% { transform: scale(.95); } 75% { transform: scale(1.15) translateY(-3px); filter: brightness(1.2); } }
+  @keyframes nod { 0%, 100% { transform: none; } 25%, 75% { transform: translateY(-8px) rotate(-8deg); } 50% { transform: translateY(2px); } }
+  @keyframes bump { 0% { transform: scale(.6); } 60% { transform: scale(1.25); } 100% { transform: none; } }
   .msg.big .meta { float: none; display: block; font-size: 11px; line-height: 1; }
   .tick.seen { color: #a7f3d0; opacity: 1; }
   .msg.deleted { background: transparent; border: 1px dashed var(--line); color: var(--muted); font-style: italic; }
@@ -178,7 +196,8 @@
   @keyframes rise { from { opacity: 0; transform: translateY(14px); } }
   @keyframes pop { from { opacity: 0; transform: translateY(8px) scale(.94); } }
   @media (prefers-reduced-motion: reduce) {
-    .dots i, .line.flash .msg, .recDot, body::before, h1 span, h1 img, .card, .line.pop { animation: none !important; }
+    .dots i, .line.flash .msg, .recDot, body::before, h1 span, h1 img, .card, .line.pop, .emo.play, .react.bump { animation: none !important; }
+    #emojis button:active, #menu .emo button:active { transform: none; }
     button { transition: none; }
   }
 </style>
@@ -580,6 +599,30 @@ const el = (tag, cls, text) => {
   if (text !== undefined) e.textContent = text; // только textContent: чужой текст не должен выполниться как HTML
   return e;
 };
+// У частых эмодзи своя анимация, остальные пружинят.
+const EMO_ANIM = { beat: '❤️💖💕💗💓😍🥰😘♥️', shake: '😂🤣😆😹😅', wave: '👋🙏👏🙌', flare: '🔥✨⚡🎉🥳💥', nod: '👍👌✅💯' };
+const emoAnim = (g) => Object.keys(EMO_ANIM).find((k) => EMO_ANIM[k].includes(g.replace('\ufe0f', ''))) || 'jelly';
+const graphemes = (t) => (window.Intl?.Segmenter ? [...new Intl.Segmenter().segment(t)].map((x) => x.segment) : [t]);
+function emojiText(text, play) {
+  const span = el('span', 'text');
+  span.append(el('span', 'sr-only', text)); // экранный чтец читает смайлики целиком, а не по кусочкам
+  graphemes(text).forEach((g, i) => {
+    if (!g.trim()) return span.append(g);
+    const e = el('span', play ? 'emo play' : 'emo', g);
+    e.dataset.a = emoAnim(g);
+    e.setAttribute('aria-hidden', 'true');
+    e.style.animationDelay = `${i * 0.12}s`;
+    span.append(e);
+  });
+  return span;
+}
+function replayEmoji(span) {
+  for (const e of span.querySelectorAll('.emo')) {
+    e.classList.remove('play');
+    void e.offsetWidth; // перезапуск CSS-анимации
+    e.classList.add('play');
+  }
+}
 const onlyEmoji = (t) => /^[\p{Extended_Pictographic}\p{Emoji_Component}‍️\s]{1,12}$/u.test(t) && !/^[\d#*\s]+$/.test(t);
 
 const lines = new Map(); // id сообщения -> строка в чате
@@ -608,8 +651,10 @@ function addChat(m) {
   } else if (m.media) {
     p.append(m.media.gone ? el('span', 'text gone', `${mediaLabel(m)}: файл больше не хранится`) : m.media.kind === 'photo' ? photoEl(m) : voiceEl(m));
   } else {
-    if (onlyEmoji(m.text) && !m.reply) p.classList.add('big'); // одни смайлики — крупно
-    p.append(el('span', 'text', m.text));
+    if (onlyEmoji(m.text) && !m.reply) { // одни смайлики — крупно и анимированно; играют только новые, не история и не перерисовка
+      p.classList.add('big');
+      p.append(emojiText(m.text, !lines.has(m.id) && Date.now() - m.at < 15000));
+    } else p.append(el('span', 'text', m.text));
   }
   const time = new Date(m.at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
   const meta = el('span', 'meta', (m.edited && !m.deleted ? 'изм. ' : '') + time);
@@ -621,8 +666,11 @@ function addChat(m) {
     meta.append(tick);
   }
   const reacts = el('span', 'reacts');
+  const count = (t) => Number(t.split(' ')[1] || 1);
+  const before = new Map([...(lines.get(m.id)?.querySelectorAll('.react') || [])].map((b) => [b.dataset.emoji, count(b.textContent)]));
   for (const r of m.reacts || []) {
     const b = el('button', 'react', r.n > 1 ? `${r.emoji} ${r.n}` : r.emoji);
+    if (lines.has(m.id) && r.n > (before.get(r.emoji) || 0)) b.classList.add('bump'); // новая реакция или счётчик вырос
     b.type = 'button';
     b.dataset.emoji = r.emoji;
     b.setAttribute('aria-pressed', r.mine);
@@ -808,6 +856,8 @@ function toggleReaction(id, emoji) {
 }
 
 $('chat').onclick = (e) => {
+  const big = e.target.closest('.msg.big .text');
+  if (big) return replayEmoji(big);
   const retry = e.target.closest('[data-retry]');
   if (retry) return changeMsg(+retry.dataset.retry, () => {}); // перерисовать строку — файл загрузится заново
   const play = e.target.closest('.voice .play');

@@ -171,6 +171,8 @@ test('два телефона смотрят синхронно', async (t) => {
     await galaxy.click('#emojis button:has-text("🍿")');
     await galaxy.click('#send');
     await iphone.waitForSelector('#chat .msg.big:has-text("🍿")'); // одни смайлики показываются крупно
+    const emo = iphone.locator('#chat .msg.big .emo').last();
+    assert.deepStrictEqual(await emo.evaluate((e) => [e.textContent, e.classList.contains('play'), getComputedStyle(e).animationName]), ['🍿', true, 'jelly']); // новый смайлик играет
     const last = iphone.locator('#chat .line').last();
     await last.locator('.addReact').click();
     await iphone.click('#menu button:has-text("🔥")');
@@ -180,6 +182,7 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.strictEqual(await chip.getAttribute('aria-pressed'), 'false'); // поставил не он
     await chip.click(); // присоединился к реакции
     await galaxy.waitForFunction(() => document.querySelector('#chat .line:last-child .react')?.textContent === '🔥 2');
+    assert.ok(await galaxy.locator('#chat .line:last-child .react.bump').count()); // счётчик вырос — реакция подпрыгнула
     await iphone.locator('#chat .line').last().locator('.react').click(); // iPhone снимает свою
     await galaxy.waitForFunction(() => document.querySelector('#chat .line:last-child .react')?.textContent === '🔥');
     assert.strictEqual(await chip.getAttribute('aria-pressed'), 'true');
