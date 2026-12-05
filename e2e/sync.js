@@ -289,9 +289,37 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.match(await host.textContent('#authMsg'), /от 8/);
     await host.fill('#aPass', 'long-password');
     await host.click('#authGo');
-    await host.waitForSelector('#meBox:not([hidden])');
+    await host.waitForSelector('#codeView:not([hidden])'); // код восстановления показывается один раз
+    const code = await host.textContent('#codeOut');
+    assert.match(code, /^\w{4}-\w{4}-\w{4}-\w{4}$/);
+    await host.keyboard.press('Escape');
+    assert.ok(await host.isVisible('#codeView')); // случайно не закрыть
+    await host.click('#codeDone');
     assert.ok(await host.isHidden('#auth'));
+    await host.waitForSelector('#meBox:not([hidden])');
     assert.strictEqual(await host.inputValue('#name'), 'mila');
+
+    // Занятое имя видно сразу, пока печатаешь; забытый пароль меняется по коду.
+    const other = await phone('iPhone 13');
+    await other.goto(app);
+    await other.click('[data-auth="register"]');
+    await other.fill('#aLogin', 'MILA');
+    await other.waitForSelector('#loginState:not([hidden])');
+    assert.strictEqual(await other.textContent('#loginState'), 'Аккаунт с таким именем уже занят');
+    await other.fill('#aLogin', 'mila_new');
+    await other.waitForSelector('#loginState.ok');
+    await other.click('#authSwitch');
+    await other.click('#authForgot');
+    await other.fill('#aLogin', 'mila');
+    await other.fill('#aCode', code.toLowerCase());
+    await other.fill('#aPass', 'brand-new-pass');
+    await other.click('#authGo');
+    await other.waitForSelector('#codeView:not([hidden])');
+    assert.match(await other.textContent('#codeTitle'), /Пароль изменён/);
+    assert.notStrictEqual(await other.textContent('#codeOut'), code);
+    await other.click('#codeDone');
+    assert.strictEqual(await other.textContent('#meLogin'), 'mila');
+    await other.context().close();
 
     // Фото 1200×800 обрезается в квадрат 256 px из середины.
     const png = await host.evaluate(() => {

@@ -12,7 +12,7 @@ const enabled = remote || !process.env.RENDER;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const LOGIN = /^[a-z0-9_]{3,20}$/;
-const COLS = 'id,login,name,avatar_v';
+const COLS = 'id,login,name,avatar_v,recovery';
 const AVATAR_MAX = 150 * 1024;
 
 // Новые ключи Supabase (sb_secret_…) идут только в apikey, старый service_role (JWT) — ещё и в Authorization.
@@ -31,7 +31,8 @@ async function rest(method, query, body) {
 }
 
 const mem = new Map(); // id -> пользователь, когда базы нет
-const pub = (u) => u && { id: u.id, login: u.login, name: u.name, avatar_v: u.avatar_v };
+// Наружу — без хэшей; has_code: есть ли код восстановления.
+const pub = (u) => u && { id: u.id, login: u.login, name: u.name, avatar_v: u.avatar_v, has_code: Boolean(u.recovery) };
 
 // id и логин в запросы попадают только после проверки UUID / LOGIN.
 const db = remote ? {
@@ -46,14 +47,14 @@ const db = remote ? {
     const u = [...mem.values()].find((x) => x.login === login);
     return u ? { ...u } : null;
   },
-  byId: async (id) => pub(mem.get(id)) || null,
+  byId: async (id) => (mem.has(id) ? { ...mem.get(id) } : null),
   create: async (u) => {
     if ([...mem.values()].some((x) => x.login === u.login)) return null;
-    const x = { id: crypto.randomUUID(), avatar_v: 0, avatar: null, ...u };
+    const x = { id: crypto.randomUUID(), avatar_v: 0, avatar: null, recovery: null, ...u };
     mem.set(x.id, x);
-    return pub(x);
+    return { ...x };
   },
-  update: async (id, f) => (mem.has(id) ? pub(Object.assign(mem.get(id), f)) : null),
+  update: async (id, f) => (mem.has(id) ? { ...Object.assign(mem.get(id), f) } : null),
   avatar: async (id) => mem.get(id)?.avatar || null,
   remove: async (id) => mem.delete(id),
 };
@@ -68,6 +69,12 @@ async function checkPass(pw, stored) {
   return crypto.timingSafeEqual(await scrypt(pw, Buffer.from(salt, 'base64'), 32), Buffer.from(h, 'base64'));
 }
 const DUMMY = hashPass('dummy-password'); // для несуществующего логина проверка идёт так же долго
+
+// Код восстановления: 16 знаков из 32 (80 бит, подобрать нельзя), без похожих 0/O и 1/I. Хранится только хэш, как пароль.
+const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const newCode = () => Array.from({ length: 16 }, (_, i) => (i && i % 4 === 0 ? '-' : '') + CODE_ABC[crypto.randomInt(32)]).join('');
+const hashCode = (code) => hashPass(String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
+const checkCode = (code, stored) => checkPass(String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), stored);
 
 // Вход хранится в подписанной cookie: id.срок.подпись. Секрет выводится из ключа базы, чтобы пережить перезапуск.
 // shortcut: «Выйти» стирает cookie только в этом браузере, украденную cookie до срока не отозвать; нужна таблица сессий, если понадобится «выйти везде».
@@ -105,12 +112,12 @@ const avatarUrl = (id, u) => (u?.avatar_v ? `/avatar/${id}.jpg?v=${u.avatar_v}` 
 
 // Подбор пароля: не больше 10 попыток за 10 минут с одного адреса и на один логин.
 const tries = new Map();
-function tooMany(key) {
+function tooMany(key, max = 10) {
   const now = Date.now();
   let t = tries.get(key);
   if (!t || t.until < now) tries.set(key, (t = { n: 0, until: now + 10 * 60e3 }));
   if (tries.size > 10000) tries.clear();
-  return ++t.n > 10;
+  return ++t.n > max;
 }
 // Перед Render стоит Cloudflare: он сам ставит настоящий адрес зрителя, подделать заголовок снаружи нельзя.
 const ipOf = (req) => req.headers['cf-connecting-ip'] || req.socket.remoteAddress;
@@ -118,6 +125,7 @@ const ipOf = (req) => req.headers['cf-connecting-ip'] || req.socket.remoteAddres
 const avatars = new Map(); // id -> Buffer: аватарки в чате не ходят каждый раз в базу
 const json = (res, code, obj) => res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(obj));
 const fail = (res, code, error) => json(res, code, { error });
+const TAKEN = 'Аккаунт с таким именем уже занят';
 const cleanName = (s) => String(s || '').replace(/\p{C}/gu, '').trim().slice(0, 24);
 
 function readRaw(req, res, max, done) {
@@ -153,7 +161,7 @@ function route(req, res, u) {
 
   const uid = uidFrom(req);
   const p = u.pathname;
-  const done = (user) => json(res, 200, { user: { ...user, ava: avatarUrl(user.id, user) } });
+  const done = (user, extra) => json(res, 200, { user: { ...pub(user), ava: avatarUrl(user.id, user) }, ...extra });
   const oops = (e) => {
     console.error('аккаунт:', e.message, e.cause?.code || '');
     // detail — код и текст ошибки базы (ключей в нём нет): по нему видно, что чинить — адрес, ключ или таблицу.
@@ -164,9 +172,16 @@ function route(req, res, u) {
     if (!uid) return json(res, 200, { enabled, user: null });
     load(uid).then((user) => {
       if (!user) setSession(req, res, null);
-      json(res, 200, { enabled, user: user && { ...user, ava: avatarUrl(uid, user) } });
+      json(res, 200, { enabled, user: user && { ...pub(user), ava: avatarUrl(uid, user) } });
     }, (e) => { console.error('аккаунт:', e.message); json(res, 200, { enabled, user: null, down: true }); });
     return;
+  }
+  // Пока человек печатает логин при регистрации: свободен ли он.
+  if (req.method === 'GET' && p === '/api/check') {
+    const login = String(u.searchParams.get('login') || '').trim().toLowerCase();
+    if (!LOGIN.test(login)) return json(res, 200, { free: false, error: 'Логин: латинские буквы, цифры и _, от 3 до 20 символов' });
+    if (tooMany(`chk:${ipOf(req)}`, 120)) return fail(res, 429, 'Слишком много проверок. Подождите 10 минут.');
+    return db.byLogin(login).then((user) => json(res, 200, user ? { free: false, error: TAKEN } : { free: true }), oops);
   }
   if (req.method !== 'POST' && req.method !== 'DELETE') return res.writeHead(404).end();
   if (!enabled) return fail(res, 503, 'Регистрация пока выключена');
@@ -195,17 +210,36 @@ function route(req, res, u) {
     const login = String(b.login || '').trim().toLowerCase();
     const pass = String(b.password || '');
 
+    const badPass = pass.length < 8 || pass.length > 128;
     if (p === '/api/register') {
       if (!LOGIN.test(login)) return fail(res, 400, 'Логин: латинские буквы, цифры и _, от 3 до 20 символов');
-      if (pass.length < 8 || pass.length > 128) return fail(res, 400, 'Пароль — от 8 до 128 символов');
+      if (badPass) return fail(res, 400, 'Пароль — от 8 до 128 символов');
       if (tooMany(`reg:${ipOf(req)}`)) return fail(res, 429, 'Слишком много попыток. Подождите 10 минут.');
-      return hashPass(pass)
-        .then((hash) => db.create({ login, pass: hash, name: cleanName(b.name) || login }))
+      const code = newCode();
+      return Promise.all([hashPass(pass), hashCode(code)])
+        .then(([hash, recovery]) => db.create({ login, pass: hash, recovery, name: cleanName(b.name) || login }))
         .then((user) => {
-          if (!user) return fail(res, 409, 'Этот логин уже занят');
+          if (!user) return fail(res, 409, TAKEN);
           setSession(req, res, user.id);
-          done(remember(user));
+          done(remember(user), { code }); // код показываем один раз — сохранить его должен сам человек
         }, oops);
+    }
+    // Забыл пароль: логин + код восстановления → новый пароль. Код одноразовый: взамен выдаём новый.
+    if (p === '/api/reset') {
+      if (badPass) return fail(res, 400, 'Новый пароль — от 8 до 128 символов');
+      if (tooMany(`ip:${ipOf(req)}`) || tooMany(`login:${login}`)) return fail(res, 429, 'Слишком много попыток. Подождите 10 минут.');
+      return (LOGIN.test(login) ? db.byLogin(login) : Promise.resolve(null))
+        .then(async (user) => {
+          const good = await checkCode(b.code, user?.recovery || await DUMMY);
+          if (!user?.recovery || !good) return fail(res, 401, 'Неверный логин или код восстановления');
+          const code = newCode();
+          const [hash, recovery] = await Promise.all([hashPass(pass), hashCode(code)]);
+          const saved = await db.update(user.id, { pass: hash, recovery });
+          if (!saved) return fail(res, 401, 'Аккаунт не найден');
+          setSession(req, res, user.id);
+          done(remember(saved), { code });
+        })
+        .catch(oops);
     }
     if (p === '/api/login') {
       if (tooMany(`ip:${ipOf(req)}`) || tooMany(`login:${login}`)) return fail(res, 429, 'Слишком много попыток. Подождите 10 минут.');
@@ -214,7 +248,7 @@ function route(req, res, u) {
           const good = await checkPass(pass, user?.pass || await DUMMY);
           if (!user || !good) return fail(res, 401, 'Неверный логин или пароль');
           setSession(req, res, user.id);
-          done(remember(pub(user)));
+          done(remember(user));
         })
         .catch(oops);
     }
@@ -223,6 +257,19 @@ function route(req, res, u) {
       return res.writeHead(204).end();
     }
     if (!uid) return fail(res, 401, 'Войдите в аккаунт');
+    // Новый код — только с паролем: иначе укравший cookie сделал бы себе код и сменил пароль.
+    if (p === '/api/code') {
+      if (tooMany(`code:${uid}`)) return fail(res, 429, 'Слишком много попыток. Подождите 10 минут.');
+      return db.byId(uid)
+        .then(async (cur) => {
+          if (!cur) return fail(res, 401, 'Аккаунт не найден');
+          const full = await db.byLogin(cur.login);
+          if (!full || !(await checkPass(pass, full.pass))) return fail(res, 401, 'Неверный пароль');
+          const code = newCode();
+          done(remember(await db.update(uid, { recovery: await hashCode(code) })), { code });
+        })
+        .catch(oops);
+    }
     if (p === '/api/profile') {
       const name = cleanName(b.name);
       if (!name) return fail(res, 400, 'Имя не может быть пустым');

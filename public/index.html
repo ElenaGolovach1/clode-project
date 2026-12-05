@@ -98,7 +98,12 @@
   #auth h2 { font-size: 22px; margin: 0 0 4px; }
   #auth input { width: 100%; margin-top: 6px; }
   #authGo { width: 100%; margin-top: 16px; }
-  #authSwitch { display: block; margin: 14px auto 0; }
+  #authSwitch, #authForgot { display: block; margin: 14px auto 0; }
+  #loginState { margin: 6px 0 0; color: #fca5a5; }
+  #loginState.ok { color: var(--ok); }
+  #codeOut { margin: 14px 0; padding: 14px; border-radius: 14px; background: var(--field); text-align: center; font: 700 22px/1.3 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .06em; user-select: all; overflow-wrap: anywhere; }
+  #codeView button { display: block; width: 100%; margin-top: 10px; }
+  #codeLink { justify-self: start; margin-top: 4px; font-size: 14px; }
   #authClose { position: absolute; top: 12px; right: 12px; min-width: 40px; min-height: 40px; padding: 0; background: var(--field); }
   #authMsg { color: #fca5a5; margin: 10px 0 0; }
   #share { width: 100%; }
@@ -273,7 +278,7 @@
   <div class="card">
     <div id="meBox" hidden>
       <label id="meAvaBtn" title="Сменить фото"><span id="meAva" class="ava big" aria-hidden="true"></span><input id="avaInput" type="file" accept="image/*" aria-label="Сменить фото профиля"></label>
-      <div><b>@<span id="meLogin"></span></b><span class="note" id="meHint">Нажмите на кружок, чтобы поставить фото</span></div>
+      <div><b>@<span id="meLogin"></span></b><span class="note" id="meHint">Нажмите на кружок, чтобы поставить фото</span><button type="button" id="codeLink" class="link"></button></div>
       <button type="button" id="logout" class="ghost">Выйти</button>
     </div>
     <label for="name" style="margin:0">Ваше имя в чате</label>
@@ -377,18 +382,33 @@
 </footer>
 
 <dialog id="auth" aria-labelledby="authTitle">
+  <button type="button" id="authClose" aria-label="Закрыть">✕</button>
   <form id="authForm" novalidate>
     <h2 id="authTitle">Вход</h2>
-    <label for="aLogin">Логин</label>
-    <input id="aLogin" maxlength="20" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required>
-    <label for="aPass">Пароль</label>
+    <div id="loginBox">
+      <label for="aLogin">Логин (имя аккаунта)</label>
+      <input id="aLogin" maxlength="20" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required aria-describedby="loginState">
+      <p id="loginState" class="note" role="status" hidden></p>
+    </div>
+    <div id="codeBox" hidden>
+      <label for="aCode">Код восстановления</label>
+      <input id="aCode" maxlength="24" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX">
+    </div>
+    <label for="aPass" id="aPassLabel">Пароль</label>
     <input id="aPass" type="password" maxlength="128" autocomplete="current-password" required>
     <p id="authRules" class="note" hidden>Логин — латинские буквы, цифры и _, от 3 до 20. Пароль — от 8 символов.</p>
     <p id="authMsg" role="alert" hidden></p>
     <button id="authGo">Войти</button>
+    <button type="button" id="authForgot" class="link">Забыли пароль?</button>
     <button type="button" id="authSwitch" class="link">Нет аккаунта? Зарегистрироваться</button>
-    <button type="button" id="authClose" aria-label="Закрыть">✕</button>
   </form>
+  <div id="codeView" hidden>
+    <h2 id="codeTitle">Сохраните код восстановления</h2>
+    <p class="note">Если забудете пароль, войти можно будет только с этим кодом. Сделайте скриншот или запишите его — больше он не покажется.</p>
+    <p id="codeOut"></p>
+    <button type="button" id="codeCopy" class="ghost">Скопировать код</button>
+    <button type="button" id="codeDone">Я сохранил код</button>
+  </div>
 </dialog>
 <dialog id="viewer" aria-label="Фото"><button type="button" id="viewerClose" aria-label="Закрыть фото">✕</button><img alt="Фото"></dialog>
 <p id="toast" role="alert" hidden></p>
@@ -443,6 +463,7 @@ function showAccount(user) {
   a.textContent = ([...user.name][0] || '?').toUpperCase();
   setPhoto(a, user.ava);
   $('meHint').textContent = user.ava ? 'Нажмите на фото, чтобы сменить' : 'Нажмите на кружок, чтобы поставить фото';
+  $('codeLink').textContent = user.has_code ? 'Новый код восстановления' : '⚠️ Создайте код восстановления пароля';
 }
 async function authApi(path, body, method = 'POST') {
   const r = await fetch('/api/' + path, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -450,34 +471,87 @@ async function authApi(path, body, method = 'POST') {
   if (r.status === 204) return null;
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(d.error || 'Не получилось. Попробуйте ещё раз.');
-  return d.user;
+  return d;
 }
 fetch('/api/me').then((r) => r.json()).then((d) => { accountsOn = d.enabled; showAccount(d.user); }).catch(() => {});
 
+// Одно окно на четыре дела: вход, регистрация, восстановление пароля по коду, новый код (из профиля, с паролем).
+const MODES = {
+  login: { title: 'Вход', go: 'Войти', pass: 'Пароль', ac: 'current-password', other: 'Нет аккаунта? Зарегистрироваться' },
+  register: { title: 'Регистрация', go: 'Зарегистрироваться', pass: 'Пароль', ac: 'new-password', other: 'Уже есть аккаунт? Войти' },
+  reset: { title: 'Восстановление пароля', go: 'Сменить пароль', pass: 'Новый пароль', ac: 'new-password', other: 'Вспомнили пароль? Войти' },
+  code: { title: 'Новый код восстановления', go: 'Получить код', pass: 'Ваш пароль', ac: 'current-password' },
+};
 function openAuth(mode) {
+  const m = MODES[mode];
   authMode = mode;
-  const reg = mode === 'register';
-  $('authTitle').textContent = reg ? 'Регистрация' : 'Вход';
-  $('authGo').textContent = reg ? 'Зарегистрироваться' : 'Войти';
-  $('authSwitch').textContent = reg ? 'Уже есть аккаунт? Войти' : 'Нет аккаунта? Зарегистрироваться';
-  $('aPass').autocomplete = reg ? 'new-password' : 'current-password';
-  $('authRules').hidden = !reg;
+  $('authForm').hidden = false;
+  $('codeView').hidden = true;
+  $('authClose').hidden = false;
+  $('authTitle').textContent = m.title;
+  $('authGo').textContent = m.go;
+  $('aPassLabel').textContent = m.pass;
+  $('aPass').autocomplete = m.ac;
+  $('aPass').value = '';
+  $('loginBox').hidden = mode === 'code';
+  $('codeBox').hidden = mode !== 'reset';
+  $('authRules').hidden = mode !== 'register' && mode !== 'reset';
+  $('authForgot').hidden = mode !== 'login';
+  $('authSwitch').hidden = !m.other;
+  $('authSwitch').textContent = m.other || '';
+  $('loginState').hidden = true;
   $('authMsg').hidden = true;
   if (!$('auth').open) $('auth').showModal();
-  $('aLogin').focus();
+  (mode === 'code' ? $('aPass') : $('aLogin')).focus();
 }
 document.querySelectorAll('[data-auth]').forEach((b) => { b.onclick = () => openAuth(b.dataset.auth); });
 $('authSwitch').onclick = () => openAuth(authMode === 'login' ? 'register' : 'login');
+$('authForgot').onclick = () => openAuth('reset');
+$('codeLink').onclick = () => openAuth('code');
 $('authClose').onclick = () => $('auth').close();
+// Пока код на экране, окно случайно (Esc, «назад») не закрывается — только «Я сохранил код».
+$('auth').addEventListener('cancel', (e) => { if (!$('codeView').hidden) e.preventDefault(); });
+$('codeDone').onclick = () => $('auth').close();
+$('codeCopy').onclick = () => navigator.clipboard.writeText($('codeOut').textContent)
+  .then(() => { $('codeCopy').textContent = 'Скопировано ✓'; }, () => toast('Не удалось скопировать — запишите код или сделайте скриншот'));
+
+// Свободен ли логин — сразу, пока человек печатает (не дожидаясь «Зарегистрироваться»).
+let checkTimer;
+$('aLogin').addEventListener('input', () => {
+  clearTimeout(checkTimer);
+  $('loginState').hidden = true;
+  const login = $('aLogin').value.trim();
+  if (authMode !== 'register' || login.length < 3) return;
+  checkTimer = setTimeout(async () => {
+    try {
+      const d = await (await fetch('/api/check?login=' + encodeURIComponent(login))).json();
+      if ($('aLogin').value.trim() !== login || authMode !== 'register') return; // пока ждали ответ, логин уже другой
+      $('loginState').textContent = d.free ? 'Имя свободно ✓' : d.error || 'Это имя не подходит';
+      $('loginState').classList.toggle('ok', Boolean(d.free));
+      $('loginState').hidden = false;
+    } catch { /* не проверили — сервер скажет при регистрации */ }
+  }, 400);
+});
+
 $('authForm').onsubmit = async (e) => {
   e.preventDefault();
   $('authGo').disabled = true;
   try {
-    const user = await authApi(authMode, { login: $('aLogin').value, password: $('aPass').value, name: $('name').value.trim() });
+    const body = authMode === 'code' ? { password: $('aPass').value }
+      : { login: $('aLogin').value, password: $('aPass').value, code: $('aCode').value, name: $('name').value.trim() };
+    const { user, code } = await authApi(authMode, body);
     $('aPass').value = '';
-    $('auth').close();
+    $('aCode').value = '';
     showAccount(user);
     store.set('name', user.name);
+    if (!code) return $('auth').close();
+    $('codeTitle').textContent = authMode === 'reset' ? 'Пароль изменён. Ваш новый код восстановления' : 'Сохраните код восстановления';
+    $('codeOut').textContent = code;
+    $('codeCopy').textContent = 'Скопировать код';
+    $('authForm').hidden = true;
+    $('authClose').hidden = true;
+    $('codeView').hidden = false;
+    $('codeDone').focus();
   } catch (err) {
     $('authMsg').textContent = err.message;
     $('authMsg').hidden = false;
@@ -492,7 +566,7 @@ $('delAccount').onclick = () => {
 };
 $('name').addEventListener('change', () => {
   const name = $('name').value.trim();
-  if (account && name && name !== account.name) authApi('profile', { name }).then(showAccount, (e) => toast(e.message));
+  if (account && name && name !== account.name) authApi('profile', { name }).then((d) => showAccount(d.user), (e) => toast(e.message));
 });
 $('avaInput').onchange = async () => {
   const file = $('avaInput').files[0];

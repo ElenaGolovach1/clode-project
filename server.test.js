@@ -462,9 +462,31 @@ test('аккаунты: регистрация, вход, фото в комна
   assert.strictEqual(reg.status, 200);
   assert.match(reg.headers.get('set-cookie'), /HttpOnly; SameSite=Lax/);
   const me = cookieOf(reg);
-  const { user } = await reg.json();
-  assert.deepStrictEqual({ ...user, id: 'x' }, { id: 'x', login: 'anya', name: 'Аня', avatar_v: 0, ava: '' });
-  assert.strictEqual((await api('register', { login: 'anya', password: 'other-pass' })).status, 409);
+  const { user, code } = await reg.json();
+  assert.deepStrictEqual({ ...user, id: 'x' }, { id: 'x', login: 'anya', name: 'Аня', avatar_v: 0, has_code: true, ava: '' });
+  assert.match(code, /^[A-HJ-NP-Z2-9]{4}(-[A-HJ-NP-Z2-9]{4}){3}$/); // код восстановления показывается один раз
+  const taken = await api('register', { login: 'anya', password: 'other-pass' });
+  assert.strictEqual(taken.status, 409);
+  assert.strictEqual((await taken.json()).error, 'Аккаунт с таким именем уже занят');
+  const check = async (login) => (await fetch(`${base}/api/check?login=${login}`)).json();
+  assert.deepStrictEqual(await check('ANYA'), { free: false, error: 'Аккаунт с таким именем уже занят' });
+  assert.deepStrictEqual(await check('anya2'), { free: true });
+  assert.strictEqual((await check('a!')).free, false);
+
+  // Забыл пароль: код + новый пароль; код одноразовый, взамен новый.
+  assert.strictEqual((await api('reset', { login: 'anya', code: 'AAAA-BBBB-CCCC-DDDD', password: 'new-secret' })).status, 401);
+  assert.strictEqual((await api('reset', { login: 'anya', code, password: 'short' })).status, 400);
+  const reset = await api('reset', { login: 'anya', code: code.toLowerCase().replaceAll('-', ' '), password: 'new-secret' });
+  assert.strictEqual(reset.status, 200);
+  const code2 = (await reset.json()).code;
+  assert.notStrictEqual(code2, code);
+  assert.strictEqual((await api('reset', { login: 'anya', code, password: 'new-secret-2' })).status, 401); // старый код сгорел
+  assert.strictEqual((await api('login', { login: 'anya', password: 'secret-pass' })).status, 401); // старый пароль тоже
+  assert.strictEqual((await api('login', { login: 'anya', password: 'new-secret' })).status, 200);
+  assert.strictEqual((await api('code', { password: 'wrong-pass' }, me)).status, 401); // новый код — только с паролем
+  const code3 = (await (await api('code', { password: 'new-secret' }, me)).json()).code;
+  assert.strictEqual((await api('reset', { login: 'anya', code: code2, password: 'secret-pass' })).status, 401);
+  assert.strictEqual((await api('reset', { login: 'anya', code: code3, password: 'secret-pass' })).status, 200);
   assert.strictEqual((await fetch(`${base}/api/register`, { method: 'POST', body: '{}' })).status, 415); // не JSON — не принимаем
 
   assert.strictEqual((await (await fetch(`${base}/api/me`, { headers: { cookie: me } })).json()).user.name, 'Аня');
