@@ -1,0 +1,242 @@
+// Аккаунты: логин, пароль, имя в чате и фото. Хранятся в Supabase (Postgres через его REST API, без зависимостей),
+// а без SUPABASE_URL/SUPABASE_KEY — в памяти (локальный запуск и тесты).
+const crypto = require('node:crypto');
+const { promisify } = require('node:util');
+const scrypt = promisify(crypto.scrypt);
+
+const BASE = process.env.SUPABASE_URL?.replace(/\/+$/, '');
+const KEY = process.env.SUPABASE_KEY;
+const remote = Boolean(BASE && KEY);
+// На Render без базы аккаунты стирались бы при каждом обновлении сайта — там регистрацию не включаем.
+const enabled = remote || !process.env.RENDER;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const LOGIN = /^[a-z0-9_]{3,20}$/;
+const COLS = 'id,login,name,avatar_v';
+const AVATAR_MAX = 150 * 1024;
+
+// Новые ключи Supabase (sb_secret_…) идут только в apikey, старый service_role (JWT) — ещё и в Authorization.
+const HEADERS = { apikey: KEY, 'content-type': 'application/json', ...(KEY && !KEY.startsWith('sb_') && { authorization: `Bearer ${KEY}` }) };
+
+async function rest(method, query, body) {
+  const r = await fetch(`${BASE}/rest/v1/users${query}`, {
+    method,
+    headers: { ...HEADERS, ...(method !== 'GET' && { prefer: 'return=representation' }) },
+    body: body && JSON.stringify(body),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (r.status === 409) return null; // логин занят (unique)
+  if (!r.ok) throw new Error(`supabase ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  return r.json();
+}
+
+const mem = new Map(); // id -> пользователь, когда базы нет
+const pub = (u) => u && { id: u.id, login: u.login, name: u.name, avatar_v: u.avatar_v };
+
+// id и логин в запросы попадают только после проверки UUID / LOGIN.
+const db = remote ? {
+  byLogin: async (login) => (await rest('GET', `?login=eq.${login}&select=${COLS},pass`))[0] || null,
+  byId: async (id) => (await rest('GET', `?id=eq.${id}&select=${COLS}`))[0] || null,
+  create: async (u) => (await rest('POST', `?select=${COLS}`, u))?.[0] || null,
+  update: async (id, f) => (await rest('PATCH', `?id=eq.${id}&select=${COLS}`, f))[0] || null,
+  avatar: async (id) => (await rest('GET', `?id=eq.${id}&select=avatar`))[0]?.avatar || null,
+  remove: (id) => rest('DELETE', `?id=eq.${id}&select=id`),
+} : {
+  byLogin: async (login) => {
+    const u = [...mem.values()].find((x) => x.login === login);
+    return u ? { ...u } : null;
+  },
+  byId: async (id) => pub(mem.get(id)) || null,
+  create: async (u) => {
+    if ([...mem.values()].some((x) => x.login === u.login)) return null;
+    const x = { id: crypto.randomUUID(), avatar_v: 0, avatar: null, ...u };
+    mem.set(x.id, x);
+    return pub(x);
+  },
+  update: async (id, f) => (mem.has(id) ? pub(Object.assign(mem.get(id), f)) : null),
+  avatar: async (id) => mem.get(id)?.avatar || null,
+  remove: async (id) => mem.delete(id),
+};
+
+// Пароль: scrypt с солью, сравнение за постоянное время.
+async function hashPass(pw) {
+  const salt = crypto.randomBytes(16);
+  return `s1$${salt.toString('base64')}$${(await scrypt(pw, salt, 32)).toString('base64')}`;
+}
+async function checkPass(pw, stored) {
+  const [, salt, h] = stored.split('$');
+  return crypto.timingSafeEqual(await scrypt(pw, Buffer.from(salt, 'base64'), 32), Buffer.from(h, 'base64'));
+}
+const DUMMY = hashPass('dummy-password'); // для несуществующего логина проверка идёт так же долго
+
+// Вход хранится в подписанной cookie: id.срок.подпись. Секрет выводится из ключа базы, чтобы пережить перезапуск.
+// shortcut: «Выйти» стирает cookie только в этом браузере, украденную cookie до срока не отозвать; нужна таблица сессий, если понадобится «выйти везде».
+const SECRET = process.env.SESSION_SECRET || (KEY ? crypto.createHmac('sha256', KEY).update('hiki-session').digest() : crypto.randomBytes(32));
+const DAYS = 90;
+const mac = (v) => crypto.createHmac('sha256', SECRET).update(v).digest('base64url');
+function uidFrom(req) {
+  const m = /(?:^|;\s*)hiki=([^;]+)/.exec(req.headers.cookie || '');
+  const [id, exp, sig] = m ? m[1].split('.') : [];
+  if (!sig || !UUID.test(id) || !(+exp > Date.now())) return null;
+  const want = mac(`${id}.${exp}`);
+  return sig.length === want.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want)) ? id : null;
+}
+function setSession(req, res, id) {
+  const exp = Date.now() + DAYS * 864e5;
+  const v = id ? `${id}.${exp}.${mac(`${id}.${exp}`)}` : '';
+  const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+  res.setHeader('set-cookie', `hiki=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${id ? DAYS * 86400 : 0}${secure}`);
+}
+
+// Комнатам имя и фото нужны сразу, без похода в базу.
+const cache = new Map(); // id -> { name, avatar_v } или null (аккаунт удалён)
+function remember(u) {
+  if (cache.size > 5000) cache.clear();
+  if (u) cache.set(u.id, { name: u.name, avatar_v: u.avatar_v });
+  return u;
+}
+const cached = (id) => cache.get(id);
+async function load(id) {
+  const u = await db.byId(id);
+  if (!u) cache.set(id, null);
+  return remember(u);
+}
+const avatarUrl = (id, u) => (u?.avatar_v ? `/avatar/${id}.jpg?v=${u.avatar_v}` : '');
+
+// Подбор пароля: не больше 10 попыток за 10 минут с одного адреса и на один логин.
+const tries = new Map();
+function tooMany(key) {
+  const now = Date.now();
+  let t = tries.get(key);
+  if (!t || t.until < now) tries.set(key, (t = { n: 0, until: now + 10 * 60e3 }));
+  if (tries.size > 10000) tries.clear();
+  return ++t.n > 10;
+}
+// Перед Render стоит Cloudflare: он сам ставит настоящий адрес зрителя, подделать заголовок снаружи нельзя.
+const ipOf = (req) => req.headers['cf-connecting-ip'] || req.socket.remoteAddress;
+
+const avatars = new Map(); // id -> Buffer: аватарки в чате не ходят каждый раз в базу
+const json = (res, code, obj) => res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(obj));
+const fail = (res, code, error) => json(res, code, { error });
+const cleanName = (s) => String(s || '').replace(/\p{C}/gu, '').trim().slice(0, 24);
+
+function readRaw(req, res, max, done) {
+  const parts = [];
+  let size = 0;
+  req.on('data', (c) => {
+    size += c.length;
+    if (size <= max) return parts.push(c);
+    req.removeAllListeners('data');
+    if (!res.headersSent) res.writeHead(413, { connection: 'close' }).end();
+    res.on('finish', () => req.destroy());
+  });
+  req.on('end', () => { if (!res.headersSent) done(Buffer.concat(parts)); });
+}
+
+function route(req, res, u) {
+  const avatar = req.method === 'GET' && /^\/avatar\/([0-9a-f-]{36})\.jpg$/.exec(u.pathname);
+  if (avatar) {
+    const id = avatar[1];
+    if (!UUID.test(id)) return res.writeHead(404).end();
+    const send = (b) => (b
+      ? res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' }).end(b)
+      : res.writeHead(404, { 'cache-control': 'no-cache' }).end());
+    if (avatars.has(id)) return send(avatars.get(id));
+    db.avatar(id).then((a) => {
+      const b = a && Buffer.from(a, 'base64');
+      if (avatars.size > 300) avatars.clear();
+      if (b) avatars.set(id, b);
+      send(b);
+    }, (e) => { console.error('аватарка:', e.message); res.writeHead(502).end(); });
+    return;
+  }
+
+  const uid = uidFrom(req);
+  const p = u.pathname;
+  const done = (user) => json(res, 200, { user: { ...user, ava: avatarUrl(user.id, user) } });
+  const oops = (e) => { console.error('аккаунт:', e.message); if (!res.headersSent) fail(res, 502, 'Сервер аккаунтов не отвечает. Попробуйте через минуту.'); };
+
+  if (req.method === 'GET' && p === '/api/me') {
+    if (!uid) return json(res, 200, { enabled, user: null });
+    load(uid).then((user) => {
+      if (!user) setSession(req, res, null);
+      json(res, 200, { enabled, user: user && { ...user, ava: avatarUrl(uid, user) } });
+    }, (e) => { console.error('аккаунт:', e.message); json(res, 200, { enabled, user: null, down: true }); });
+    return;
+  }
+  if (req.method !== 'POST' && req.method !== 'DELETE') return res.writeHead(404).end();
+  if (!enabled) return fail(res, 503, 'Регистрация пока выключена');
+  // Чужой сайт не пришлёт сюда JSON или image/jpeg без разрешения браузера (CORS), а cookie у нас SameSite=Lax.
+  const type = req.headers['content-type'] || '';
+
+  if (p === '/api/avatar' && req.method === 'POST') {
+    if (!uid) return fail(res, 401, 'Войдите в аккаунт');
+    if (type !== 'image/jpeg') return fail(res, 415, 'Нужно фото JPEG');
+    return readRaw(req, res, AVATAR_MAX, (b) => {
+      if (b[0] !== 0xff || b[1] !== 0xd8 || b[2] !== 0xff) return fail(res, 400, 'Это не фото JPEG');
+      db.byId(uid)
+        .then((cur) => cur && db.update(uid, { avatar: b.toString('base64'), avatar_v: cur.avatar_v + 1 }))
+        .then((user) => {
+          if (!user) return fail(res, 401, 'Аккаунт не найден');
+          avatars.set(uid, b);
+          done(remember(user));
+        }, oops);
+    });
+  }
+
+  if (!type.startsWith('application/json')) return fail(res, 415, 'Нужен JSON');
+  readRaw(req, res, 4096, (raw) => {
+    let b;
+    try { b = JSON.parse(raw.toString('utf8') || '{}'); } catch { return fail(res, 400, 'Неверный запрос'); }
+    const login = String(b.login || '').trim().toLowerCase();
+    const pass = String(b.password || '');
+
+    if (p === '/api/register') {
+      if (!LOGIN.test(login)) return fail(res, 400, 'Логин: латинские буквы, цифры и _, от 3 до 20 символов');
+      if (pass.length < 8 || pass.length > 128) return fail(res, 400, 'Пароль — от 8 до 128 символов');
+      if (tooMany(`reg:${ipOf(req)}`)) return fail(res, 429, 'Слишком много попыток. Подождите 10 минут.');
+      return hashPass(pass)
+        .then((hash) => db.create({ login, pass: hash, name: cleanName(b.name) || login }))
+        .then((user) => {
+          if (!user) return fail(res, 409, 'Этот логин уже занят');
+          setSession(req, res, user.id);
+          done(remember(user));
+        }, oops);
+    }
+    if (p === '/api/login') {
+      if (tooMany(`ip:${ipOf(req)}`) || tooMany(`login:${login}`)) return fail(res, 429, 'Слишком много попыток. Подождите 10 минут.');
+      return (LOGIN.test(login) ? db.byLogin(login) : Promise.resolve(null))
+        .then(async (user) => {
+          const good = await checkPass(pass, user?.pass || await DUMMY);
+          if (!user || !good) return fail(res, 401, 'Неверный логин или пароль');
+          setSession(req, res, user.id);
+          done(remember(pub(user)));
+        })
+        .catch(oops);
+    }
+    if (p === '/api/logout') {
+      setSession(req, res, null);
+      return res.writeHead(204).end();
+    }
+    if (!uid) return fail(res, 401, 'Войдите в аккаунт');
+    if (p === '/api/profile') {
+      const name = cleanName(b.name);
+      if (!name) return fail(res, 400, 'Имя не может быть пустым');
+      return db.update(uid, { name }).then((user) => (user ? done(remember(user)) : fail(res, 401, 'Аккаунт не найден')), oops);
+    }
+    if (p === '/api/account' && req.method === 'DELETE') {
+      return db.remove(uid).then(() => {
+        cache.set(uid, null);
+        avatars.delete(uid);
+        setSession(req, res, null);
+        res.writeHead(204).end();
+      }, oops);
+    }
+    fail(res, 404, 'Нет такого действия');
+  });
+}
+
+// Бесплатная база Supabase засыпает после недели без запросов — раз в день её трогаем.
+const ping = () => remote && rest('GET', '?select=id&limit=1').catch((e) => console.error('база не ответила:', e.message));
+
+module.exports = { route, uidFrom, cached, load, avatarUrl, enabled, ping };

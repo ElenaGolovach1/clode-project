@@ -5,6 +5,7 @@ const path = require('node:path');
 const { Readable } = require('node:stream');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
+const accounts = require('./accounts');
 
 // Страницу читаем и сжимаем один раз при запуске: первый заход после «сна» Render и так долгий.
 const PAGE_HEADERS = {
@@ -81,7 +82,7 @@ function allow(c) {
 }
 
 // Люди в комнате (без повторов: при переподключении у человека ненадолго два соединения).
-const members = (r) => [...new Map([...r.clients].map((c) => [c.pid, { pid: c.pid, name: c.name }])).values()];
+const members = (r) => [...new Map([...r.clients].map((c) => [c.pid, { pid: c.pid, name: c.name, ...(c.ava && { ava: c.ava }) }])).values()];
 
 // Текущая позиция с учётом того, сколько видео проиграло с момента последнего события.
 function snapshot(s) {
@@ -270,6 +271,7 @@ const chatText = (t) => {
 function chatEvent(m, c) {
   const mine = m.pid === c.pid;
   const ev = { type: 'chat', id: m.id, text: m.text, mine, from: m.pid, name: m.name, at: m.at };
+  if (m.ava) ev.ava = m.ava;
   if (m.reply) ev.reply = m.reply;
   if (m.media && !m.deleted) ev.media = { kind: m.media.kind, ...(m.media.dur !== undefined && { dur: m.media.dur }), ...(m.media.gone && { gone: true }) };
   if (m.edited) ev.edited = true;
@@ -288,7 +290,7 @@ function addMsg(r, from, fields, reply) {
   const q = reply !== undefined && r.msgs.get(reply);
   if (reply !== undefined && !q) return false;
   r.lastMsg = (r.lastMsg || 0) + 1;
-  const msg = { id: r.lastMsg, pid: from.pid, name: from.name, at: Date.now(), reacts: new Map(), ...fields };
+  const msg = { id: r.lastMsg, pid: from.pid, name: from.name, ...(from.ava && { ava: from.ava }), at: Date.now(), reacts: new Map(), ...fields };
   if (q) msg.reply = { id: q.id, name: q.name, text: q.deleted ? '' : q.media ? mediaLabel(q) : q.text.slice(0, 100) }; // цитата на момент ответа
   r.msgs.set(msg.id, msg);
   if (r.msgs.size > MAX_MSGS) {
@@ -438,6 +440,8 @@ function handle(req, res) {
     return replyJson(res, Promise.resolve(list));
   }
 
+  if (/^\/(api|avatar)\//.test(u.pathname)) return accounts.route(req, res, u);
+
   if (!ROOM_ROUTES.has(u.pathname)) {
     if (req.method !== 'GET') return res.writeHead(404).end();
     return res.writeHead(404, { ...PAGE_HEADERS, 'content-type': 'text/html; charset=utf-8' }).end(NOT_FOUND);
@@ -449,6 +453,14 @@ function handle(req, res) {
   const from = r && [...r.clients].find((c) => c.id === id); // действовать в комнате может только тот, кто в ней
 
   if (req.method === 'GET' && u.pathname === '/events') {
+    // Вошёл в аккаунт: в комнате его имя и фото из аккаунта. Нет в памяти (сервер перезапускался) — сначала спросим базу.
+    const uid = accounts.uidFrom(req);
+    if (uid && accounts.cached(uid) === undefined && !req.userLoaded) {
+      req.userLoaded = true;
+      accounts.load(uid).catch((e) => console.error('аккаунт:', e.message)).finally(() => { if (!res.destroyed) handle(req, res); });
+      return;
+    }
+    const user = uid && accounts.cached(uid);
     const room = getRoom(name, u.searchParams.get('mode'), u.searchParams.get('title'));
     if (!room) return res.writeHead(503).end(); // слишком много комнат
     res.writeHead(200, {
@@ -465,7 +477,8 @@ function handle(req, res) {
     }
     res.id = id;
     res.pid = pidOf(id);
-    res.name = cleanText(u.searchParams.get('name'), 24) || 'Гость';
+    res.name = user?.name || cleanText(u.searchParams.get('name'), 24) || 'Гость';
+    res.ava = accounts.avatarUrl(uid, user);
     room.clients.add(res);
     if (room.state) send(res, snapshot(room.state));
     announceViewers(room);
@@ -578,6 +591,7 @@ if (require.main === module) {
   // shortcut: сервер работает 24/7 и тратит ~744 из 750 бесплатных часов в месяц; второй бесплатный сервис в том же аккаунте их не уместит.
   const self = process.env.RENDER_EXTERNAL_URL;
   if (self) setInterval(() => fetch(`${self}/robots.txt`).catch((e) => console.error('не разбудил себя:', e.message)), 10 * 60 * 1000);
+  setInterval(accounts.ping, 24 * 3600 * 1000).unref();
 }
 
 module.exports = server;

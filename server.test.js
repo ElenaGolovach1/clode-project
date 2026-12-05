@@ -443,3 +443,115 @@ test('анимированные эмодзи Noto через сервер и «
   for (let m = await b(); ; m = await b()) if (m.type === 'burst') { assert.deepStrictEqual(m, { type: 'burst', msg: 1 }); break; }
   void a;
 });
+
+test('аккаунты: регистрация, вход, фото в комнате и в чате', async (t) => {
+  await new Promise((ok) => server.listen(0, ok));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const base = `http://localhost:${server.address().port}`;
+  const api = (path, body, cookie = '', method = 'POST') => fetch(`${base}/api/${path}`, {
+    method, headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
+  });
+  const cookieOf = (r) => /^hiki=[^;]*/.exec(r.headers.get('set-cookie'))[0];
+
+  assert.strictEqual((await api('register', { login: 'a b', password: '12345678' })).status, 400);
+  assert.strictEqual((await api('register', { login: 'anya', password: 'short' })).status, 400);
+  const reg = await api('register', { login: 'Anya', password: 'secret-pass', name: 'Аня' });
+  assert.strictEqual(reg.status, 200);
+  assert.match(reg.headers.get('set-cookie'), /HttpOnly; SameSite=Lax/);
+  const me = cookieOf(reg);
+  const { user } = await reg.json();
+  assert.deepStrictEqual({ ...user, id: 'x' }, { id: 'x', login: 'anya', name: 'Аня', avatar_v: 0, ava: '' });
+  assert.strictEqual((await api('register', { login: 'anya', password: 'other-pass' })).status, 409);
+  assert.strictEqual((await fetch(`${base}/api/register`, { method: 'POST', body: '{}' })).status, 415); // не JSON — не принимаем
+
+  assert.strictEqual((await (await fetch(`${base}/api/me`, { headers: { cookie: me } })).json()).user.name, 'Аня');
+  const forged = me.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A'));
+  assert.strictEqual((await (await fetch(`${base}/api/me`, { headers: { cookie: forged } })).json()).user, null);
+
+  assert.strictEqual((await api('login', { login: 'anya', password: 'wrong-pass' })).status, 401);
+  assert.strictEqual((await api('login', { login: 'nobody', password: 'wrong-pass' })).status, 401);
+  assert.strictEqual((await api('login', { login: 'ANYA', password: 'secret-pass' })).status, 200);
+
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]);
+  const ava = (body, cookie = me, type = 'image/jpeg') => fetch(`${base}/api/avatar`, { method: 'POST', headers: { 'content-type': type, cookie }, body });
+  assert.strictEqual((await ava(jpeg, '')).status, 401);
+  assert.strictEqual((await ava(Buffer.from('<svg/>'))).status, 400);
+  assert.strictEqual((await ava(Buffer.alloc(200 * 1024, 0xff))).status, 413);
+  const up = await (await ava(jpeg)).json();
+  assert.strictEqual(up.user.ava, `/avatar/${user.id}.jpg?v=1`);
+  const pic = await fetch(base + up.user.ava);
+  assert.strictEqual(pic.headers.get('content-type'), 'image/jpeg');
+  assert.deepStrictEqual(Buffer.from(await pic.arrayBuffer()), jpeg);
+
+  // В комнате имя и фото берутся из аккаунта, а не из того, что прислал браузер.
+  const a = reader(await fetch(`${base}/events?room=acc&id=a&name=Самозванец`, { headers: { cookie: me } }));
+  assert.deepStrictEqual((await a()).members, [{ pid: pid('a'), name: 'Аня', ava: up.user.ava }]);
+  await fetch(`${base}/chat?room=acc&id=a`, { method: 'POST', body: JSON.stringify({ text: 'привет' }) });
+  for (let m = await a(); ; m = await a()) if (m.type === 'chat') { assert.strictEqual(m.ava, up.user.ava); break; }
+
+  assert.strictEqual((await (await api('profile', { name: 'Анна' }, me)).json()).user.name, 'Анна');
+  assert.strictEqual((await api('profile', { name: 'x' })).status, 401);
+  assert.match((await api('logout', {}, me)).headers.get('set-cookie'), /^hiki=; .*Max-Age=0/);
+
+  for (let i = 0; i < 9; i++) await api('login', { login: 'anya', password: 'wrong-pass' });
+  assert.strictEqual((await api('login', { login: 'anya', password: 'secret-pass' })).status, 429); // подбор пароля
+
+  assert.strictEqual((await api('account', {}, me, 'DELETE')).status, 204);
+  assert.strictEqual((await (await fetch(`${base}/api/me`, { headers: { cookie: me } })).json()).user, null);
+  assert.strictEqual((await fetch(base + up.user.ava)).status, 404);
+});
+
+test('аккаунты в Supabase: правильные запросы к REST API', async (t) => {
+  const rows = [];
+  const seen = [];
+  const fake = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      const u = new URL(req.url, 'http://x');
+      seen.push(`${req.method} ${u.searchParams.get('select')} ${req.headers.apikey} ${req.headers.authorization}`);
+      assert.strictEqual(u.pathname, '/rest/v1/users');
+      const [col, val] = [...u.searchParams].find(([k]) => k === 'login' || k === 'id') || [];
+      const match = rows.filter((r) => !col || r[col] === val.replace(/^eq\./, ''));
+      const pick = (r) => Object.fromEntries(u.searchParams.get('select').split(',').map((k) => [k, r[k]]));
+      const send = (code, list) => res.writeHead(code, { 'content-type': 'application/json' }).end(JSON.stringify(list.map(pick)));
+      if (req.method === 'GET') return send(200, match);
+      if (req.method === 'POST') {
+        const r = JSON.parse(body);
+        if (rows.some((x) => x.login === r.login)) return res.writeHead(409).end('{}');
+        rows.push({ id: crypto.randomUUID(), avatar_v: 0, avatar: null, ...r });
+        return send(201, rows.slice(-1));
+      }
+      if (req.method === 'PATCH') { match.forEach((r) => Object.assign(r, JSON.parse(body))); return send(200, match); }
+      if (req.method === 'DELETE') { rows.splice(rows.indexOf(match[0]), 1); return send(200, match); }
+    });
+  });
+  await new Promise((ok) => fake.listen(0, ok));
+  Object.assign(process.env, { SUPABASE_URL: `http://localhost:${fake.address().port}/`, SUPABASE_KEY: 'sb_secret_test' });
+  const path = require.resolve('./accounts');
+  delete require.cache[path];
+  const acc = require('./accounts');
+  delete require.cache[path];
+  delete process.env.SUPABASE_URL;
+  delete process.env.SUPABASE_KEY;
+  const app = http.createServer((req, res) => acc.route(req, res, new URL(req.url, 'http://x')));
+  await new Promise((ok) => app.listen(0, ok));
+  t.after(() => { app.close(); fake.close(); });
+  const base = `http://localhost:${app.address().port}`;
+  const api = (p, body, cookie = '') => fetch(`${base}/api/${p}`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body) });
+
+  const reg = await api('register', { login: 'boris', password: 'secret-pass' });
+  assert.strictEqual(reg.status, 200);
+  assert.strictEqual(rows[0].login, 'boris');
+  assert.match(rows[0].pass, /^s1\$/); // в базе только хэш
+  assert.strictEqual((await api('register', { login: 'boris', password: 'secret-pass' })).status, 409);
+  const me = /^hiki=[^;]*/.exec(reg.headers.get('set-cookie'))[0];
+  assert.strictEqual((await api('login', { login: 'boris', password: 'secret-pass' })).status, 200);
+  const up = await fetch(`${base}/api/avatar`, { method: 'POST', headers: { 'content-type': 'image/jpeg', cookie: me }, body: Buffer.from([0xff, 0xd8, 0xff, 0]) });
+  assert.strictEqual((await up.json()).user.avatar_v, 1);
+  assert.strictEqual(rows[0].avatar, Buffer.from([0xff, 0xd8, 0xff, 0]).toString('base64'));
+  assert.ok(seen.every((s) => s.endsWith('sb_secret_test undefined'))); // новый ключ — только в apikey
+});

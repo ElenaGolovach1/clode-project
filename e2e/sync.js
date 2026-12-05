@@ -278,6 +278,51 @@ test('два телефона смотрят синхронно', async (t) => {
     await third.context().close();
   });
 
+  await t.test('аккаунт: регистрация, фото-аватарка видна второму, после перезагрузки вход сохраняется', async () => {
+    const host = await phone('Galaxy S9+');
+    await host.goto(app);
+    await host.click('[data-auth="register"]');
+    await host.fill('#aLogin', 'mila');
+    await host.fill('#aPass', '123');
+    await host.click('#authGo');
+    await host.waitForSelector('#authMsg:not([hidden])');
+    assert.match(await host.textContent('#authMsg'), /от 8/);
+    await host.fill('#aPass', 'long-password');
+    await host.click('#authGo');
+    await host.waitForSelector('#meBox:not([hidden])');
+    assert.ok(await host.isHidden('#auth'));
+    assert.strictEqual(await host.inputValue('#name'), 'mila');
+
+    // Фото 1200×800 обрезается в квадрат 256 px из середины.
+    const png = await host.evaluate(() => {
+      const c = document.createElement('canvas');
+      c.width = 1200;
+      c.height = 800;
+      const g = c.getContext('2d');
+      g.fillStyle = '#ef4444';
+      g.fillRect(0, 0, 1200, 800);
+      return c.toDataURL('image/png').split(',')[1];
+    });
+    await host.setInputFiles('#avaInput', { name: 'me.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+    await host.waitForSelector('#meAva.photo');
+    const url = await host.evaluate(() => document.getElementById('meAva').style.backgroundImage.slice(5, -2));
+    const size = await host.evaluate(async (u) => { const i = new Image(); i.src = u; await i.decode(); return [i.naturalWidth, i.naturalHeight]; }, url);
+    assert.deepStrictEqual(size, [256, 256]);
+
+    await host.reload();
+    await host.waitForSelector('#meBox:not([hidden])'); // cookie: вход сохранился
+    await host.fill('#title', 'Кино с Милой');
+    await host.click('#newPublic');
+    const guest = await phone('iPhone 13');
+    await guest.goto(app);
+    assert.ok(await guest.isVisible('#authLinks'));
+    await guest.click('#publicRooms .pick:has-text("Кино с Милой")');
+    await guest.waitForSelector('#people .ava.photo');
+    assert.match(await guest.textContent('#people'), /mila/);
+    await host.context().close();
+    await guest.context().close();
+  });
+
   await t.test('открытая комната: видна в списке, зайти может любой, ушедший — не в сети', async () => {
     const host = await phone('Galaxy S9+');
     await host.goto(app);
