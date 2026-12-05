@@ -283,14 +283,20 @@ test('поиск фильмов идёт через сервер к archive.org'
   assert.strictEqual(end.status, 416);
   assert.strictEqual(end.headers.get('content-range'), 'bytes */10');
 
-  // Не больше 20 потоков одновременно; закрытый поток освобождает место.
+  // Не больше 6 потоков с одного адреса и 20 на всех; закрытый поток освобождает место.
   const open = [];
-  for (let i = 0; i < 20; i++) {
+  const keep = [];
+  const slow = async (ip) => {
     const ctrl = new AbortController();
-    const r = await realFetch(`http://localhost:${server.address().port}/video?id=slow&file=x.mp4`, { signal: ctrl.signal });
-    assert.strictEqual(r.status, 200);
+    const r = await realFetch(`http://localhost:${server.address().port}/video?id=slow&file=x.mp4`, { signal: ctrl.signal, headers: { 'cf-connecting-ip': ip } });
     open.push(ctrl);
-  }
+    keep.push(r); // ответ не должен собраться сборщиком мусора: иначе соединение закроется само
+    return r.status;
+  };
+  for (let i = 0; i < 6; i++) assert.strictEqual(await slow('10.0.0.1'), 200);
+  assert.strictEqual(await slow('10.0.0.1'), 503);
+  open.pop().abort();
+  for (let i = 0; i < 14; i++) assert.strictEqual(await slow(`10.0.1.${i}`), 200);
   assert.strictEqual((await get('/video?id=film-1&file=x.mp4')).status, 503);
   open.pop().abort();
   await new Promise((ok) => setTimeout(ok, 100)); // сервер замечает закрытие соединения
@@ -517,7 +523,9 @@ test('аккаунты: регистрация, вход, фото в комна
   // В комнате имя и фото берутся из аккаунта, а не из того, что прислал браузер.
   const a = reader(await fetch(`${base}/events?room=acc&id=a&name=Самозванец`, { headers: { cookie: me } }));
   assert.deepStrictEqual((await a()).members, [{ pid: pid('a'), name: 'Аня', ava: up.user.ava }]);
-  await fetch(`${base}/chat?room=acc&id=a`, { method: 'POST', body: JSON.stringify({ text: 'привет' }) });
+  // Чужой, узнавший секретный id, без cookie этого аккаунта писать в комнату не может.
+  assert.strictEqual((await fetch(`${base}/chat?room=acc&id=a`, { method: 'POST', body: JSON.stringify({ text: 'подделка' }) })).status, 400);
+  await fetch(`${base}/chat?room=acc&id=a`, { method: 'POST', headers: { cookie: me }, body: JSON.stringify({ text: 'привет' }) });
   for (let m = await a(); ; m = await a()) if (m.type === 'chat') { assert.strictEqual(m.ava, up.user.ava); break; }
 
   assert.strictEqual((await (await api('profile', { name: 'Анна' }, me)).json()).user.name, 'Анна');
@@ -530,6 +538,50 @@ test('аккаунты: регистрация, вход, фото в комна
   assert.strictEqual((await api('account', {}, me, 'DELETE')).status, 204);
   assert.strictEqual((await (await fetch(`${base}/api/me`, { headers: { cookie: me } })).json()).user, null);
   assert.strictEqual((await fetch(base + up.user.ava)).status, 404);
+});
+
+test('безопасность: CSP по хэшу, комнаты не забить, без входа нет поиска и видео', async (t) => {
+  await new Promise((ok) => server.listen(0, ok));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const base = `http://localhost:${server.address().port}`;
+
+  // Встроенный скрипт разрешён только по хэшу, любой другой inline-скрипт браузер не запустит.
+  const page = await fetch(base + '/');
+  const csp = page.headers.get('content-security-policy');
+  assert.doesNotMatch(csp, /script-src[^;]*unsafe-inline/);
+  const script = /<script>([\s\S]*?)<\/script>/.exec(await page.text())[1];
+  assert.ok(csp.includes(`'sha256-${crypto.createHash('sha256').update(script).digest('base64')}'`));
+  assert.match(page.headers.get('strict-transport-security'), /max-age=/);
+
+  // 500 быстрых заходов-выходов раньше занимали все комнаты на 10 минут; теперь пустые уступают место.
+  for (let i = 0; i < 500; i++) {
+    const ctrl = new AbortController();
+    const r = await fetch(`${base}/events?room=junk-${i}&id=x`, { signal: ctrl.signal });
+    assert.strictEqual(r.status, 200);
+    ctrl.abort();
+  }
+  await new Promise((ok) => setTimeout(ok, 100));
+  const fresh = new AbortController();
+  assert.strictEqual((await fetch(`${base}/events?room=real-room&id=y`, { signal: fresh.signal })).status, 200);
+
+  // Один адрес держит не больше 12 соединений с комнатами.
+  const held = [fresh];
+  for (let i = 1; i < 12; i++) {
+    const ctrl = new AbortController();
+    assert.strictEqual((await fetch(`${base}/events?room=many&mode=public&id=z${i}`, { signal: ctrl.signal })).status, 200);
+    held.push(ctrl);
+  }
+  assert.strictEqual((await fetch(`${base}/events?room=many&mode=public&id=z99`)).status, 429);
+  held.forEach((c) => c.abort());
+
+  // Когда аккаунты в базе: без входа нет ни поиска, ни видео через наш сервер.
+  const accounts = require('./accounts');
+  accounts.required = true;
+  for (const q of ['/search?q=nosferatu', '/movie?id=film-1', '/video?id=film-1&file=x.mp4']) assert.strictEqual((await fetch(base + q)).status, 401);
+  accounts.required = false;
 });
 
 test('аккаунты в Supabase: правильные запросы к REST API', async (t) => {

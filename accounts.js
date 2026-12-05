@@ -129,7 +129,10 @@ function tooMany(key, max = 10) {
   const now = Date.now();
   let t = tries.get(key);
   if (!t || t.until < now) tries.set(key, (t = { n: 0, until: now + 10 * 60e3 }));
-  if (tries.size > 10000) tries.clear();
+  if (tries.size > 10000) { // не clear(): иначе 10 000 мусорных запросов обнуляли бы счётчик подбора пароля
+    for (const [k, x] of tries) if (x.until < now) tries.delete(k);
+    for (const k of tries.keys()) { if (tries.size <= 8000) break; if (k !== key) tries.delete(k); }
+  }
   return ++t.n > max;
 }
 // Перед Render стоит Cloudflare: он сам ставит настоящий адрес зрителя, подделать заголовок снаружи нельзя.
@@ -163,6 +166,7 @@ function route(req, res, u) {
       ? res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' }).end(b)
       : res.writeHead(404, { 'cache-control': 'no-cache' }).end());
     if (avatars.has(id)) return send(avatars.get(id));
+    if (cache.get(id) === null || tooMany(`ava:${ipOf(req)}`, 300)) return send(null); // удалённый аккаунт или перебор адресов
     db.avatar(id).then((a) => {
       const b = a && Buffer.from(a, 'base64');
       if (avatars.size > 300) avatars.clear();
@@ -176,9 +180,8 @@ function route(req, res, u) {
   const p = u.pathname;
   const done = (user, extra) => json(res, 200, { user: { ...pub(user), ava: avatarUrl(user.id, user) }, ...extra });
   const oops = (e) => {
-    console.error('аккаунт:', e.message, e.cause?.code || '');
-    // detail — код и текст ошибки базы (ключей в нём нет): по нему видно, что чинить — адрес, ключ или таблицу.
-    if (!res.headersSent) json(res, 502, { error: 'Сервер аккаунтов не отвечает. Попробуйте через минуту.', detail: `${e.message} ${e.cause?.code || ''}`.trim().slice(0, 300) });
+    console.error('аккаунт:', e.message, e.cause?.code || ''); // подробности ошибки базы — только в лог, наружу не отдаём
+    if (!res.headersSent) json(res, 502, { error: 'Сервер аккаунтов не отвечает. Попробуйте через минуту.' });
   };
 
   if (req.method === 'GET' && p === '/api/me') {
@@ -306,4 +309,4 @@ function route(req, res, u) {
 const ping = () => remote && rest('GET', '?select=id&limit=1').catch((e) => console.error('база не ответила:', e.message));
 
 // Смотреть только с аккаунтом — когда аккаунты в настоящей базе. В памяти (локально, тесты) они пропадают при перезапуске, там не требуем.
-module.exports = { route, uidFrom, cached, load, avatarUrl, enabled, ping, required: remote };
+module.exports = { route, uidFrom, cached, load, avatarUrl, enabled, ping, ipOf, required: remote };

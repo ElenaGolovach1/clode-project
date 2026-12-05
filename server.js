@@ -8,10 +8,14 @@ const zlib = require('node:zlib');
 const accounts = require('./accounts');
 
 // Страницу читаем и сжимаем один раз при запуске: первый заход после «сна» Render и так долгий.
+// Встроенный скрипт страницы разрешаем по его хэшу, а не любой inline: внедрённый в страницу чужой <script> не запустится.
+const PAGE_SCRIPT = /<script>([\s\S]*?)<\/script>/.exec(fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8'))[1];
+const SCRIPT_HASH = crypto.createHash('sha256').update(PAGE_SCRIPT).digest('base64');
 const PAGE_HEADERS = {
-  'content-security-policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob: data:; media-src http: https: blob:; connect-src 'self'; frame-ancestors 'none'",
+  'content-security-policy': `default-src 'self'; script-src 'self' 'sha256-${SCRIPT_HASH}'; style-src 'unsafe-inline'; img-src 'self' blob: data:; media-src http: https: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
   'referrer-policy': 'no-referrer', // код комнаты из адреса не утекает на сайты с видео
   'x-content-type-options': 'nosniff',
+  'strict-transport-security': 'max-age=31536000', // браузер больше не откроет сайт по незащищённому http
   'cache-control': 'no-cache',
 };
 const files = {};
@@ -47,7 +51,12 @@ const cleanText = (s, max) => String(s || '').replace(/\p{C}/gu, '').trim().slic
 function getRoom(name, mode, title) {
   let r = rooms.get(name);
   if (!r) {
-    if (rooms.size >= MAX_ROOMS) return null;
+    if (rooms.size >= MAX_ROOMS) { // место занимают только комнаты, где кто-то есть: самую старую пустую освобождаем
+      const empty = [...rooms].find(([, x]) => !x.clients.size);
+      if (!empty) return null;
+      clearTimeout(empty[1].emptyTimer);
+      rooms.delete(empty[0]);
+    }
     const open = mode === 'public';
     r = {
       clients: new Set(), state: null, msgs: new Map(), mediaBytes: 0,
@@ -207,8 +216,19 @@ function isVideoPath(name) {
 const MAX_STREAMS = 20; // несколько пар зрителей; браузер держит 1–2 потока на видео
 let streams = 0;
 
+// Сколько соединений держит один адрес: один человек не займёт все потоки видео или все места в комнатах.
+const perIp = new Map();
+function hold(req, res, kind, max) {
+  const key = `${kind}:${accounts.ipOf(req)}`;
+  const n = perIp.get(key) || 0;
+  if (n >= max) return false;
+  perIp.set(key, n + 1);
+  res.on('close', () => (perIp.get(key) > 1 ? perIp.set(key, perIp.get(key) - 1) : perIp.delete(key)));
+  return true;
+}
+
 function proxyVideo(req, res, id, file) {
-  if (streams >= MAX_STREAMS) return res.writeHead(503).end();
+  if (streams >= MAX_STREAMS || !hold(req, res, 'video', 6)) return res.writeHead(503).end();
   streams++;
   const ctrl = new AbortController();
   res.on('close', () => {
@@ -402,6 +422,9 @@ function handle(req, res) {
     }).end(gzip ? f.gz : f.body);
   }
 
+  // Поиск и фильмы через наш сервер — только вошедшим, как и комнаты: cookie SameSite=Lax чужой сайт не пришлёт.
+  if (accounts.required && ['/search', '/movie', '/video'].includes(u.pathname) && !accounts.uidFrom(req)) return res.writeHead(401).end();
+
   if (req.method === 'GET' && u.pathname === '/search') {
     const q = (u.searchParams.get('q') || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim(); // спецсимволы ломают язык запросов archive.org
     if (!q || q.length > 100) return res.writeHead(400).end();
@@ -450,7 +473,9 @@ function handle(req, res) {
   const id = u.searchParams.get('id') || '';
   if (!ROOM.test(name) || !id || id.length > 64) return res.writeHead(400).end();
   const r = rooms.get(name);
-  const from = r && [...r.clients].find((c) => c.id === id); // действовать в комнате может только тот, кто в ней
+  // Действовать в комнате может только тот, кто в ней, и с того же аккаунта: один секретный id без cookie ничего не даст.
+  const found = r && [...r.clients].find((c) => c.id === id);
+  const from = found && (!found.uid || found.uid === accounts.uidFrom(req)) ? found : undefined;
 
   if (req.method === 'GET' && u.pathname === '/events') {
     // Вошёл в аккаунт: в комнате его имя и фото из аккаунта. Нет в памяти (сервер перезапускался) — сначала спросим базу.
@@ -462,6 +487,7 @@ function handle(req, res) {
       return;
     }
     const user = uid && accounts.cached(uid);
+    if (!hold(req, res, 'events', 12)) return res.writeHead(429).end(); // соединений с комнатами с одного адреса
     const room = getRoom(name, u.searchParams.get('mode'), u.searchParams.get('title'));
     if (!room) return res.writeHead(503).end(); // слишком много комнат
     res.writeHead(200, {
@@ -477,6 +503,7 @@ function handle(req, res) {
       return res.end();
     }
     res.id = id;
+    res.uid = uid;
     res.pid = pidOf(id);
     res.name = user?.name || cleanText(u.searchParams.get('name'), 24) || 'Гость';
     res.ava = accounts.avatarUrl(uid, user);
