@@ -270,10 +270,6 @@ test('два телефона смотрят синхронно', async (t) => {
       queries.push(new URL(r.request().url()).searchParams.get('q'));
       r.fulfill({ json: [{ id: 'film-1', title: '<b>Носферату</b>', year: '1922' }] });
     });
-    await galaxy.route(/\/where\?/, (r) => r.fulfill({ json: [{
-      title: '<i>Носферату</i>', desc: 'фильм 1922 года',
-      links: [{ name: 'Okko', url: 'https://okko.tv/movie/nosferatu' }, { name: 'Плохая', url: 'javascript:alert(1)' }],
-    }] }));
     await galaxy.route(/\/movie\?id=film-1$/, (r) => r.fulfill({ json: {
       pick: 1,
       options: [
@@ -287,13 +283,6 @@ test('два телефона смотрят синхронно', async (t) => {
     await galaxy.waitForSelector('.pick');
     assert.deepStrictEqual(queries, ['Нос']); // один запрос после паузы, а не на каждую букву
     assert.strictEqual(await galaxy.textContent('.pick'), '<b>Носферату</b> (1922)'); // HTML из названия не выполняется
-    // «Где посмотреть законно»: ссылка на сервис открывается в новой вкладке, не-https ссылки не показываются
-    const okko = galaxy.locator('#where a');
-    await okko.waitFor();
-    assert.strictEqual(await okko.count(), 1);
-    assert.strictEqual(await okko.getAttribute('href'), 'https://okko.tv/movie/nosferatu');
-    assert.strictEqual(await okko.getAttribute('target'), '_blank');
-    assert.match(await galaxy.textContent('#where .where'), /^<i>Носферату<\/i> — фильм 1922 года/);
 
     await galaxy.click('.pick');
     const sd = `${app}/video?id=film-1&file=sd.mp4`;
@@ -312,7 +301,7 @@ test('два телефона смотрят синхронно', async (t) => {
   });
 
   await t.test('поиск не ответил: понятное сообщение', async () => {
-    await galaxy.route(/\/(search|where)\?/, (r) => r.fulfill({ status: 502 }));
+    await galaxy.route(/\/search\?/, (r) => r.fulfill({ status: 502 }));
     await galaxy.fill('#q', 'nosferatu');
     await galaxy.click('#find button');
     await galaxy.waitForFunction(() => document.getElementById('findStatus').textContent.includes('не ответил'));

@@ -49,9 +49,6 @@
   #status:focus { outline: none; }
   #toast { position: fixed; z-index: 10; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); margin: 0; padding: 12px 16px; border-radius: 14px; background: #2a1830; border: 1px solid #fca5a5; color: #fff; box-shadow: 0 10px 30px #000a; }
   #hint { color: #fbbf24; text-align: center; }
-  .where { margin-top: 12px; }
-  .where small { color: var(--muted); }
-  .where a { display: inline-flex; align-items: center; min-height: 44px; margin: 6px 8px 0 0; padding: 0 14px; border-radius: 12px; background: var(--field); border: 1px solid var(--line); color: inherit; text-decoration: none; font-weight: 600; }
   .pick { display: block; width: 100%; margin-top: 8px; text-align: left; background: var(--field); border: 1px solid var(--line); font-weight: 500; }
   label select { display: block; margin-top: 4px; font-size: 16px; } /* меньше 16px — iPhone приближает страницу */
   #qualityBox, #audioBox { flex: 1 1 140px; min-width: 0; }
@@ -180,9 +177,8 @@
     <input id="q" maxlength="100" autocomplete="off" enterkeyhint="search" placeholder="Например: nosferatu" aria-label="Название фильма">
     <button>Найти</button>
   </form>
-  <p id="findStatus" class="note" role="status">Начните вводить название. Бесплатные фильмы из Internet Archive откроются у обоих прямо здесь, а для любого другого покажу, где он есть законно: Кинопоиск, Okko, ivi, Netflix…</p>
+  <p id="findStatus" class="note" role="status">Свободные фильмы из Internet Archive. Начните вводить название (чаще на английском), появятся подсказки.</p>
   <div id="found"></div>
-  <div id="where"></div>
 
   <label for="url">или прямая ссылка на видео (mp4, m4v, mov, webm, m3u8): откроется у обоих</label>
   <div class="row"><input id="url" type="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://…"><button id="load">Открыть</button></div>
@@ -1055,17 +1051,14 @@ async function search(q) {
   searching?.abort();
   const ctrl = (searching = new AbortController());
   $('found').replaceChildren();
-  $('where').replaceChildren();
   findStatus(`Ищу «${q}»…`);
-  const ask = (path) => fetch(`${path}?q=${encodeURIComponent(q)}`, { signal: ctrl.signal });
-  const where = ask('/where').then((r) => (r.ok ? r.json() : [])).catch(() => []); // не ответил — просто без этого блока
   try {
-    const r = await ask('/search');
+    const r = await fetch('/search?q=' + encodeURIComponent(q), { signal: ctrl.signal });
     if (r.status === 400) return findStatus('Напишите название буквами или цифрами');
     if (!r.ok) throw new Error();
     const list = await r.json();
-    findStatus(list.length ? `Бесплатно, смотреть вдвоём: ${list.length}. Нажмите на фильм, чтобы открыть его у обоих:`
-      : 'Бесплатного фильма с таким названием нет (многие подписаны по-английски).');
+    if (!list.length) return findStatus('Ничего не нашёл. Попробуйте по-английски: многие фильмы подписаны так.');
+    findStatus(`Найдено: ${list.length}. Нажмите на фильм, чтобы открыть его у обоих:`);
     for (const m of list) {
       const b = document.createElement('button');
       b.type = 'button';
@@ -1075,30 +1068,8 @@ async function search(q) {
       $('found').append(b);
     }
   } catch (e) {
-    if (e.name === 'AbortError') return;
-    findStatus('Поиск бесплатных фильмов не ответил, попробуйте ещё раз через минуту');
+    if (e.name !== 'AbortError') findStatus('Поиск не ответил, попробуйте ещё раз через минуту');
   }
-  const films = await where;
-  if (ctrl.signal.aborted || !films.length) return;
-  const head = document.createElement('p');
-  head.className = 'note';
-  head.textContent = 'Где посмотреть законно — по подписке, у каждого на своём телефоне:';
-  $('where').append(head, ...films.map((m) => {
-    const d = document.createElement('div');
-    d.className = 'where';
-    const t = document.createElement('b');
-    t.textContent = m.title;
-    const links = document.createElement('div');
-    for (const l of m.links.filter((l) => /^https:\/\//.test(l.url))) {
-      const a = Object.assign(document.createElement('a'), { href: l.url, textContent: l.name, target: '_blank', rel: 'noopener noreferrer' });
-      a.setAttribute('aria-label', `${m.title} на ${l.name} (откроется в новой вкладке)`);
-      links.append(a);
-    }
-    d.append(t);
-    if (m.desc) d.append(Object.assign(document.createElement('small'), { textContent: ` — ${m.desc}` }));
-    d.append(links);
-    return d;
-  }));
 }
 
 // Подсказки при вводе: ищем, когда человек на 0,4 с перестал печатать, а не на каждую букву.
