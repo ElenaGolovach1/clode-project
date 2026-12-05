@@ -65,6 +65,33 @@ test('два телефона смотрят синхронно', async (t) => {
   await galaxy.click('#load');
   await iphone.waitForFunction(() => document.getElementById('v').readyState > 0);
 
+  await t.test('установка на телефон: на Android окно установки, на iPhone подсказка, без сети открывается сохранённая страница', async () => {
+    const android = await phone('Galaxy S9+');
+    await android.goto(app);
+    assert.ok(await android.isHidden('#installBox')); // пока браузер не разрешил установку, кнопки нет
+    await android.evaluate(() => {
+      const e = new Event('beforeinstallprompt', { cancelable: true }); // так Chrome сообщает, что сайт можно установить
+      e.prompt = () => { window.prompted = true; };
+      e.userChoice = Promise.resolve({ outcome: 'accepted' });
+      dispatchEvent(e);
+    });
+    await android.click('#install');
+    await android.waitForFunction(() => window.prompted && document.getElementById('installBox').hidden);
+
+    // Service worker сохранил страницу: без интернета она открывается, а не показывает ошибку браузера.
+    await android.evaluate(() => navigator.serviceWorker.ready);
+    await android.context().setOffline(true);
+    await android.reload();
+    assert.match(await android.textContent('h1'), /Кино вдвоём/);
+    await android.context().close();
+
+    const ios = await phone('iPhone 13');
+    await ios.goto(app);
+    await ios.click('#install');
+    assert.match(await ios.textContent('#installHelp'), /На экран „Домой“/);
+    await ios.context().close();
+  });
+
   await t.test('страница не шире экрана телефона', async () => {
     for (const p of [galaxy, iphone]) {
       const [content, screen] = await p.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);

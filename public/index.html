@@ -72,6 +72,8 @@
   .row:has(#qualityBox) { flex-wrap: wrap; }
   .note { color: var(--muted); font-size: 14px; margin: 4px 0 8px; }
   .tagline { margin: -8px 0 14px; color: var(--muted); font-size: 15px; }
+  button.ghost { width: 100%; background: transparent; border: 1px solid var(--line); color: var(--text); }
+  #installHelp { margin: 8px 0 0; }
   .steps { margin: 8px 0; padding-left: 22px; }
   .steps li { margin: 8px 0; }
   .steps li::marker { color: var(--accent2); font-weight: 700; }
@@ -186,6 +188,10 @@
 
 <section id="join">
   <p class="tagline">Смотрите фильм вместе, даже когда вы далеко. Пауза, перемотка и чат — сразу у обоих.</p>
+  <div id="installBox" class="card" hidden>
+    <button id="install" type="button" class="ghost" aria-describedby="installHelp"><span aria-hidden="true">📲</span> Установить на телефон</button>
+    <p id="installHelp" class="note" role="status" hidden></p>
+  </div>
   <div class="card">
     <label for="name" style="margin:0">Ваше имя в чате</label>
     <input id="name" maxlength="24" autocomplete="nickname" placeholder="Например: Аня">
@@ -1109,6 +1115,34 @@ function stopRec(send) {
   sendOrMic();
 }
 $('recCancel').onclick = () => stopRec(false);
+
+// Установка на телефон. Android (Chrome, Samsung Internet): системное окно установки по нашей кнопке.
+// iPhone: Safari такого окна не показывает, поэтому подсказываем, куда нажать.
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {}); // работает только на https и localhost
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone; // уже открыто с экрана «Домой»
+let installPrompt = null;
+const showInstall = (on) => { $('installBox').hidden = !on; };
+if (isIOS && !installed) showInstall(true);
+addEventListener('beforeinstallprompt', (e) => {
+  if (isIOS) return;
+  e.preventDefault(); // своё окно браузер не покажет: ждём нажатия на нашу кнопку
+  installPrompt = e;
+  showInstall(true);
+});
+addEventListener('appinstalled', () => showInstall(false));
+$('install').onclick = async () => {
+  if (installPrompt) {
+    const p = installPrompt;
+    installPrompt = null; // окно установки браузер даёт показать только один раз
+    p.prompt();
+    if ((await p.userChoice).outcome === 'accepted') return showInstall(false);
+  }
+  $('installHelp').textContent = isIOS
+    ? 'В Safari нажмите «Поделиться» (квадрат со стрелкой внизу экрана), затем «На экран „Домой“». Иконка «Кино вдвоём» появится рядом с другими приложениями.'
+    : 'Откройте меню браузера (⋮) и выберите «Установить приложение» или «Добавить на главный экран».';
+  $('installHelp').hidden = false;
+};
 
 // Поиск видит только тот, кто искал; выбранный фильм открывается у обоих.
 const findStatus = (text) => { $('findStatus').textContent = text; };

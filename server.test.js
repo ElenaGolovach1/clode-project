@@ -345,6 +345,7 @@ test('защита: сервер не падает, комнаты живут п
   const page = await (await fetch(`${base}/`)).text();
   const manifest = await (await fetch(`${base}/manifest.json`)).json();
   const linked = [...page.matchAll(/(?:href|src|content)="(?:https:\/\/clode-project\.onrender\.com)?(\/[\w.-]+\.(?:svg|png|jpg|json))"/g)].map((m) => m[1]);
+  assert.match((await fetch(`${base}/sw.js`)).headers.get('content-type'), /javascript/); // иначе браузер не зарегистрирует service worker
   for (const f of new Set([...linked, ...manifest.icons.map((i) => i.src), '/robots.txt'])) {
     const r = await fetch(base + f);
     assert.strictEqual(r.status, 200, f);
