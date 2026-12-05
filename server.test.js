@@ -434,7 +434,12 @@ test('где посмотреть законно: ссылки на сервис
     ],
   }]);
   assert.strictEqual(asked[0].u.searchParams.get('search'), 'Матрица');
-  assert.ok(asked.every((a) => a.ua)); // без User-Agent Wikidata отвечает 403
+  assert.ok(asked.every((a) => /\(https:\/\//.test(a.ua))); // с контактом в User-Agent у Wikidata лимит 200 запросов в минуту, без него ~10
+
+  // Тот же запрос второй раз — из памяти, Wikidata не спрашиваем.
+  asked.length = 0;
+  assert.strictEqual((await (await get('матрица')).json()).length, 1);
+  assert.strictEqual(asked.length, 0);
 
   // Поля Wikidata запомнены: второй поиск не спрашивает их снова.
   asked.length = 0;

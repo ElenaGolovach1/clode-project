@@ -101,8 +101,8 @@ function parseState(body, prev) {
 const IA = 'https://archive.org';
 
 async function getJson(url) {
-  // Wikidata без своего User-Agent отвечает 403
-  const r = await fetch(url, { signal: AbortSignal.timeout(10000), headers: { 'user-agent': 'KinoVdvoem/1.0 (watch-together app)' } });
+  // Wikidata требует User-Agent с контактом: без него ~10 запросов в минуту, с ним 200
+  const r = await fetch(url, { signal: AbortSignal.timeout(10000), headers: { 'user-agent': 'KinoVdvoem/1.0 (https://clode-project.onrender.com)' } });
   const host = new URL(url).host;
   if (!r.ok) throw new Error(`${host} ${r.status}`);
   if (Number(r.headers.get('content-length')) > 5e6) throw new Error(`${host}: слишком большой ответ`); // память сервера
@@ -131,7 +131,21 @@ const wdEntities = async (ids, props) => (await getJson(WD + new URLSearchParams
 }))).entities || {};
 const best = (claims = []) => (claims.find((c) => c.rank === 'preferred') || claims.find((c) => c.rank === 'normal'))?.mainsnak?.datavalue?.value;
 
-async function whereToWatch(q) {
+// Одинаковые запросы (два человека ищут одно, подсказки при вводе) не тратят лимит Wikidata.
+const whereCache = new Map(); // запрос → { at, job }
+function whereToWatch(q) {
+  const key = q.toLowerCase();
+  const hit = whereCache.get(key);
+  if (hit && Date.now() - hit.at < 12 * 3600e3) return hit.job;
+  const job = findWhere(q);
+  job.catch(() => whereCache.delete(key)); // ошибку не запоминаем: через минуту лимит снова есть
+  whereCache.delete(key);
+  whereCache.set(key, { at: Date.now(), job });
+  if (whereCache.size > 500) whereCache.delete(whereCache.keys().next().value); // самый старый
+  return job;
+}
+
+async function findWhere(q) {
   const found = (await getJson(WD + new URLSearchParams({
     action: 'wbsearchentities', search: q, language: 'ru', uselang: 'ru', type: 'item', limit: '7',
   }))).search || [];
