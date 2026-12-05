@@ -96,6 +96,15 @@
   .review .when { color: var(--muted); font-size: 12px; font-weight: 400; }
   .review .rated { color: #fbbf24; font-size: 14px; letter-spacing: 1px; }
   .review p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .review > div { flex: 1; }
+  .reviewActs { display: flex; gap: 16px; margin-top: 6px; }
+  .link { background: none; padding: 4px 0; color: var(--muted); font-size: 13px; font-weight: 600; }
+  .replies { margin-top: 8px; padding-left: 12px; border-left: 2px solid var(--line); }
+  .reply { padding: 6px 0; }
+  .reply b { font-size: 13px; }
+  .replyForm { display: flex; gap: 8px; margin-top: 8px; }
+  .replyForm input { flex: 1; min-width: 0; }
+  .replyForm button { padding: 8px 14px; }
   label select { display: block; margin-top: 4px; font-size: 16px; } /* меньше 16px — iPhone приближает страницу */
   #qualityBox, #audioBox { flex: 1 1 140px; min-width: 0; }
   .row:has(#qualityBox) { flex-wrap: wrap; }
@@ -1830,9 +1839,89 @@ function paintFilm(d) {
     const text = document.createElement('p');
     text.textContent = r.text;
     box.append(who, rated, text);
+    if (r.replies.length) {
+      const list = document.createElement('div');
+      list.className = 'replies';
+      list.append(...r.replies.map((x) => replyEl(x, r)));
+      box.append(list);
+    }
+    const acts = document.createElement('div');
+    acts.className = 'reviewActs';
+    const answer = linkBtn('Ответить', () => replyForm(box, acts, r));
+    acts.append(answer);
+    if (r.mine) acts.append(linkBtn('Удалить отзыв', deleteReview));
+    box.append(acts);
     el.append(a, box);
     return el;
   }));
+}
+function linkBtn(label, click) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'link';
+  b.textContent = label;
+  b.onclick = click;
+  return b;
+}
+function replyEl(x) {
+  const el = document.createElement('div');
+  el.className = 'reply';
+  const who = document.createElement('b');
+  who.textContent = x.mine ? `${x.name} (вы)` : x.name;
+  const when = document.createElement('span');
+  when.className = 'when';
+  when.textContent = ` · ${new Date(x.at).toLocaleDateString('ru-RU')}`;
+  who.append(when);
+  const text = document.createElement('p');
+  text.textContent = x.text;
+  el.append(who, text);
+  if (x.canDelete) {
+    const acts = document.createElement('div');
+    acts.className = 'reviewActs';
+    acts.append(linkBtn('Удалить', () => {
+      if (!confirm('Удалить ответ?')) return;
+      const film = talkFilm;
+      authApi('reply', { id: x.id }, 'DELETE').then(() => filmApi(film, true)).then((d) => talkFilm === film && paintFilm(d), (e) => toast(e.message));
+    }));
+    el.append(acts);
+  }
+  return el;
+}
+// Поле ответа раскрывается под отзывом; без аккаунта — сначала вход.
+function replyForm(box, acts, r) {
+  if (box.querySelector('.replyForm')) return box.querySelector('.replyForm input').focus();
+  const form = document.createElement('form');
+  form.className = 'replyForm';
+  const input = document.createElement('input');
+  input.maxLength = 500;
+  input.placeholder = `Ответ для ${r.name}`;
+  input.setAttribute('aria-label', `Ответ для ${r.name}`);
+  const send = document.createElement('button');
+  send.textContent = 'Отправить';
+  form.append(input, send);
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    withAccount(async () => {
+      const text = input.value.trim();
+      if (!text) return;
+      const film = talkFilm;
+      send.disabled = true;
+      try {
+        const d = await authApi('reply', { film, to: r.by, text });
+        if (talkFilm === film) paintFilm(d);
+      } catch (err) {
+        send.disabled = false;
+        toast(err.message);
+      }
+    })();
+  };
+  acts.before(form);
+  input.focus();
+}
+function deleteReview() {
+  if (!confirm('Удалить ваш отзыв? Оценка и ответы под ним тоже удалятся.')) return;
+  const film = talkFilm;
+  authApi('review', { film }, 'DELETE').then((d) => { if (talkFilm === film) paintFilm(d); $('reviewMsg').textContent = 'Отзыв удалён'; }, (e) => toast(e.message));
 }
 async function openFilm(id) {
   talkFilm = id;

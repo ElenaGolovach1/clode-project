@@ -496,7 +496,7 @@ function handle(req, res) {
     return replyJson(res, Promise.resolve(list));
   }
 
-  if (/^\/api\/(films?|review)$/.test(u.pathname)) return reviews.route(req, res, u); // оценки и отзывы о фильмах
+  if (/^\/api\/(films?|review|reply)$/.test(u.pathname)) return reviews.route(req, res, u); // оценки и отзывы о фильмах
   if (/^\/(api|avatar)\//.test(u.pathname)) return accounts.route(req, res, u);
 
   if (!ROOM_ROUTES.has(u.pathname)) {

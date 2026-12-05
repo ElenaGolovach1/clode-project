@@ -522,6 +522,22 @@ test('два телефона смотрят синхронно', async (t) => {
       await iphone.waitForSelector('#reviews .review');
       assert.strictEqual(await iphone.textContent('#reviews .review p'), 'Жуткий и красивый <script>'); // HTML не выполняется
       assert.match(await iphone.textContent('#reviews .review b'), /^Аня/);
+      // Ответ на чужой отзыв.
+      await iphone.click('#reviews .review button:has-text("Ответить")');
+      await iphone.fill('.replyForm input', 'Согласен <i>');
+      await iphone.click('.replyForm button');
+      await iphone.waitForSelector('#reviews .reply');
+      assert.strictEqual(await iphone.textContent('#reviews .reply p'), 'Согласен <i>');
+      // Аня видит ответ, может убрать его, а потом удалить и свой отзыв.
+      galaxy.on('dialog', (dlg) => dlg.accept());
+      await galaxy.click('#filmBack');
+      await galaxy.locator('#myFilms button:has-text("Обсудить публично")').first().click();
+      await galaxy.locator('#reviews .reply p:has-text("Согласен")').waitFor();
+      await galaxy.click('#reviews .reply button:has-text("Удалить")');
+      await galaxy.waitForSelector('#reviews .reply', { state: 'detached' });
+      await galaxy.click('#reviews .review button:has-text("Удалить отзыв")');
+      await galaxy.locator('#reviews:has-text("Отзывов пока нет")').waitFor();
+      assert.strictEqual(await galaxy.inputValue('#reviewText'), '');
       await iphone.click('#filmBack');
       await iphone.locator('#myFilms .film button:has-text("Обсудить вдвоём")').first().click();
       await iphone.waitForFunction(() => document.getElementById('status').textContent.includes('Обсуждение: Nosferatu'));

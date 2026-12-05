@@ -638,6 +638,33 @@ test('оценки и отзывы: от 1 до 5, одна запись на ч
   assert.deepStrictEqual([seen.mine, seen.list[0].mine], [{ stars: 1, text: '' }, false]);
   assert.deepStrictEqual(await (await fetch(`${base}/api/films`)).json(), [{ id: 'film-1', title: 'Nosferatu', n: 2, avg: 3 }]);
   assert.strictEqual((await fetch(`${base}/api/film?id=fake-film`)).status, 404);
+
+  // Ответы на чужой отзыв и удаление.
+  const send = (cookie, path, method, body) => fetch(`${base}${path}`, { method, headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body) });
+  const annId = d.list[0].by;
+  assert.strictEqual((await send('', '/api/reply', 'POST', { film: 'film-1', to: annId, text: 'Привет' })).status, 401);
+  assert.strictEqual((await send(bob, '/api/reply', 'POST', { film: 'film-1', to: annId, text: '   ' })).status, 400);
+  assert.strictEqual((await send(bob, '/api/reply', 'POST', { film: 'film-1', to: 'не-uuid', text: 'Привет' })).status, 400);
+  assert.strictEqual((await send(bob, '/api/reply', 'POST', { film: 'film-1', to: crypto.randomUUID(), text: 'Привет' })).status, 404); // такого отзыва нет
+  d = await (await send(bob, '/api/reply', 'POST', { film: 'film-1', to: annId, text: ' Согласен\u202e <b>' })).json();
+  assert.deepStrictEqual(d.list[0].replies.map((x) => [x.name, x.text, x.mine, x.canDelete]), [['Боря', 'Согласен <b>', true, true]]);
+  const replyId = d.list[0].replies[0].id;
+  d = await (await fetch(`${base}/api/film?id=film-1&full`, { headers: { cookie: ann } })).json();
+  assert.deepStrictEqual([d.list[0].replies[0].mine, d.list[0].replies[0].canDelete], [false, true]); // автор отзыва может убрать ответ под ним
+  const cat = await signUp('rev_cat', 'Катя');
+  d = await (await fetch(`${base}/api/film?id=film-1&full`, { headers: { cookie: cat } })).json();
+  assert.strictEqual(d.list[0].replies[0].canDelete, false);
+  assert.strictEqual((await send(cat, '/api/reply', 'DELETE', { id: replyId })).status, 404); // чужой ответ не удалить
+  assert.strictEqual((await send(ann, '/api/reply', 'DELETE', { id: replyId })).status, 204);
+  assert.strictEqual((await send(ann, '/api/reply', 'DELETE', { id: replyId })).status, 404);
+
+  await send(bob, '/api/reply', 'POST', { film: 'film-1', to: annId, text: 'ещё' });
+  assert.strictEqual((await send(bob, '/api/review', 'DELETE', { film: 'film-1' })).status, 200); // свою оценку убрать можно
+  assert.strictEqual((await send(bob, '/api/review', 'DELETE', { film: 'film-1' })).status, 404);
+  assert.strictEqual((await send(bob, '/api/review', 'DELETE', { film: '../x' })).status, 400);
+  d = await (await send(ann, '/api/review', 'DELETE', { film: 'film-1' })).json(); // отзыв удалён вместе с ответами
+  assert.deepStrictEqual([d.n, d.list, d.mine], [0, [], null]);
+  assert.strictEqual((await send(bob, '/api/reply', 'POST', { film: 'film-1', to: annId, text: 'поздно' })).status, 404);
 });
 
 test('аккаунты в Supabase: правильные запросы к REST API', async (t) => {
