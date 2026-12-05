@@ -84,11 +84,9 @@
   video:not([src]) { display: none; } /* пустой плеер показывает значок «сломанного» видео */
   #name { width: 100%; margin-top: 6px; }
   #joinMsg { color: #fbbf24; }
-  #invited #nameBox { margin-bottom: 14px; }
   button.link { padding: 0; background: none; color: var(--accent2); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
   #meBox { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
   #meBox > div { flex: 1; min-width: 0; display: grid; }
-  #meBox .note { margin: 2px 0 0; }
   #meAvaBtn { position: relative; margin: 0; cursor: pointer; border-radius: 50%; }
   #meAvaBtn:focus-within { outline: 3px solid #fff; outline-offset: 2px; }
   #avaInput { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
@@ -291,30 +289,30 @@
       <li><b>Выберите фильм:</b> найдите бесплатный, вставьте ссылку на видео или откройте файл с телефона.</li>
       <li><b>Нажмите ▶</b> — пауза, перемотка и чат работают у обоих одновременно.</li>
     </ol>
-    <p class="note">Safari на iPhone, Chrome или Samsung Internet на Android. Регистрация не нужна.</p>
   </div>
 </div>
 <div class="side">
   <div class="card" data-pane="me">
     <div id="meBox" hidden>
       <label id="meAvaBtn" title="Сменить фото"><span id="meAva" class="ava big" aria-hidden="true"></span><input id="avaInput" type="file" accept="image/*" aria-label="Сменить фото профиля"></label>
-      <div><b>@<span id="meLogin"></span></b><span class="note" id="meHint">Нажмите на кружок, чтобы поставить фото</span><button type="button" id="codeLink" class="link"></button></div>
+      <div><b>@<span id="meLogin"></span></b><button type="button" id="codeLink" class="link"></button></div>
       <button type="button" id="logout" class="ghost">Выйти</button>
     </div>
     <div id="nameBox">
     <label for="name" style="margin:0">Ваше имя в чате</label>
     <input id="name" maxlength="24" autocomplete="nickname" placeholder="Например: Аня">
     </div>
-    <p id="authLinks" class="note" hidden>Хотите аватарку со своим фото? <button type="button" class="link" data-auth="login">Войти</button> или <button type="button" class="link" data-auth="register">зарегистрироваться</button></p>
+    <div id="authLinks" hidden>
+      <button type="button" data-auth="register" style="width:100%">Зарегистрироваться</button>
+      <button type="button" data-auth="login" class="ghost" style="width:100%;margin-top:10px">Войти</button>
+    </div>
   </div>
 
   <div id="invited" class="card" data-pane="home" hidden>
     <h2>Вас пригласили посмотреть фильм <span aria-hidden="true">🍿</span></h2>
     <div id="inviteAuth" hidden>
-      <p class="note">Войдите или зарегистрируйтесь — тогда в чате будет ваше имя и фото.</p>
       <button type="button" data-auth="register" style="width:100%">Зарегистрироваться</button>
       <button type="button" data-auth="login" class="ghost" style="width:100%;margin-top:10px">Войти</button>
-      <button type="button" id="inviteGuest" class="link" style="display:block;margin:14px auto 2px">Продолжить без аккаунта</button>
     </div>
     <button id="go" style="width:100%" hidden>Войти в комнату</button>
   </div>
@@ -322,12 +320,10 @@
   <div id="create">
     <div class="card" data-pane="home">
       <h2><span aria-hidden="true">👫</span> Комната для двоих</h2>
-      <p class="note">Зайти можно только по вашей ссылке-приглашению, третьего не пустит.</p>
       <button id="newPrivate" style="width:100%">Создать и пригласить</button>
     </div>
     <div class="card" data-pane="rooms">
       <h2><span aria-hidden="true">🌍</span> Открытая комната</h2>
-      <p class="note">Видна всем на этой странице, зайти может любой.</p>
       <div class="row"><input id="title" maxlength="40" placeholder="Название, например: Ужасы в пятницу" aria-label="Название открытой комнаты"><button id="newPublic">Открыть</button></div>
     </div>
     <div class="card" data-pane="rooms">
@@ -350,7 +346,7 @@
     <input id="q" maxlength="100" autocomplete="off" enterkeyhint="search" placeholder="Например: nosferatu" aria-label="Название фильма">
     <button>Найти</button>
   </form>
-  <p id="findStatus" class="note" role="status">Свободные фильмы из Internet Archive. Начните вводить название (чаще на английском), появятся подсказки.</p>
+  <p id="findStatus" class="note" role="status"></p>
   <div id="found"></div>
 
   <label for="url">или прямая ссылка на видео (mp4, m4v, mov, webm, m3u8): откроется у обоих</label>
@@ -401,11 +397,12 @@
 <footer data-pane="me">
   <details>
     <summary>Правила и конфиденциальность</summary>
-    <p>Аккаунт не обязателен: без него имя хранится только в вашем браузере. Если зарегистрироваться, на сервере хранятся логин, имя, фото и пароль в виде необратимого хэша — чтобы входить с любого устройства. Сообщения, фото и голосовые лежат в памяти сервера, пока комната открыта, и пропадают через 10 минут после того, как все вышли, или при перезапуске сервера. Видео по ссылке загружается с сайта, где оно лежит. Рекламы и сторонних счётчиков нет.</p>
+    <p>Смотреть можно только с аккаунтом: на сервере хранятся логин, имя, фото и пароль в виде необратимого хэша — чтобы входить с любого устройства. Сообщения, фото и голосовые лежат в памяти сервера, пока комната открыта, и пропадают через 10 минут после того, как все вышли, или при перезапуске сервера. Видео по ссылке загружается с сайта, где оно лежит. Рекламы и сторонних счётчиков нет.</p>
     <p id="delBox" hidden><button type="button" class="link" id="delAccount">Удалить мой аккаунт и фото</button></p>
     <p>Смотрите только то, на что у вас есть права: свои видео, бесплатные фильмы, ссылки, которыми правообладатель разрешил делиться. Не отправляйте в чат незаконное и оскорбительное.</p>
+    <p>Анимированные эмодзи: <a href="https://googlefonts.github.io/noto-emoji-animation/" target="_blank" rel="noopener noreferrer">Noto Emoji</a> © Google, лицензия CC BY 4.0.</p><!-- лицензия требует указать автора: не удалять -->
   </details>
-  <p>HiKi — смотрите вместе<br>Анимированные эмодзи: <a href="https://googlefonts.github.io/noto-emoji-animation/" target="_blank" rel="noopener noreferrer">Noto Emoji</a> © Google, <span style="white-space:nowrap">лицензия CC BY 4.0</span></p>
+  <p>HiKi — смотрите вместе</p>
 </footer>
 
 <dialog id="auth" aria-labelledby="authTitle">
@@ -513,7 +510,6 @@ function showAccount(user) {
     a.textContent = ([...user.name][0] || '?').toUpperCase();
     setPhoto(a, user.ava);
   }
-  $('meHint').textContent = user.ava ? 'Нажмите на фото, чтобы сменить' : 'Нажмите на кружок, чтобы поставить фото';
   $('codeLink').textContent = user.has_code ? 'Новый код восстановления' : '⚠️ Создайте код восстановления пароля';
 }
 async function authApi(path, body, method = 'POST') {
@@ -526,19 +522,28 @@ async function authApi(path, body, method = 'POST') {
 }
 fetch('/api/me').then((r) => r.json()).then((d) => { accountsOn = d.enabled; showAccount(d.user); }).catch(paintInvite);
 
-// По ссылке-приглашению сначала «Зарегистрироваться / Войти», как на других сайтах; без аккаунта — тоже можно.
-let asGuest = false;
+// Смотреть можно только с аккаунтом. По приглашению — сразу «Зарегистрироваться / Войти», как на других сайтах.
+// Без аккаунта кнопки комнат открывают регистрацию, а после неё действие продолжается само.
+// Аккаунты выключены (на сервере нет базы) — пускаем как раньше, чтобы сайт не встал.
+const needAccount = () => accountsOn && !account;
 function paintInvite() {
-  const ask = accountsOn && !account && !asGuest;
-  $('inviteAuth').hidden = !ask;
-  $('go').hidden = ask;
+  $('inviteAuth').hidden = !needAccount();
+  $('go').hidden = needAccount();
+  $('nameBox').hidden = needAccount();
 }
-$('inviteGuest').onclick = () => {
-  asGuest = true;
-  $('go').before($('nameBox')); // гостю нужно только имя — переносим поле прямо сюда
-  paintInvite();
-  $('name').focus();
-};
+let afterAuth = null;
+function withAccount(action) {
+  return () => {
+    if (!needAccount()) return action();
+    afterAuth = action;
+    openAuth('register');
+  };
+}
+$('auth').addEventListener('close', () => {
+  const action = account && afterAuth;
+  afterAuth = null;
+  if (action) action();
+});
 
 // Одно окно на четыре дела: вход, регистрация, восстановление пароля по коду, новый код (из профиля, с паролем).
 const MODES = {
@@ -637,7 +642,7 @@ $('avaInput').onchange = async () => {
   const file = $('avaInput').files[0];
   $('avaInput').value = '';
   if (!file) return;
-  $('meHint').textContent = 'Загружаю фото…';
+  $('meAvaBtn').style.opacity = .5; // фото грузится
   try {
     const blob = await toJpeg(file, 256, true).catch(() => { throw new Error(PHOTO_FAIL); });
     const r = await fetch('/api/avatar', { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: blob })
@@ -648,11 +653,13 @@ $('avaInput').onchange = async () => {
   } catch (e) {
     showAccount(account);
     toast(e.message);
+  } finally {
+    $('meAvaBtn').style.opacity = '';
   }
 };
-$('go').onclick = () => join(params.get('room'));
-$('newPrivate').onclick = () => join(randomCode(16), 'private'); // длинный случайный код: угадать ссылку нельзя
-$('newPublic').onclick = () => join(randomCode(10), 'public', $('title').value.trim());
+$('go').onclick = withAccount(() => join(params.get('room')));
+$('newPrivate').onclick = withAccount(() => join(randomCode(16), 'private')); // длинный случайный код: угадать ссылку нельзя
+$('newPublic').onclick = withAccount(() => join(randomCode(10), 'public', $('title').value.trim()));
 
 // Вкладки снизу (телефон): какой раздел стартового экрана показать. В комнате — 'room', меню скрыто.
 function tab(name) {
@@ -695,7 +702,7 @@ async function loadRooms() {
       const b = document.createElement('button');
       b.className = 'pick';
       b.textContent = `${r.title} · в комнате: ${r.n}`; // textContent: название от другого человека не выполняется как HTML
-      b.onclick = () => join(r.room);
+      b.onclick = withAccount(() => join(r.room));
       return b;
     }));
   } catch {

@@ -508,6 +508,12 @@ test('аккаунты: регистрация, вход, фото в комна
   assert.strictEqual(pic.headers.get('content-type'), 'image/jpeg');
   assert.deepStrictEqual(Buffer.from(await pic.arrayBuffer()), jpeg);
 
+  // Когда аккаунты в базе, без входа в комнату не пустит.
+  const accounts = require('./accounts');
+  accounts.required = true;
+  assert.strictEqual((await fetch(`${base}/events?room=acc&id=z`)).status, 401);
+  accounts.required = false;
+
   // В комнате имя и фото берутся из аккаунта, а не из того, что прислал браузер.
   const a = reader(await fetch(`${base}/events?room=acc&id=a&name=Самозванец`, { headers: { cookie: me } }));
   assert.deepStrictEqual((await a()).members, [{ pid: pid('a'), name: 'Аня', ava: up.user.ava }]);

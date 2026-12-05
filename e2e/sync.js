@@ -45,6 +45,22 @@ test('два телефона смотрят синхронно', async (t) => {
 
   const phone = async (name) => (await browser.newContext(devices[name])).newPage();
   const tab = (p, name) => p.click(`#tabs [data-go=${name}]`); // нижнее меню телефона
+  // Смотреть можно только с аккаунтом. Окно регистрации могло уже открыться само (нажали кнопку комнаты без входа).
+  const signUp = async (p, login, name = login) => {
+    await p.evaluate((n) => { document.getElementById('name').value = n; }, name);
+    if (!(await p.isVisible('#auth'))) await p.click('[data-auth=register]:visible');
+    await p.fill('#aLogin', login);
+    await p.fill('#aPass', 'long-password');
+    await p.click('#authGo');
+    await p.click('#codeDone');
+  };
+  const logIn = async (p, login, pass = 'long-password') => {
+    if (!(await p.isVisible('#auth'))) await p.click('[data-auth=login]:visible');
+    else await p.click('#authSwitch'); // открылась регистрация — переключаемся на вход
+    await p.fill('#aLogin', login);
+    await p.fill('#aPass', pass);
+    await p.click('#authGo');
+  };
   const galaxy = await phone('Galaxy S9+');
   const iphone = await phone('iPhone 13');
   // Как настоящий iPhone: сам запустить видео не может, пока человек не нажмёт ▶.
@@ -56,13 +72,12 @@ test('два телефона смотрят синхронно', async (t) => {
     };
   });
 
-  for (const [p, name] of [[galaxy, 'Аня'], [iphone, 'Боря']]) {
+  for (const [p, name, login] of [[galaxy, 'Аня', 'anya'], [iphone, 'Боря', 'borya']]) {
     await p.goto(`${app}/?room=e2e`);
     assert.ok(await p.isHidden('#tabRooms')); // по приглашению — без вкладки «Комнаты»
     await p.waitForSelector('#inviteAuth [data-auth=register]'); // сначала регистрация и вход
     assert.ok(await p.isHidden('#go'));
-    await p.click('#inviteGuest');
-    await p.fill('#name', name); // поле имени переехало в карточку приглашения
+    await signUp(p, login, name);
     await p.click('#go');
   }
   await iphone.waitForFunction(() => document.getElementById('status').textContent.includes('2'));
@@ -276,7 +291,7 @@ test('два телефона смотрят синхронно', async (t) => {
   await t.test('комната для двоих: третий по ссылке не попадает', async () => {
     const third = await phone('iPhone 13');
     await third.goto(`${app}/?room=e2e`);
-    await third.click('#inviteGuest');
+    await logIn(third, 'anya'); // тот же аккаунт с другого телефона — всё равно третий
     await third.click('#go');
     await third.waitForSelector('#joinMsg:not([hidden])');
     assert.match(await third.textContent('#joinMsg'), /уже двое/);
@@ -357,7 +372,8 @@ test('два телефона смотрят синхронно', async (t) => {
     await tab(guest, 'me');
     assert.ok(await guest.isVisible('#authLinks'));
     await tab(guest, 'rooms');
-    await guest.click('#publicRooms .pick:has-text("Кино с Милой")');
+    await guest.click('#publicRooms .pick:has-text("Кино с Милой")'); // без входа — окно регистрации, после входа сразу в комнату
+    await logIn(guest, 'borya');
     await guest.waitForSelector('#people .ava.photo');
     assert.match(await guest.textContent('#people'), /mila/);
     await host.context().close();
@@ -382,18 +398,16 @@ test('два телефона смотрят синхронно', async (t) => {
   await t.test('открытая комната: видна в списке, зайти может любой, ушедший — не в сети', async () => {
     const host = await phone('Galaxy S9+');
     await host.goto(app);
-    await tab(host, 'me');
-    await host.fill('#name', 'Вика');
     await tab(host, 'rooms');
     await host.fill('#title', 'Ужасы в пятницу');
     await host.click('#newPublic');
+    await signUp(host, 'vika', 'Вика');
     await host.waitForFunction(() => document.getElementById('status').textContent.includes('Ужасы в пятницу'));
     const guest = await phone('iPhone 13');
     await guest.goto(app);
-    await tab(guest, 'me');
-    await guest.fill('#name', 'Гена');
     await tab(guest, 'rooms');
     await guest.click('#publicRooms .pick:has-text("Ужасы в пятницу")');
+    await signUp(guest, 'gena', 'Гена');
     await host.waitForFunction(() => document.getElementById('status').textContent.includes('в комнате 2'));
     await guest.fill('#text', 'я тут');
     await guest.click('#send');

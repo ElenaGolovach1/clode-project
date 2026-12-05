@@ -305,4 +305,5 @@ function route(req, res, u) {
 // Бесплатная база Supabase засыпает после недели без запросов — раз в день её трогаем.
 const ping = () => remote && rest('GET', '?select=id&limit=1').catch((e) => console.error('база не ответила:', e.message));
 
-module.exports = { route, uidFrom, cached, load, avatarUrl, enabled, ping };
+// Смотреть только с аккаунтом — когда аккаунты в настоящей базе. В памяти (локально, тесты) они пропадают при перезапуске, там не требуем.
+module.exports = { route, uidFrom, cached, load, avatarUrl, enabled, ping, required: remote };

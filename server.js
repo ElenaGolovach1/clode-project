@@ -455,6 +455,7 @@ function handle(req, res) {
   if (req.method === 'GET' && u.pathname === '/events') {
     // Вошёл в аккаунт: в комнате его имя и фото из аккаунта. Нет в памяти (сервер перезапускался) — сначала спросим базу.
     const uid = accounts.uidFrom(req);
+    if (!uid && accounts.required) return res.writeHead(401).end(); // cookie подписан сервером: подделать нельзя
     if (uid && accounts.cached(uid) === undefined && !req.userLoaded) {
       req.userLoaded = true;
       accounts.load(uid).catch((e) => console.error('аккаунт:', e.message)).finally(() => { if (!res.destroyed) handle(req, res); });
