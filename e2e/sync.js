@@ -170,12 +170,13 @@ test('два телефона смотрят синхронно', async (t) => {
     // Анимации Noto подменяем своей (настоящие сервер берёт у Google, это проверяет server.test.js).
     const lottieJson = fs.readFileSync(path.join(__dirname, 'emoji.json'));
     for (const p of [galaxy, iphone]) await p.route(/\/emoji\/1f37f\.json$/, (r) => r.fulfill({ body: lottieJson, contentType: 'application/json' }));
+    assert.ok((await galaxy.locator('#emojiBtn').boundingBox()).width < 80); // кнопка смайликов — маленькая, а не полоса на всю ширину
     await galaxy.click('#emojiBtn');
     await galaxy.click('#emojis button:has-text("🍿")');
     await galaxy.click('#send');
     await iphone.waitForSelector('#chat .msg.big:has-text("🍿")'); // одни смайлики показываются крупно
     // Один смайлик — крупная покадровая анимация, как в Telegram; нажал — у второго разлетается «взрыв».
-    await iphone.waitForSelector('#chat .line:last-child .msg.big .sticker1 .emo svg');
+    await iphone.waitForSelector('#chat .line:last-child .msg.big .sticker1 .emo canvas');
     assert.ok(await iphone.evaluate(() => document.querySelector('#chat .line:last-child .emo').anim.isPaused === false || document.querySelector('#chat .line:last-child .emo').anim.currentFrame > 0)); // новый смайлик играет
     await iphone.click('#chat .line:last-child .msg.big .text');
     await galaxy.waitForSelector('.particle');
