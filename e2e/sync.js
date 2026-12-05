@@ -82,7 +82,7 @@ test('два телефона смотрят синхронно', async (t) => {
     await android.evaluate(() => navigator.serviceWorker.ready);
     await android.context().setOffline(true);
     await android.reload();
-    assert.match(await android.textContent('h1'), /Кино вдвоём/);
+    assert.match(await android.textContent('h1'), /HiKi/);
     await android.context().close();
 
     const ios = await phone('iPhone 13');

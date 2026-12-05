@@ -11,18 +11,18 @@
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<title>Кино вдвоём — смотрите фильм вместе</title>
+<title>HiKi — кино вдвоём: смотрите фильм вместе</title>
 <meta name="description" content="Смотрите фильм вместе на двух телефонах: пауза, перемотка и чат сразу у обоих. Без регистрации, на iPhone и Android.">
 <!-- Превью ссылки-приглашения в Telegram, WhatsApp, ВКонтакте: картинке нужен полный адрес -->
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="Кино вдвоём">
+<meta property="og:site_name" content="HiKi">
 <meta property="og:locale" content="ru_RU">
-<meta property="og:title" content="Кино вдвоём — посмотрим фильм вместе?">
+<meta property="og:title" content="HiKi — посмотрим фильм вместе?">
 <meta property="og:description" content="Пауза, перемотка и чат сразу у обоих. Откройте ссылку на телефоне — регистрация не нужна.">
 <meta property="og:image" content="https://clode-project.onrender.com/og.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Кино вдвоём: смотрите фильм вместе, даже когда вы далеко">
+<meta property="og:image:alt" content="HiKi: смотрите фильм вместе, даже когда вы далеко">
 <meta name="twitter:card" content="summary_large_image">
 <style>
   :root {
@@ -213,7 +213,7 @@
 </style>
 </head>
 <body>
-<h1><img src="/icon.svg" alt="" width="34" height="34"> <span>Кино вдвоём</span></h1>
+<h1><img src="/icon.svg" alt="" width="34" height="34"> <span>HiKi</span></h1>
 
 <section id="join">
   <p class="tagline">Смотрите фильм вместе, даже когда вы далеко. Пауза, перемотка и чат — сразу у обоих.</p>
@@ -325,7 +325,7 @@
     <p>Аккаунтов нет: имя хранится только в вашем браузере. Сообщения, фото и голосовые лежат в памяти сервера, пока комната открыта, и пропадают через 10 минут после того, как все вышли, или при перезапуске сервера. Видео по ссылке загружается с сайта, где оно лежит. Рекламы и сторонних счётчиков нет.</p>
     <p>Смотрите только то, на что у вас есть права: свои видео, бесплатные фильмы, ссылки, которыми правообладатель разрешил делиться. Не отправляйте в чат незаконное и оскорбительное.</p>
   </details>
-  <p>Кино вдвоём — смотрите вместе<br>Анимированные эмодзи: <a href="https://googlefonts.github.io/noto-emoji-animation/" target="_blank" rel="noopener noreferrer">Noto Emoji</a> © Google, <span style="white-space:nowrap">лицензия CC BY 4.0</span></p>
+  <p>HiKi — смотрите вместе<br>Анимированные эмодзи: <a href="https://googlefonts.github.io/noto-emoji-animation/" target="_blank" rel="noopener noreferrer">Noto Emoji</a> © Google, <span style="white-space:nowrap">лицензия CC BY 4.0</span></p>
 </footer>
 
 <dialog id="viewer" aria-label="Фото"><button type="button" id="viewerClose" aria-label="Закрыть фото">✕</button><img alt="Фото"></dialog>
@@ -1281,7 +1281,7 @@ $('install').onclick = async () => {
     if ((await p.userChoice).outcome === 'accepted') return showInstall(false);
   }
   $('installHelp').textContent = isIOS
-    ? 'В Safari нажмите «Поделиться» (квадрат со стрелкой внизу экрана), затем «На экран „Домой“». Иконка «Кино вдвоём» появится рядом с другими приложениями.'
+    ? 'В Safari нажмите «Поделиться» (квадрат со стрелкой внизу экрана), затем «На экран „Домой“». Иконка «HiKi» появится рядом с другими приложениями.'
     : 'Откройте меню браузера (⋮) и выберите «Установить приложение» или «Добавить на главный экран».';
   $('installHelp').hidden = false;
 };
@@ -1413,7 +1413,7 @@ $('file').onchange = () => {
 $('share').onclick = () => {
   const link = location.href;
   const ask = () => prompt('Отправьте эту ссылку второму:', link);
-  if (navigator.share) navigator.share({ title: 'Кино вдвоём', text: 'Смотрим вместе', url: link }).catch((e) => { if (e.name !== 'AbortError') ask(); });
+  if (navigator.share) navigator.share({ title: 'HiKi', text: 'Смотрим вместе', url: link }).catch((e) => { if (e.name !== 'AbortError') ask(); });
   else ask();
 };
 $('viewerClose').onclick = (e) => {
