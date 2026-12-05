@@ -74,9 +74,6 @@
   .tagline { margin: -8px 0 14px; color: var(--muted); font-size: 15px; }
   #install { width: 100%; background: transparent; border: 1px solid var(--line); color: var(--text); }
   #installHelp { margin: 8px 0 0; }
-  .steps { margin: 8px 0; padding-left: 22px; }
-  .steps li { margin: 8px 0; }
-  .steps li::marker { color: var(--accent2); font-weight: 700; }
   footer { margin: 28px 0 0; text-align: center; color: var(--muted); font-size: 13px; }
   footer details { text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 0 16px; }
   footer summary { cursor: pointer; padding: 12px 0; min-height: 20px; font-weight: 600; color: var(--text); }
@@ -226,10 +223,9 @@
   @keyframes clap { 0% { transform: rotate(0); } 30% { transform: rotate(-18deg) scale(1.15); } 60% { transform: rotate(10deg); } 100% { transform: none; } }
   @keyframes rise { from { opacity: 0; transform: translateY(14px); } }
   @keyframes pop { from { opacity: 0; transform: translateY(8px) scale(.94); } }
-  @media (max-width: 899px) { /* телефон: «Как это работает» под формой, как раньше */
+  @media (max-width: 899px) { /* телефон: одна колонка */
     #join { display: flex; flex-direction: column; }
     .hero { display: contents; }
-    #how { order: 1; margin-top: 0; } /* во flex отступы не схлопываются */
     /* разделы стартового экрана: показываем только выбранный во вкладках снизу */
     body[data-tab=home] [data-pane]:not([data-pane=home]),
     body[data-tab=rooms] [data-pane]:not([data-pane=rooms]),
@@ -281,14 +277,6 @@
   <div id="installBox" class="card" data-pane="home" hidden>
     <button id="install" type="button" class="ghost" aria-describedby="installHelp"><span aria-hidden="true">📲</span> Установить на телефон</button>
     <p id="installHelp" class="note" role="status" hidden></p>
-  </div>
-  <div class="card" id="how" data-pane="home">
-    <h2>Как это работает</h2>
-    <ol class="steps">
-      <li><b>Создайте комнату</b> и отправьте ссылку тому, с кем хотите смотреть.</li>
-      <li><b>Выберите фильм:</b> найдите бесплатный, вставьте ссылку на видео или откройте файл с телефона.</li>
-      <li><b>Нажмите ▶</b> — пауза, перемотка и чат работают у обоих одновременно.</li>
-    </ol>
   </div>
 </div>
 <div class="side">
