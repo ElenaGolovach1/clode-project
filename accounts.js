@@ -154,7 +154,11 @@ function route(req, res, u) {
   const uid = uidFrom(req);
   const p = u.pathname;
   const done = (user) => json(res, 200, { user: { ...user, ava: avatarUrl(user.id, user) } });
-  const oops = (e) => { console.error('аккаунт:', e.message); if (!res.headersSent) fail(res, 502, 'Сервер аккаунтов не отвечает. Попробуйте через минуту.'); };
+  const oops = (e) => {
+    console.error('аккаунт:', e.message, e.cause?.code || '');
+    // detail — код и текст ошибки базы (ключей в нём нет): по нему видно, что чинить — адрес, ключ или таблицу.
+    if (!res.headersSent) json(res, 502, { error: 'Сервер аккаунтов не отвечает. Попробуйте через минуту.', detail: `${e.message} ${e.cause?.code || ''}`.trim().slice(0, 300) });
+  };
 
   if (req.method === 'GET' && p === '/api/me') {
     if (!uid) return json(res, 200, { enabled, user: null });
