@@ -525,6 +525,11 @@ if (require.main === module) {
   process.on('unhandledRejection', (e) => console.error('unhandled rejection:', e));
   const port = process.env.PORT || 3000;
   server.listen(port, () => console.log(`Кино вдвоём: http://localhost:${port}`));
+  // Бесплатный Render усыпляет сервер после 15 минут без входящих запросов, и первый зритель ждёт до минуты.
+  // Запрос на свой публичный адрес идёт снаружи через Render и считается входящим. Адрес Render задаёт сам; локально не включается.
+  // shortcut: сервер работает 24/7 и тратит ~744 из 750 бесплатных часов в месяц; второй бесплатный сервис в том же аккаунте их не уместит.
+  const self = process.env.RENDER_EXTERNAL_URL;
+  if (self) setInterval(() => fetch(`${self}/robots.txt`).catch((e) => console.error('не разбудил себя:', e.message)), 10 * 60 * 1000);
 }
 
 module.exports = server;
