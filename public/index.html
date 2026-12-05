@@ -261,6 +261,50 @@
   @keyframes clap { 0% { transform: rotate(0); } 30% { transform: rotate(-18deg) scale(1.15); } 60% { transform: rotate(10deg); } 100% { transform: none; } }
   @keyframes rise { from { opacity: 0; transform: translateY(14px); } }
   @keyframes pop { from { opacity: 0; transform: translateY(8px) scale(.94); } }
+  /* Каталог на главной: баннер и ряды постеров */
+  #browse { grid-column: 1 / -1; min-width: 0; }
+  .banner { position: relative; overflow: hidden; isolation: isolate; display: flex; align-items: flex-end; min-height: 300px; margin: 4px 0 8px; border-radius: 20px; background: var(--card); }
+  .banner .bg { position: absolute; inset: -24px; width: calc(100% + 48px); height: calc(100% + 48px); object-fit: cover; filter: blur(16px) saturate(1.3) brightness(.75); z-index: -2; }
+  .banner::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(0deg, #0c0a1dee 0, #0c0a1d99 38%, transparent 80%), linear-gradient(90deg, #0c0a1d88, transparent 70%); }
+  .bannerBody { padding: 168px 18px 18px; max-width: 620px; }
+  .banner .front { position: absolute; z-index: -1; top: 20px; left: 50%; width: 180px; aspect-ratio: 180 / 124; transform: translateX(-50%); border-radius: 12px; object-fit: cover; box-shadow: 0 10px 30px #000a; }
+  .banner .tag { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--accent2); }
+  .banner h2 { margin: 2px 0 4px; font-size: 26px; line-height: 1.1; letter-spacing: -.02em; text-shadow: 0 2px 12px #000a; overflow-wrap: anywhere; }
+  .banner .meta { color: #cfc9ee; font-size: 14px; }
+  .banner .desc { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 8px 0 0; color: #e4e0fa; font-size: 14px; }
+  .banner .acts, .sheetActs { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+  .banner .acts button, .sheetActs button { padding: 12px 18px; }
+  .banner .acts button { flex: 1 1 0; white-space: nowrap; }
+  .sheetActs #sheetPlay { flex: 1 1 100%; }
+  .sheetActs .ghost { flex: 1 1 0; white-space: nowrap; }
+  .play { background: #fff; color: #0c0a1d; }
+  .shelf { position: relative; }
+  .shelf h3 { margin: 18px 0 6px; font-size: 18px; letter-spacing: -.01em; }
+  .rail { display: flex; gap: 10px; overflow-x: auto; scroll-snap-type: x proximity; margin-inline: -16px; padding: 4px 16px 10px; scroll-padding-inline: 16px; scrollbar-width: none; overscroll-behavior-x: contain; }
+  .rail::-webkit-scrollbar { display: none; }
+  .tile { flex: none; width: 150px; padding: 0; background: none; text-align: left; font-weight: 500; scroll-snap-align: start; border-radius: 12px; }
+  .tile .cover { width: 100%; height: auto; aspect-ratio: 180 / 124; border-radius: 12px; box-shadow: 0 6px 18px #0007; transition: transform .2s; }
+  .tile .cover::before { font-size: 30px; }
+  .tile b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 6px; font-size: 13px; line-height: 1.25; overflow-wrap: anywhere; }
+  .tile small { display: block; color: var(--muted); font-size: 12px; }
+  .tile .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: #0008; }
+  .tile .bar i { display: block; height: 100%; background: #ef4444; }
+  .skel .cover::before { content: none; }
+  .skel .cover, .skel b { background: linear-gradient(90deg, var(--card), var(--field), var(--card)) 0 0 / 200% 100%; animation: shimmer 1.6s linear infinite; }
+  .skel b { height: 12px; width: 70%; border-radius: 6px; }
+  .shelf .arrow { display: none; }
+  .loginHint { text-align: center; padding: 28px 18px; }
+  #filmSheet { box-sizing: border-box; width: 100%; max-width: 560px; margin: auto auto 0; padding: 0; border: 1px solid var(--line); border-radius: 22px 22px 0 0; background: var(--card); color: var(--text); box-shadow: 0 -10px 60px #000c; overflow: hidden auto; max-height: 92dvh; }
+  #filmSheet::backdrop { background: #000b; }
+  .sheetPic { position: relative; height: 180px; overflow: hidden; background: var(--line); }
+  .sheetPic .bg { position: absolute; inset: -20px; width: calc(100% + 40px); height: calc(100% + 40px); object-fit: cover; filter: blur(14px) brightness(.8); }
+  .sheetPic .front { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); height: 124px; width: 180px; border-radius: 10px; box-shadow: 0 8px 24px #000a; object-fit: cover; }
+  .sheetPic::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, var(--card), transparent 55%); }
+  .sheetBody { padding: 0 20px 22px; }
+  .sheetBody h2 { font-size: 24px; letter-spacing: -.02em; margin: 6px 0 2px; overflow-wrap: anywhere; }
+  #sheetRate { color: #fbbf24; font-weight: 600; margin: 4px 0 0; }
+  #sheetDesc { color: #d6d1f0; font-size: 15px; margin: 14px 0 0; }
+  #sheetClose { position: absolute; z-index: 2; top: 12px; right: 12px; min-width: 40px; min-height: 40px; padding: 0; background: #0009; }
   @media (max-width: 899px) { /* телефон: одна колонка */
     #join { display: flex; flex-direction: column; }
     .hero { display: contents; }
@@ -285,6 +329,22 @@
   #tabs [aria-current] #tabAva { box-shadow: 0 0 0 2px #120f27, 0 0 0 3.5px #fff; } /* кольцо вокруг аватарки, как в Инстаграме */
   @media (min-width: 900px) { /* компьютер: две колонки вместо узкой телефонной */
     body { max-width: 1120px; padding-inline: 32px; }
+    .banner { min-height: 400px; }
+    .banner .front { top: 50%; left: auto; right: 56px; width: 330px; transform: translateY(-50%); }
+    .banner .acts button { flex: none; }
+    .bannerBody { padding: 150px 40px 36px; }
+    .banner h2 { font-size: 44px; }
+    .banner .desc { font-size: 16px; -webkit-line-clamp: 4; }
+    .rail { margin-inline: -32px; padding-inline: 32px; scroll-padding-inline: 32px; }
+    .tile { width: 210px; }
+    .tile b { font-size: 14px; }
+    .shelf h3 { font-size: 20px; }
+    #filmSheet { margin: auto; border-radius: 22px; }
+    .shelf .arrow { display: grid; place-items: center; position: absolute; z-index: 2; top: 50px; width: 44px; height: 118px; padding: 0; border-radius: 12px; background: #0c0a1dcc; font-size: 26px; opacity: 0; transition: opacity .2s; }
+    .shelf:hover .arrow, .shelf .arrow:focus-visible { opacity: 1; }
+    .shelf .arrow.l { left: -22px; }
+    .shelf .arrow.r { right: -22px; }
+    .tile:hover .cover, .tile:focus-visible .cover { transform: scale(1.06); }
     h1 { font-size: 34px; margin: 20px 0 24px; }
     h1 img { width: 46px; height: 46px; border-radius: 12px; }
     #join { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: start; }
@@ -311,6 +371,10 @@
 
 <section id="join">
 <p id="joinMsg" role="alert" tabindex="-1" hidden></p>
+<div id="browse" data-pane="home">
+  <div id="banner" class="banner" hidden></div>
+  <div id="shelves" aria-live="polite"></div>
+</div>
 <div class="hero">
   <p class="tagline" data-pane="home">Смотрите фильм вместе, даже когда вы далеко. Пауза, перемотка и чат — сразу у всех.</p>
   <div id="installBox" class="card" data-pane="home" hidden>
@@ -489,6 +553,21 @@
     <button type="button" id="codeDone">Я сохранил код</button>
   </div>
 </dialog>
+<dialog id="filmSheet" aria-labelledby="sheetTitle">
+  <button type="button" id="sheetClose" aria-label="Закрыть">✕</button>
+  <div class="sheetPic" aria-hidden="true"></div>
+  <div class="sheetBody">
+    <h2 id="sheetTitle"></h2>
+    <p id="sheetMeta" class="note"></p>
+    <p id="sheetRate"></p>
+    <div class="sheetActs">
+      <button type="button" id="sheetPlay" class="play">▶ Смотреть</button>
+      <button type="button" id="sheetList" class="ghost">＋ В мой список</button>
+      <button type="button" id="sheetTalk" class="ghost">💬 Отзывы</button>
+    </div>
+    <p id="sheetDesc"></p>
+  </div>
+</dialog>
 <dialog id="viewer" aria-label="Фото"><button type="button" id="viewerClose" aria-label="Закрыть фото">✕</button><img alt="Фото"></dialog>
 <p id="toast" role="alert" hidden></p>
 
@@ -553,6 +632,7 @@ const PERSON = $('tabAva').innerHTML; // значок человечка во в
 function showAccount(user) {
   account = user;
   renderTalk(); // своя оценка у каждого аккаунта своя
+  renderBrowse();
   $('meBox').hidden = !user;
   $('delBox').hidden = !user;
   $('authLinks').hidden = Boolean(user) || !accountsOn;
@@ -580,7 +660,7 @@ async function authApi(path, body, method = 'POST') {
   if (!r.ok) throw new Error(d.error || 'Не получилось. Попробуйте ещё раз.');
   return d;
 }
-fetch('/api/me').then((r) => r.json()).then((d) => { accountsOn = d.enabled; showAccount(d.user); }).catch(paintInvite);
+fetch('/api/me').then((r) => r.json()).then((d) => { accountsOn = d.enabled; showAccount(d.user); }).catch(() => { paintInvite(); renderBrowse(); });
 
 // Смотреть можно только с аккаунтом. По приглашению — сразу «Зарегистрироваться / Войти», как на других сайтах.
 // Без аккаунта кнопки комнат открывают регистрацию, а после неё действие продолжается само.
@@ -852,6 +932,9 @@ function leave() {
   $('invited').hidden = true;
   $('create').hidden = false;
   $('tabRooms').hidden = false;
+  $('browse').hidden = false;
+  nowFilm = null;
+  renderBrowse();
   tab('home');
   resetChat();
   clearInterval(roomsTimer);
@@ -908,7 +991,12 @@ function onMessage(m) {
     return addChat(m);
   }
   if (m.url && m.url !== sharedUrl) {
-    watched(filmOf(m.url)); // фильм открыл другой — он тоже появится в «Обсуждениях»
+    const id = filmOf(m.url);
+    watched(id); // фильм открыл другой — он тоже появится в «Обсуждениях»
+    if (id && nowFilm?.id !== id) {
+      nowFilm = { id, title: myFilms().find((f) => f.id === id)?.title || '' };
+      if (!nowFilm.title) filmApi(id).then((d) => { if (nowFilm?.id === id) { nowFilm.title = d.title; watched(id, d.title); } }, () => {});
+    }
     sharedUrl = m.url;
     $('url').value = m.url;
     v.src = m.url;
@@ -2018,7 +2106,7 @@ $('find').onsubmit = (e) => {
   if (q) search(q);
 };
 
-async function openMovie(m) {
+async function openMovie(m, from = 0) {
   findStatus('Открываю…');
   try {
     const r = await fetch('/movie?id=' + encodeURIComponent(m.id));
@@ -2030,7 +2118,8 @@ async function openMovie(m) {
     $('qualityBox').hidden = false;
     findStatus(`«${m.title}» открыт у всех. Нажмите ▶`);
     watched(m.id, m.title);
-    shareUrl($('quality').value);
+    nowFilm = brief(m);
+    shareUrl($('quality').value, from);
   } catch {
     findStatus('Не удалось открыть фильм, попробуйте другой');
   }
@@ -2108,6 +2197,238 @@ $('viewerClose').onclick = (e) => {
   e.stopPropagation();
   closeViewer();
 };
+
+// ───── Каталог как в Netflix: баннер «фильм дня», ряды постеров, «Продолжить просмотр», «Мой список».
+// Ряды и описания сервер берёт у archive.org (свободные фильмы). «Мой список» и позиции просмотра — в этом браузере.
+const readList = (k) => { try { const l = JSON.parse(store.get(k)); return Array.isArray(l) ? l.filter((f) => f && FILM_ID.test(f.id || '')) : []; } catch { return []; } };
+const saveList = (k, list, max) => store.set(k, JSON.stringify(list.slice(0, max)));
+const brief = (f) => ({ id: f.id, title: String(f.title || '').slice(0, 120), year: f.year || '' });
+const inList = (id) => readList('mylist').some((f) => f.id === id);
+function toggleList(f) {
+  const list = readList('mylist');
+  const has = list.some((x) => x.id === f.id);
+  saveList('mylist', has ? list.filter((x) => x.id !== f.id) : [brief(f), ...list], 50);
+  return !has;
+}
+const timeText = (t) => { t = Math.floor(t); const h = Math.floor(t / 3600); return `${h ? h + ':' : ''}${String(Math.floor(t / 60) % 60).padStart(h ? 2 : 1, '0')}:${String(t % 60).padStart(2, '0')}`; };
+const resumeOf = (id) => readList('resume').find((f) => f.id === id);
+
+// Позиция запоминается, пока идёт фильм из каталога: раз в 10 секунд и на паузе. Досмотрели до конца — убираем.
+let nowFilm = null; // { id, title, year } — фильм, который открыт в комнате
+let savedAt = 0;
+function saveProgress(force) {
+  if (!room || !nowFilm?.title || !(v.duration > 0) || filmOf(sharedUrl) !== nowFilm.id) return;
+  if (!force && Date.now() - savedAt < 10000) return;
+  savedAt = Date.now();
+  const rest = readList('resume').filter((f) => f.id !== nowFilm.id);
+  if (v.currentTime > 30 && v.duration - v.currentTime > Math.min(120, v.duration * 0.05)) {
+    saveList('resume', [{ ...brief(nowFilm), t: Math.floor(v.currentTime), d: Math.floor(v.duration), at: Date.now() }, ...rest], 20);
+  } else saveList('resume', rest, 20);
+}
+v.addEventListener('timeupdate', () => saveProgress(false));
+v.addEventListener('pause', () => saveProgress(true));
+v.addEventListener('ended', () => saveProgress(true));
+
+// «Смотреть» из каталога: создаём комнату по приглашению и открываем в ней фильм; позвать друзей можно кнопкой в комнате.
+function startFilm(f, from = 0) {
+  withAccount(() => {
+    if (!$('name').value.trim() && account) $('name').value = account.name;
+    join(randomCode(16), 'private', f.title);
+    es.addEventListener('open', () => { nowFilm = brief(f); openMovie(f, from); }, { once: true });
+  })();
+}
+
+const aboutCache = new Map();
+const aboutOf = (id) => {
+  if (!aboutCache.has(id)) {
+    const job = fetch('/api/about?id=' + encodeURIComponent(id)).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    job.then((a) => { if (!a) aboutCache.delete(id); });
+    aboutCache.set(id, job);
+  }
+  return aboutCache.get(id);
+};
+const metaLine = (f, a) => [a?.year || f.year, a?.runtime && /^\d+:\d\d:\d\d$/.test(a.runtime) ? a.runtime.replace(/^0?(\d+):(\d\d):\d\d$/, (_, h, m) => `${h} ч ${m} мин`) : '', ...(a?.genres || []).slice(0, 3).map((g) => g[0].toUpperCase() + g.slice(1))].filter(Boolean).join(' · ');
+
+function openSheet(f) {
+  const sheet = $('filmSheet');
+  const pic = sheet.querySelector('.sheetPic');
+  const bg = new Image(), front = new Image();
+  bg.className = 'bg'; front.className = 'front';
+  bg.alt = front.alt = '';
+  bg.onerror = front.onerror = () => { bg.remove(); front.remove(); };
+  bg.src = front.src = '/poster?id=' + encodeURIComponent(f.id);
+  pic.replaceChildren(bg, front);
+  $('sheetTitle').textContent = f.title;
+  $('sheetMeta').textContent = metaLine(f, null);
+  $('sheetRate').textContent = '';
+  $('sheetDesc').textContent = 'Загрузка описания…';
+  const r = resumeOf(f.id);
+  $('sheetPlay').textContent = r ? `▶ Продолжить с ${timeText(r.t)}` : '▶ Смотреть';
+  const paintList = () => { $('sheetList').textContent = inList(f.id) ? '✓ В моём списке' : '＋ В мой список'; };
+  paintList();
+  $('sheetPlay').onclick = () => { sheet.close(); startFilm(f, r ? r.t : 0); };
+  $('sheetList').onclick = () => { toggleList(f); paintList(); renderShelves(); };
+  $('sheetTalk').onclick = () => { sheet.close(); openFilm(f.id); };
+  if (!sheet.open) sheet.showModal();
+  aboutOf(f.id).then((a) => {
+    if (!sheet.open || $('sheetTitle').textContent !== f.title) return;
+    $('sheetMeta').textContent = metaLine(f, a);
+    $('sheetDesc').textContent = a?.desc || 'Описания у этого фильма нет.';
+  });
+  if (account) filmApi(f.id).then((d) => { if (sheet.open && d.n) $('sheetRate').textContent = avgText(d); }, () => {});
+}
+$('sheetClose').onclick = () => $('filmSheet').close();
+$('filmSheet').addEventListener('click', (e) => { if (e.target === $('filmSheet')) $('filmSheet').close(); }); // тап по затемнению
+
+function tile(f, progress) {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'tile';
+  const cover = coverOf(f.id);
+  if (progress) {
+    const bar = document.createElement('span');
+    bar.className = 'bar';
+    const fill = document.createElement('i');
+    fill.style.width = Math.min(100, Math.round((progress.t / progress.d) * 100)) + '%';
+    bar.append(fill);
+    cover.append(bar);
+  }
+  const name = document.createElement('b');
+  name.textContent = f.title;
+  b.append(cover, name);
+  if (f.year) {
+    const y = document.createElement('small');
+    y.textContent = f.year;
+    b.append(y);
+  }
+  b.onclick = () => openSheet(f);
+  return b;
+}
+function shelf(title, films, progressOf) {
+  const box = document.createElement('div');
+  box.className = 'shelf';
+  const h = document.createElement('h3');
+  h.textContent = title;
+  const rail = document.createElement('div');
+  rail.className = 'rail';
+  rail.append(...films.map((f) => tile(f, progressOf?.(f))));
+  const arrow = (cls, label, dir) => {
+    const a = document.createElement('button');
+    a.type = 'button';
+    a.className = 'arrow ' + cls;
+    a.setAttribute('aria-label', label);
+    a.textContent = dir > 0 ? '›' : '‹';
+    a.onclick = () => rail.scrollBy({ left: dir * rail.clientWidth * 0.8, behavior: 'smooth' });
+    return a;
+  };
+  box.append(h, arrow('l', 'Назад', -1), arrow('r', 'Дальше', 1), rail);
+  return box;
+}
+function skeleton() {
+  const box = document.createElement('div');
+  box.className = 'shelf skel';
+  box.setAttribute('aria-hidden', 'true');
+  const rail = document.createElement('div');
+  rail.className = 'rail';
+  for (let i = 0; i < 6; i++) {
+    const t = document.createElement('div');
+    t.className = 'tile';
+    t.innerHTML = '<span class="cover"></span><b></b>';
+    rail.append(t);
+  }
+  box.append(rail);
+  return box;
+}
+
+let catalog = null; // ряды с сервера
+function renderBanner() {
+  const box = $('banner');
+  const first = catalog?.[0]?.films.slice(0, 8);
+  if (!first?.length) return (box.hidden = true);
+  const f = first[Math.floor(Date.now() / 864e5) % first.length]; // фильм дня: один у всех, меняется раз в сутки
+  const bg = new Image();
+  bg.className = 'bg';
+  bg.alt = '';
+  bg.onerror = () => bg.remove();
+  bg.src = '/poster?id=' + encodeURIComponent(f.id);
+  const front = new Image();
+  front.className = 'front';
+  front.alt = '';
+  front.onerror = () => front.remove();
+  front.src = bg.src;
+  const body = document.createElement('div');
+  body.className = 'bannerBody';
+  const tag = document.createElement('div');
+  tag.className = 'tag';
+  tag.textContent = 'Фильм дня';
+  const h = document.createElement('h2');
+  h.textContent = f.title;
+  const meta = document.createElement('div');
+  meta.className = 'meta';
+  meta.textContent = metaLine(f, null);
+  const desc = document.createElement('p');
+  desc.className = 'desc';
+  const acts = document.createElement('div');
+  acts.className = 'acts';
+  const play = document.createElement('button');
+  play.type = 'button';
+  play.className = 'play';
+  play.textContent = '▶ Смотреть';
+  play.onclick = () => startFilm(f, resumeOf(f.id)?.t || 0);
+  const more = document.createElement('button');
+  more.type = 'button';
+  more.className = 'ghost';
+  more.textContent = 'ⓘ Подробнее';
+  more.onclick = () => openSheet(f);
+  acts.append(play, more);
+  body.append(tag, h, meta, desc, acts);
+  box.replaceChildren(bg, front, body);
+  box.hidden = false;
+  aboutOf(f.id).then((a) => { if (a) { meta.textContent = metaLine(f, a); desc.textContent = a.desc; } });
+}
+function renderShelves() {
+  const box = $('shelves');
+  if (needAccount()) {
+    $('banner').hidden = true;
+    const p = document.createElement('div');
+    p.className = 'card loginHint';
+    p.innerHTML = '<h2>Фильмы ждут вас <span aria-hidden="true">🍿</span></h2><p class="note">Войдите в аккаунт, чтобы открыть каталог и смотреть вместе с друзьями.</p><button type="button" data-open="register" style="width:100%">Зарегистрироваться</button><button type="button" data-open="login" class="ghost" style="width:100%;margin-top:10px">Войти</button>';
+    p.querySelectorAll('[data-open]').forEach((b) => { b.onclick = () => openAuth(b.dataset.open); });
+    return box.replaceChildren(p);
+  }
+  if (!catalog) return;
+  const resume = readList('resume');
+  const mine = readList('mylist');
+  box.replaceChildren(
+    ...(resume.length ? [shelf('Продолжить просмотр', resume, (f) => f)] : []),
+    ...(mine.length ? [shelf('Мой список', mine)] : []),
+    ...catalog.map((r) => shelf(r.title, r.films)),
+  );
+}
+async function renderBrowse() {
+  if ($('browse').hidden) return;
+  if (needAccount()) return renderShelves();
+  if (catalog) { renderBanner(); return renderShelves(); }
+  $('shelves').replaceChildren(skeleton(), skeleton());
+  try {
+    const r = await fetch('/api/browse');
+    if (!r.ok) throw new Error();
+    catalog = await r.json();
+    renderBanner();
+    renderShelves();
+  } catch {
+    const p = document.createElement('p');
+    p.className = 'note';
+    p.textContent = 'Каталог не загрузился. ';
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'ghost';
+    retry.textContent = 'Повторить';
+    retry.onclick = renderBrowse;
+    $('shelves').replaceChildren(p, retry);
+  }
+}
+$('browse').hidden = Boolean(params.get('room')); // пришли по приглашению: сначала комната, каталог — когда выйдут
 </script>
 </body>
 </html>

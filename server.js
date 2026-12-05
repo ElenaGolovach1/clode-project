@@ -142,6 +142,63 @@ async function searchMovies(q) {
   return docs.map((d) => ({ id: d.identifier, title: String(d.title), year: d.year ? String(d.year) : '' }));
 }
 
+// Каталог главной: ряды фильмов по жанрам. Запросы зашиты в код (ввод пользователя в них не попадает),
+// ответ помним час, чтобы главная не ходила на archive.org при каждом открытии.
+// без взрослого: фильмы в ленте видят все
+const FEATURE = 'collection:feature_films AND mediatype:movies AND NOT subject:(erotica OR sexploitation OR adult OR nudity) AND NOT title:(sex OR nude OR porn OR erotic)';
+const SHELVES = [
+  ['Популярное', ''],
+  ['Классика кино', 'year:[1900 TO 1949]'],
+  ['Комедии', 'subject:comedy'],
+  ['Ужасы', 'subject:horror'],
+  ['Фантастика', 'subject:("science fiction" OR "sci-fi")'],
+  ['Вестерны', 'subject:western'],
+  ['Нуар и детективы', 'subject:("film noir" OR mystery OR crime)'],
+  ['Мультфильмы', 'subject:(animation OR cartoon)'],
+];
+async function shelf([title, filter]) {
+  const params = new URLSearchParams([
+    ['q', `${FEATURE}${filter ? ` AND ${filter}` : ''}`],
+    ['fl[]', 'identifier'], ['fl[]', 'title'], ['fl[]', 'year'],
+    ['sort[]', 'downloads desc'], ['rows', '20'], ['output', 'json'],
+  ]);
+  const docs = (await iaJson(`/advancedsearch.php?${params}`)).response.docs;
+  return { title, films: docs.map((d) => ({ id: d.identifier, title: String(d.title).slice(0, 120), year: d.year ? String(d.year).slice(0, 4) : '' })) };
+}
+let browseCache = null; // { at, job }
+function browse() {
+  if (!browseCache || Date.now() - browseCache.at > 3600e3) {
+    const job = Promise.allSettled(SHELVES.map(shelf)).then((all) => {
+      // shortcut: жанр, не ответивший сейчас, пропадает из ленты на час; нужен повтор отдельно, если станет заметно
+      const rows = all.filter((x) => x.status === 'fulfilled' && x.value.films.length).map((x) => x.value);
+      if (!rows.length) throw new Error('archive.org: каталог пуст');
+      return rows;
+    });
+    job.catch(() => { if (browseCache?.job === job) browseCache = null; }); // сбой не запоминаем
+    browseCache = { at: Date.now(), job };
+  }
+  return browseCache.job;
+}
+
+// Описание фильма для карточки: год, длительность, жанры и текст без разметки.
+const abouts = new Map(); // id → Promise<object>
+const plain = (v, max) => String(Array.isArray(v) ? v[0] : v ?? '').replace(/<[^>]*>/g, ' ').replace(/https?:\/\/\S+/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, ' ')
+  .replace(/\s+/g, ' ').trim().slice(0, max);
+function about(id) {
+  if (!abouts.has(id)) {
+    const job = iaJson(`/metadata/${encodeURIComponent(id)}/metadata`).then(({ result: m }) => {
+      if (!m) return null;
+      const subjects = [].concat(m.subject ?? []).flatMap((x) => String(x).split(/[;,]/)).map((x) => plain(x, 30)).filter(Boolean);
+      return { id, title: plain(m.title, 120), year: plain(m.year || m.date, 4), runtime: plain(m.runtime, 20), desc: plain(m.description, 600), genres: [...new Set(subjects)].slice(0, 4) };
+    });
+    job.catch(() => abouts.delete(id));
+    abouts.set(id, job);
+    if (abouts.size > 500) abouts.delete(abouts.keys().next().value);
+  }
+  return abouts.get(id);
+}
+
 // Анимированные эмодзи Noto от Google (CC BY 4.0) в формате Lottie, как стикеры-эмодзи в Telegram.
 // Берём через наш сервер: телефон не ходит на сторонний адрес, а один и тот же смайлик не качаем повторно.
 const NOTO = 'https://fonts.gstatic.com/s/e/notoemoji/latest/';
@@ -446,7 +503,7 @@ function handle(req, res) {
   }
 
   // Поиск и фильмы через наш сервер — только вошедшим, как и комнаты: cookie SameSite=Lax чужой сайт не пришлёт.
-  if (accounts.required && ['/search', '/movie', '/video', '/poster'].includes(u.pathname) && !accounts.uidFrom(req)) return res.writeHead(401).end();
+  if (accounts.required && ['/search', '/movie', '/video', '/poster', '/api/browse', '/api/about'].includes(u.pathname) && !accounts.uidFrom(req)) return res.writeHead(401).end();
 
   if (req.method === 'GET' && u.pathname === '/search') {
     const q = (u.searchParams.get('q') || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim(); // спецсимволы ломают язык запросов archive.org
@@ -465,6 +522,15 @@ function handle(req, res) {
       }).end(gzip ? a.gz : a.body);
     }, (e) => {
       console.error('эмодзи:', e.message);
+      res.writeHead(502).end();
+    });
+  }
+  if (req.method === 'GET' && u.pathname === '/api/browse') return replyJson(res, browse());
+  if (req.method === 'GET' && u.pathname === '/api/about') {
+    const id = u.searchParams.get('id') || '';
+    if (!ID.test(id)) return res.writeHead(400).end();
+    return about(id).then((a) => (a ? replyJson(res, Promise.resolve(a)) : res.writeHead(404).end()), (e) => {
+      console.error('archive.org:', e.message);
       res.writeHead(502).end();
     });
   }

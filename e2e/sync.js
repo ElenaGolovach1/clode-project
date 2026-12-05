@@ -33,10 +33,16 @@ const near = (a, b, d) => assert.ok(Math.abs(a - b) < d, `расхождение
 
 test('два телефона смотрят синхронно', async (t) => {
   const app = await listen(server);
+  // Название фильма сервер берёт у archive.org — подменяем только этот запрос сервера, с самого начала:
+  // иначе настоящий ответ «такого нет» запомнится раньше подмены.
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (url, opts) => (/archive\.org\/metadata\/film-1\/metadata\/title$/.test(String(url))
+    ? Promise.resolve(Response.json({ result: 'Nosferatu' })) : realFetch(url, opts));
   const media = await listen(videoServer);
   // Ненастоящий микрофон: для проверки голосовых.
   const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
   t.after(async () => {
+    globalThis.fetch = realFetch;
     await browser.close();
     server.closeAllConnections();
     server.close();
@@ -493,10 +499,6 @@ test('два телефона смотрят синхронно', async (t) => {
   });
 
   await t.test('обсуждения: оценка 1–5, публичный отзыв виден другому, обсуждение вдвоём', async () => {
-    // Название фильма сервер берёт у archive.org — подменяем только этот запрос сервера.
-    const realFetch = globalThis.fetch;
-    globalThis.fetch = (url, opts) => (/archive\.org\/metadata\/film-1\/metadata\/title$/.test(String(url))
-      ? Promise.resolve(Response.json({ result: 'Nosferatu' })) : realFetch(url, opts));
     try {
       for (const p of [galaxy, iphone]) await p.route(/\/poster\?/, (r) => r.fulfill({ status: 404 }));
       await galaxy.click('#back');
@@ -542,7 +544,46 @@ test('два телефона смотрят синхронно', async (t) => {
       await iphone.locator('#myFilms .film button:has-text("Обсудить вдвоём")').first().click();
       await iphone.waitForFunction(() => document.getElementById('status').textContent.includes('Обсуждение: Nosferatu'));
     } finally {
-      globalThis.fetch = realFetch;
+      // здесь ничего не возвращаем: подмена archive.org снимается в конце всего теста
     }
+  });
+
+  await t.test('каталог: баннер и ряды, карточка фильма, «Мой список», «Смотреть» и «Продолжить просмотр»', async () => {
+    const films = [{ id: 'film-1', title: 'Nosferatu', year: '1922' }, { id: 'film-2', title: 'Metropolis', year: '1927' }];
+    await galaxy.route('**/api/browse', (r) => r.fulfill({ json: [{ title: 'Популярное', films }, { title: 'Комедии', films: [films[1]] }] }));
+    await galaxy.route(/\/api\/about\?/, (r) => r.fulfill({ json: { id: 'film-1', title: 'Nosferatu', year: '1922', runtime: '01:34:00', desc: 'Страшно <i>очень</i>', genres: ['horror'] } }));
+    await galaxy.route(/\/movie\?id=/, (r) => r.fulfill({ json: { pick: 0, options: [{ url: `${media}/video.webm`, label: '480p' }] } }));
+    await galaxy.evaluate(() => { catalog = null; localStorage.removeItem('mylist'); localStorage.removeItem('resume'); renderBrowse(); });
+    await tab(galaxy, 'home');
+    await galaxy.waitForSelector('#banner:not([hidden]) h2');
+    assert.match(await galaxy.textContent('#banner .tag'), /Фильм дня/);
+    assert.deepStrictEqual(await galaxy.locator('#shelves .shelf h3').allTextContents(), ['Популярное', 'Комедии']);
+
+    // Карточка фильма: описание без разметки, добавить в «Мой список».
+    await galaxy.locator('#shelves .tile:has-text("Metropolis")').first().click();
+    await galaxy.waitForSelector('#filmSheet[open]');
+    assert.strictEqual(await galaxy.textContent('#sheetTitle'), 'Metropolis');
+    await galaxy.click('#sheetList');
+    assert.strictEqual(await galaxy.textContent('#sheetList'), '✓ В моём списке');
+    await galaxy.click('#sheetClose');
+    await galaxy.locator('#shelves .shelf h3:has-text("Мой список")').waitFor();
+    await galaxy.locator('#shelves .tile:has-text("Nosferatu")').first().click();
+    await galaxy.waitForFunction(() => document.getElementById('sheetDesc').textContent.includes('Страшно'));
+    assert.strictEqual(await galaxy.textContent('#sheetDesc'), 'Страшно <i>очень</i>'); // HTML не выполняется
+    assert.match(await galaxy.textContent('#sheetMeta'), /1922 · 1 ч 34 мин · Horror/);
+
+    // «Смотреть»: комната с фильмом создаётся сама.
+    await galaxy.click('#sheetPlay');
+    await galaxy.waitForSelector('#watch:not([hidden])');
+    await galaxy.waitForFunction(() => document.getElementById('findStatus').textContent.includes('«Nosferatu» открыт'));
+    assert.ok((await galaxy.evaluate(() => document.getElementById('v').src)).endsWith('/video.webm'));
+
+    // Вышли и вернулись: фильм с позицией — в ряду «Продолжить просмотр», кнопка продолжает с того же места.
+    await galaxy.click('#back');
+    await galaxy.evaluate(() => { localStorage.setItem('resume', JSON.stringify([{ id: 'film-1', title: 'Nosferatu', year: '1922', t: 600, d: 5640, at: Date.now() }])); renderBrowse(); });
+    await galaxy.waitForSelector('#shelves .shelf:first-child h3:has-text("Продолжить просмотр")');
+    assert.match(await galaxy.getAttribute('#shelves .shelf:first-child .bar i', 'style'), /width: 11%/);
+    await galaxy.locator('#shelves .shelf:first-child .tile').click();
+    assert.strictEqual(await galaxy.textContent('#sheetPlay'), '▶ Продолжить с 10:00');
   });
 });

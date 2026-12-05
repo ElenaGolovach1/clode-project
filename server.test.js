@@ -667,6 +667,50 @@ test('оценки и отзывы: от 1 до 5, одна запись на ч
   assert.strictEqual((await send(bob, '/api/reply', 'POST', { film: 'film-1', to: annId, text: 'поздно' })).status, 404);
 });
 
+test('каталог: ряды по жанрам из archive.org, описание без разметки и ссылок, вход обязателен', async (t) => {
+  const realFetch = globalThis.fetch;
+  const seen = [];
+  globalThis.fetch = async (url, opts) => {
+    const u = String(url);
+    if (u.startsWith('https://archive.org/advancedsearch.php')) {
+      const q = new URL(u).searchParams.get('q');
+      seen.push(q);
+      // жанр «Ужасы» не ответил: остальные ряды всё равно показываются
+      if (q.includes('horror')) return new Response('', { status: 500 });
+      return Response.json({ response: { docs: [{ identifier: 'film-1', title: 'Nosferatu', year: '1922-01-01' }] } });
+    }
+    if (u === 'https://archive.org/metadata/film-1/metadata') {
+      return Response.json({ result: { title: 'Nosferatu', year: '1922', runtime: '01:34:00', subject: 'horror; silent, classic', description: '<p>Граф &amp; кровь <a href="https://x.example/a">ссылка https://x.example/b</a></p>' } });
+    }
+    return realFetch(url, opts);
+  };
+  await new Promise((ok) => server.listen(0, ok));
+  const accounts = require('./accounts');
+  t.after(() => {
+    accounts.required = false;
+    globalThis.fetch = realFetch;
+    server.closeAllConnections();
+    server.close();
+  });
+  const base = `http://localhost:${server.address().port}`;
+
+  const rows = await (await fetch(`${base}/api/browse`)).json();
+  assert.ok(rows.length >= 5 && !rows.some((r) => r.title === 'Ужасы'));
+  assert.deepStrictEqual(rows[0], { title: 'Популярное', films: [{ id: 'film-1', title: 'Nosferatu', year: '1922' }] });
+  assert.ok(seen.every((q) => q.includes('collection:feature_films') && q.includes('NOT subject:(erotica'))); // взрослое в ленту не попадает
+  const calls = seen.length;
+  await fetch(`${base}/api/browse`);
+  assert.strictEqual(seen.length, calls); // второй раз — из памяти, archive.org не спрашиваем
+
+  const about = await (await fetch(`${base}/api/about?id=film-1`)).json();
+  assert.deepStrictEqual(about, { id: 'film-1', title: 'Nosferatu', year: '1922', runtime: '01:34:00', desc: 'Граф & кровь ссылка', genres: ['horror', 'silent', 'classic'] });
+  assert.strictEqual((await fetch(`${base}/api/about?id=../x`)).status, 400);
+
+  accounts.required = true;
+  assert.strictEqual((await fetch(`${base}/api/browse`)).status, 401);
+  assert.strictEqual((await fetch(`${base}/api/about?id=film-1`)).status, 401);
+});
+
 test('аккаунты в Supabase: правильные запросы к REST API', async (t) => {
   const rows = [];
   const seen = [];
