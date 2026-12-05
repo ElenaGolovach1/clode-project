@@ -6,6 +6,7 @@ const { Readable } = require('node:stream');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const accounts = require('./accounts');
+const reviews = require('./reviews');
 
 // Страницу читаем и сжимаем один раз при запуске: первый заход после «сна» Render и так долгий.
 // Встроенный скрипт страницы разрешаем по его хэшу, а не любой inline: внедрённый в страницу чужой <script> не запустится.
@@ -61,7 +62,7 @@ function getRoom(name, mode, title) {
     r = {
       clients: new Set(), state: null, msgs: new Map(), mediaBytes: 0,
       epoch: crypto.randomBytes(4).toString('hex'), // новая комната с тем же именем: телефон сбрасывает старый чат
-      mode: open ? 'public' : 'private', title: open ? cleanText(title, 40) || 'Открытая комната' : '',
+      mode: open ? 'public' : 'private', title: cleanText(title, 40) || (open ? 'Открытая комната' : ''), // у комнаты по приглашению — например, «Обсуждение: Носферату»
     };
     rooms.set(name, r);
   }
@@ -495,6 +496,7 @@ function handle(req, res) {
     return replyJson(res, Promise.resolve(list));
   }
 
+  if (/^\/api\/(films?|review)$/.test(u.pathname)) return reviews.route(req, res, u); // оценки и отзывы о фильмах
   if (/^\/(api|avatar)\//.test(u.pathname)) return accounts.route(req, res, u);
 
   if (!ROOM_ROUTES.has(u.pathname)) {

@@ -31,10 +31,10 @@ async function rest(method, query, body) {
     return call(method, query.replace(',recovery', ''), body && others);
   }
 }
-async function call(method, query, body) {
-  const r = await fetch(`${BASE}/rest/v1/users${query}`, {
+async function call(method, query, body, table = 'users', prefer = 'return=representation') {
+  const r = await fetch(`${BASE}/rest/v1/${table}${query}`, {
     method,
-    headers: { ...HEADERS, ...(method !== 'GET' && { prefer: 'return=representation' }) },
+    headers: { ...HEADERS, ...(method !== 'GET' && { prefer }) },
     body: body && JSON.stringify(body),
     signal: AbortSignal.timeout(8000),
   });
@@ -309,4 +309,6 @@ function route(req, res, u) {
 const ping = () => remote && rest('GET', '?select=id&limit=1').catch((e) => console.error('база не ответила:', e.message));
 
 // Смотреть только с аккаунтом — когда аккаунты в настоящей базе. В памяти (локально, тесты) они пропадают при перезапуске, там не требуем.
-module.exports = { route, uidFrom, cached, load, avatarUrl, enabled, ping, ipOf, required: remote };
+// Для отзывов (reviews.js): та же база, лимиты и разбор запросов.
+const table = remote ? (name, method, query, body, prefer) => call(method, query, body, name, prefer) : null;
+module.exports = { route, uidFrom, cached, load, avatarUrl, enabled, ping, ipOf, tooMany, readRaw, json, fail, table, required: remote };

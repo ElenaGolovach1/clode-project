@@ -596,6 +596,50 @@ test('безопасность: CSP по хэшу, комнаты не заби�
   accounts.required = false;
 });
 
+test('оценки и отзывы: от 1 до 5, одна запись на человека, название — от archive.org', async (t) => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    const m = /^https:\/\/archive\.org\/metadata\/([^/]+)\/metadata\/title$/.exec(String(url));
+    if (!m) return realFetch(url, opts);
+    return Response.json(m[1] === 'film-1' ? { result: 'Nosferatu' } : { error: 'нет такого' });
+  };
+  await new Promise((ok) => server.listen(0, ok));
+  t.after(() => {
+    globalThis.fetch = realFetch;
+    server.closeAllConnections();
+    server.close();
+  });
+  const base = `http://localhost:${server.address().port}`;
+  const signUp = async (login, name) => {
+    const r = await fetch(`${base}/api/register`, { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '10.7.7.7' }, body: JSON.stringify({ login, password: 'long-password', name }) });
+    return /^hiki=[^;]*/.exec(r.headers.get('set-cookie'))[0];
+  };
+  const ann = await signUp('rev_ann', 'Аня');
+  const bob = await signUp('rev_bob', 'Боря');
+  const review = (cookie, body) => fetch(`${base}/api/review`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body) });
+
+  assert.strictEqual((await review('', { film: 'film-1', stars: 5 })).status, 401);
+  assert.strictEqual((await review(ann, { film: 'film-1', stars: 6 })).status, 400);
+  assert.strictEqual((await review(ann, { film: 'film-1', stars: 2.5 })).status, 400);
+  assert.strictEqual((await review(ann, { film: '../x', stars: 3 })).status, 400);
+  assert.strictEqual((await review(ann, { film: 'fake-film', stars: 3 })).status, 404); // archive.org такого не знает
+  const form = await fetch(`${base}/api/review`, { method: 'POST', headers: { 'content-type': 'text/plain', cookie: ann }, body: '{"film":"film-1","stars":5}' });
+  assert.strictEqual(form.status, 415); // чужой сайт формой не оценит за вошедшего
+
+  let d = await (await review(ann, { film: 'film-1', stars: 4, text: '  Жутко\u202e и красиво  ', title: 'Подмена' })).json();
+  assert.deepStrictEqual({ title: d.title, avg: d.avg, n: d.n, mine: d.mine }, { title: 'Nosferatu', avg: 4, n: 1, mine: { stars: 4, text: 'Жутко и красиво' } });
+  d = await (await review(bob, { film: 'film-1', stars: 1 })).json(); // только оценка, без текста
+  assert.deepStrictEqual([d.avg, d.n], [2.5, 2]);
+  d = await (await review(ann, { film: 'film-1', stars: 5 })).json(); // Аня меняет оценку: запись одна, отзыв остаётся
+  assert.deepStrictEqual([d.avg, d.n, d.mine.text], [3, 2, 'Жутко и красиво']);
+  assert.deepStrictEqual(d.list.map((x) => [x.name, x.stars, x.text, x.mine]), [['Аня', 5, 'Жутко и красиво', true]]); // без текста в список не попадает
+
+  const seen = await (await fetch(`${base}/api/film?id=film-1&full`, { headers: { cookie: bob } })).json();
+  assert.deepStrictEqual([seen.mine, seen.list[0].mine], [{ stars: 1, text: '' }, false]);
+  assert.deepStrictEqual(await (await fetch(`${base}/api/films`)).json(), [{ id: 'film-1', title: 'Nosferatu', n: 2, avg: 3 }]);
+  assert.strictEqual((await fetch(`${base}/api/film?id=fake-film`)).status, 404);
+});
+
 test('аккаунты в Supabase: правильные запросы к REST API', async (t) => {
   const rows = [];
   const seen = [];

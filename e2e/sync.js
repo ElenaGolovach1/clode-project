@@ -491,4 +491,42 @@ test('два телефона смотрят синхронно', async (t) => {
     await galaxy.click('#load');
     await galaxy.waitForFunction(() => document.getElementById('status').textContent.includes('не открывается'));
   });
+
+  await t.test('обсуждения: оценка 1–5, публичный отзыв виден другому, обсуждение вдвоём', async () => {
+    // Название фильма сервер берёт у archive.org — подменяем только этот запрос сервера.
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (url, opts) => (/archive\.org\/metadata\/film-1\/metadata\/title$/.test(String(url))
+      ? Promise.resolve(Response.json({ result: 'Nosferatu' })) : realFetch(url, opts));
+    try {
+      for (const p of [galaxy, iphone]) await p.route(/\/poster\?/, (r) => r.fulfill({ status: 404 }));
+      await galaxy.click('#back');
+      await tab(galaxy, 'talk');
+      const row = galaxy.locator('#myFilms .film').first(); // фильм из поиска запомнился
+      await row.locator('b:has-text("Nosferatu")').waitFor();
+      await row.locator('.stars button[aria-label="4 из 5"]').click();
+      await row.locator('.note:has-text("★ 4 · 1 оценка")').waitFor();
+      await row.locator('button:has-text("Обсудить публично")').click();
+      await galaxy.waitForSelector('#filmView:not([hidden])');
+      assert.strictEqual(await galaxy.getAttribute('#myStars button[aria-label="4 из 5"]', 'aria-pressed'), 'true');
+      await galaxy.click('#myStars button[aria-label="5 из 5"]');
+      await galaxy.fill('#reviewText', 'Жуткий и красивый <script>');
+      await galaxy.click('#reviewSend');
+      await galaxy.waitForFunction(() => document.getElementById('reviewMsg').textContent.includes('Сохранено'));
+      assert.match(await galaxy.textContent('#filmAvg'), /★ 5 · 1 оценка/);
+
+      // Фильм открыла Аня, но он есть и в «Моих фильмах» Бори; отзыв Ани виден всем.
+      await iphone.click('#back');
+      await tab(iphone, 'talk');
+      await iphone.locator('#myFilms b:has-text("Nosferatu")').waitFor();
+      await iphone.locator('#hotFilms .pick:has-text("Nosferatu")').click();
+      await iphone.waitForSelector('#reviews .review');
+      assert.strictEqual(await iphone.textContent('#reviews .review p'), 'Жуткий и красивый <script>'); // HTML не выполняется
+      assert.match(await iphone.textContent('#reviews .review b'), /^Аня/);
+      await iphone.click('#filmBack');
+      await iphone.locator('#myFilms .film button:has-text("Обсудить вдвоём")').first().click();
+      await iphone.waitForFunction(() => document.getElementById('status').textContent.includes('Обсуждение: Nosferatu'));
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
 });
