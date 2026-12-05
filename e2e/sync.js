@@ -288,15 +288,15 @@ test('два телефона смотрят синхронно', async (t) => {
     await galaxy.fill('#text', '');
   });
 
-  await t.test('комната для двоих: третий по ссылке не попадает', async () => {
+  await t.test('по ссылке-приглашению входит и третий, все видят друг друга', async () => {
     const third = await phone('iPhone 13');
     await third.goto(`${app}/?room=e2e`);
-    await logIn(third, 'anya'); // тот же аккаунт с другого телефона — всё равно третий
+    await logIn(third, 'anya'); // тот же аккаунт с другого телефона — отдельный зритель
     await third.click('#go');
-    await third.waitForSelector('#joinMsg:not([hidden])');
-    assert.match(await third.textContent('#joinMsg'), /уже двое/);
-    assert.strictEqual(await iphone.locator('#people .person').count(), 2);
+    await iphone.waitForFunction(() => document.getElementById('status').textContent.includes('в комнате 3'));
+    assert.strictEqual(await iphone.locator('#people .person').count(), 3);
     await third.context().close();
+    await iphone.waitForFunction(() => document.getElementById('status').textContent.includes('в комнате 2'));
   });
 
   await t.test('аккаунт: регистрация, фото-аватарка видна второму, после перезагрузки вход сохраняется', async () => {

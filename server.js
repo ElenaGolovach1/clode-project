@@ -41,13 +41,13 @@ const ROOM = /^[a-z0-9-]{1,32}$/;
 // shortcut: комнаты живут в памяти и пропадают, когда все вышли или сервер перезапустился; нужна база, если состояние должно жить дольше.
 const rooms = new Map(); // имя -> { clients: Set<res>, state, msgs: Map<id, сообщение>, lastMsg, mediaBytes, epoch, mode: 'private' | 'public', title }
 const MAX_ROOMS = 500;
-const MAX_CLIENTS = 50; // соединений в одной открытой комнате
+const MAX_CLIENTS = 50; // соединений в одной комнате: защита памяти сервера
 const EMPTY_ROOM_TTL = 10 * 60 * 1000;
 
 // Строка от пользователя для показа другим: без управляющих символов и не длиннее max.
 const cleanText = (s, max) => String(s || '').replace(/\p{C}/gu, '').trim().slice(0, max);
 
-// Комната для двоих (по ссылке-приглашению) или открытая (видна всем в списке). Вид задаёт тот, кто её создал.
+// Комната по ссылке-приглашению (сколько угодно друзей, в списке не видна) или открытая (видна всем). Вид задаёт тот, кто её создал.
 function getRoom(name, mode, title) {
   let r = rooms.get(name);
   if (!r) {
@@ -163,6 +163,28 @@ function notoEmoji(code) {
     if (emojiCache.size > 300) emojiCache.delete(emojiCache.keys().next().value); // ~300 × 50 КБ памяти максимум
   }
   return emojiCache.get(code);
+}
+
+// Обложка фильма для результатов поиска: archive.org сам делает картинку для каждого фильма.
+// Через наш сервер, как и всё с archive.org; помним последние 200 (это ~2–4 МБ памяти).
+const posters = new Map(); // id → Promise<{ type, body } | null>
+const POSTER_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+function poster(id) {
+  if (!posters.has(id)) {
+    const job = fetch(`${IA}/services/img/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(10000) }).then(async (r) => {
+      const type = (r.headers.get('content-type') || '').split(';')[0];
+      if (!r.ok || !POSTER_TYPES.includes(type) || Number(r.headers.get('content-length')) > 300e3) {
+        r.body?.cancel();
+        return null; // не картинка или слишком большая
+      }
+      const body = Buffer.from(await r.arrayBuffer());
+      return body.length <= 300e3 ? { type, body } : null;
+    });
+    job.catch(() => posters.delete(id)); // сбой сети не запоминаем
+    posters.set(id, job);
+    if (posters.size > 200) posters.delete(posters.keys().next().value);
+  }
+  return posters.get(id);
 }
 
 const sizeLabel = (bytes) => {
@@ -423,7 +445,7 @@ function handle(req, res) {
   }
 
   // Поиск и фильмы через наш сервер — только вошедшим, как и комнаты: cookie SameSite=Lax чужой сайт не пришлёт.
-  if (accounts.required && ['/search', '/movie', '/video'].includes(u.pathname) && !accounts.uidFrom(req)) return res.writeHead(401).end();
+  if (accounts.required && ['/search', '/movie', '/video', '/poster'].includes(u.pathname) && !accounts.uidFrom(req)) return res.writeHead(401).end();
 
   if (req.method === 'GET' && u.pathname === '/search') {
     const q = (u.searchParams.get('q') || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim(); // спецсимволы ломают язык запросов archive.org
@@ -449,6 +471,16 @@ function handle(req, res) {
     const id = u.searchParams.get('id') || '';
     if (!ID.test(id)) return res.writeHead(400).end();
     return replyJson(res, movieOptions(id));
+  }
+  if (req.method === 'GET' && u.pathname === '/poster') {
+    const id = u.searchParams.get('id') || '';
+    if (!ID.test(id)) return res.writeHead(400).end();
+    return poster(id).then((p) => (p
+      ? res.writeHead(200, { 'content-type': p.type, 'cache-control': 'public, max-age=604800', 'x-content-type-options': 'nosniff' }).end(p.body)
+      : res.writeHead(404, { 'cache-control': 'public, max-age=86400' }).end()), (e) => {
+      console.error('обложка:', e.message);
+      res.writeHead(502).end();
+    });
   }
   if (req.method === 'GET' && u.pathname === '/video') {
     const id = u.searchParams.get('id') || '';
@@ -495,9 +527,8 @@ function handle(req, res) {
       'cache-control': 'no-cache',
       'x-accel-buffering': 'no',
     });
-    const others = new Set([...room.clients].filter((c) => c.id !== id).map((c) => c.id));
-    // shortcut: комнату для двоих защищает только длинный случайный код в ссылке; пароль или вход по аккаунту — если ссылки начнут утекать.
-    if ((room.mode === 'private' && others.size >= 2) || room.clients.size >= MAX_CLIENTS) {
+    // shortcut: комнату по приглашению защищает только длинный случайный код в ссылке; пароль комнаты — если ссылки начнут утекать.
+    if (room.clients.size >= MAX_CLIENTS) { // только защита памяти сервера, людей по ссылке не ограничиваем
       send(res, { type: 'full' });
       if (!room.clients.size) leaveRoom(name, room); // комнату могли создать только что — пустую не держим вечно
       return res.end();

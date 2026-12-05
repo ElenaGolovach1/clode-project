@@ -93,13 +93,14 @@ test('синхронизация: второй получает действие
   // Писать в чат может только тот, кто в комнате (a не подключён).
   assert.strictEqual((await fetch(`${base}/chat?room=r1&id=a`, { method: 'POST', body: '{"text":"hi"}' })).status, 400);
 
-  // Комната для двоих: третьего не пускает, а переподключение того же человека пускает.
+  // По ссылке-приглашению входит сколько угодно человек; переподключение того же человека не считается новым.
   const d = reader(await fetch(`${base}/events?room=r1&id=d`));
-  assert.deepStrictEqual(await d(), { type: 'full' });
+  assert.strictEqual((await d()).type, 'state');
+  assert.strictEqual((await d()).n, 3);
   const b2 = reader(await fetch(`${base}/events?room=r1&id=b`));
   assert.strictEqual((await b2()).type, 'state');
   const again = await b2();
-  assert.strictEqual(again.n, 2); // b с двумя соединениями считается одним человеком
+  assert.strictEqual(again.n, 3); // b с двумя соединениями считается одним человеком
 });
 
 test('открытые комнаты, имена и «печатает»', async (t) => {
@@ -218,6 +219,8 @@ test('поиск фильмов идёт через сервер к archive.org'
     if (String(url).includes('/download/')) {
       return new Response('abc', { status: 206, headers: { 'content-range': 'bytes 0-2/10', 'content-length': '3', 'content-type': 'text/html' } });
     }
+    if (String(url).includes('/services/img/film-1')) return new Response(new Uint8Array([0xff, 0xd8, 0xff]), { headers: { 'content-type': 'image/jpeg' } });
+    if (String(url).includes('/services/img/')) return new Response('<script>alert(1)</script>', { headers: { 'content-type': 'text/html' } });
     if (String(url).includes('/metadata/film-2')) {
       return Response.json({ files: [{ name: 'old.mp4', format: '512Kb MPEG4' }, { name: 'new.mp4', format: 'MPEG4' }] });
     }
@@ -250,6 +253,15 @@ test('поиск фильмов идёт через сервер к archive.org'
     { id: 'film-2', title: 'Без года', year: '' },
   ]);
   assert.strictEqual(asked[0].url.searchParams.get('q'), 'title:(Носферату*) AND collection:feature_films AND mediatype:movies');
+
+  // Обложка фильма идёт через наш сервер; не картинку (например, HTML) не пропускаем.
+  const cover = await get('/poster?id=film-1');
+  assert.strictEqual(cover.status, 200);
+  assert.strictEqual(cover.headers.get('content-type'), 'image/jpeg');
+  assert.deepStrictEqual(Buffer.from(await cover.arrayBuffer()), Buffer.from([0xff, 0xd8, 0xff]));
+  assert.strictEqual(asked.at(-1).url.href, 'https://archive.org/services/img/film-1');
+  assert.strictEqual((await get('/poster?id=html-trap')).status, 404);
+  assert.strictEqual((await get('/poster?id=..%2Fsecret')).status, 400);
 
   // Варианты качества: по одному файлу на разрешение, только форматы для iPhone; по умолчанию надёжный и не выше 720p.
   assert.deepStrictEqual(await (await get('/movie?id=film-1')).json(), {
@@ -580,7 +592,7 @@ test('безопасность: CSP по хэшу, комнаты не заби�
   // Когда аккаунты в базе: без входа нет ни поиска, ни видео через наш сервер.
   const accounts = require('./accounts');
   accounts.required = true;
-  for (const q of ['/search?q=nosferatu', '/movie?id=film-1', '/video?id=film-1&file=x.mp4']) assert.strictEqual((await fetch(base + q)).status, 401);
+  for (const q of ['/search?q=nosferatu', '/movie?id=film-1', '/video?id=film-1&file=x.mp4', '/poster?id=film-1']) assert.strictEqual((await fetch(base + q)).status, 401);
   accounts.required = false;
 });
 

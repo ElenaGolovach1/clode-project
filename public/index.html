@@ -12,13 +12,13 @@
 <link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <title>HiKi — кино вдвоём: смотрите фильм вместе</title>
-<meta name="description" content="Смотрите фильм вместе на двух телефонах: пауза, перемотка и чат сразу у обоих. На iPhone и Android.">
+<meta name="description" content="Смотрите фильм вместе с друзьями на разных телефонах: пауза, перемотка и чат сразу у всех. На iPhone и Android.">
 <!-- Превью ссылки-приглашения в Telegram, WhatsApp, ВКонтакте: картинке нужен полный адрес -->
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="HiKi">
 <meta property="og:locale" content="ru_RU">
 <meta property="og:title" content="HiKi — посмотрим фильм вместе?">
-<meta property="og:description" content="Пауза, перемотка и чат сразу у обоих. Откройте ссылку на телефоне.">
+<meta property="og:description" content="Пауза, перемотка и чат сразу у всех. Откройте ссылку на телефоне.">
 <meta property="og:image" content="https://clode-project.onrender.com/og.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -70,6 +70,10 @@
   #toast { position: fixed; z-index: 10; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); margin: 0; padding: 12px 16px; border-radius: 14px; background: #2a1830; border: 1px solid #fca5a5; color: #fff; box-shadow: 0 10px 30px #000a; }
   #hint { color: #fbbf24; text-align: center; }
   .pick { display: block; width: 100%; margin-top: 8px; text-align: left; background: var(--field); border: 1px solid var(--line); font-weight: 500; }
+  .pick.movie { display: flex; align-items: center; gap: 12px; padding: 8px 12px 8px 8px; }
+  .cover { position: relative; flex: none; width: 52px; height: 72px; border-radius: 8px; overflow: hidden; background: var(--line); display: grid; place-items: center; }
+  .cover::before { content: "🎬"; font-size: 22px; opacity: .6; }
+  .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   label select { display: block; margin-top: 4px; font-size: 16px; } /* меньше 16px — iPhone приближает страницу */
   #qualityBox, #audioBox { flex: 1 1 140px; min-width: 0; }
   .row:has(#qualityBox) { flex-wrap: wrap; }
@@ -276,7 +280,7 @@
 <section id="join">
 <p id="joinMsg" role="alert" tabindex="-1" hidden></p>
 <div class="hero">
-  <p class="tagline" data-pane="home">Смотрите фильм вместе, даже когда вы далеко. Пауза, перемотка и чат — сразу у обоих.</p>
+  <p class="tagline" data-pane="home">Смотрите фильм вместе, даже когда вы далеко. Пауза, перемотка и чат — сразу у всех.</p>
   <div id="installBox" class="card" data-pane="home" hidden>
     <button id="install" type="button" class="ghost" aria-describedby="installHelp"><span aria-hidden="true">📲</span> Установить на телефон</button>
     <p id="installHelp" class="note" role="status" hidden></p>
@@ -310,7 +314,7 @@
 
   <div id="create">
     <div class="card" data-pane="home">
-      <h2><span aria-hidden="true">👫</span> Комната для двоих</h2>
+      <h2><span aria-hidden="true">👥</span> Комната по приглашению</h2>
       <button id="newPrivate" style="width:100%">Создать и пригласить</button>
     </div>
     <div class="card" data-pane="rooms">
@@ -331,7 +335,7 @@
     <button type="button" id="back" class="ghost" aria-label="Назад — выйти из комнаты"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
     <p id="status" role="status" tabindex="-1"></p>
   </div>
-  <button id="share">Пригласить второго</button>
+  <button id="share">Пригласить друзей</button>
   </div>
 
   <div class="card">
@@ -343,10 +347,10 @@
   <p id="findStatus" class="note" role="status"></p>
   <div id="found"></div>
 
-  <label for="url">или прямая ссылка на видео (mp4, m4v, mov, webm, m3u8): откроется у обоих</label>
+  <label for="url">или прямая ссылка на видео (mp4, m4v, mov, webm, m3u8): откроется у всех</label>
   <div class="row"><input id="url" type="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://…"><button id="load">Открыть</button></div>
 
-  <label for="file">или файл с телефона (у второго должен быть тот же файл)</label>
+  <label for="file">или файл с телефона (у остальных должен быть тот же файл)</label>
   <input id="file" type="file" accept="video/*,.mp4,.m4v,.mov,.webm">
   </div>
 
@@ -795,10 +799,10 @@ function leave() {
 $('back').onclick = () => (pushed ? history.back() : leave()); // назад по истории — тогда сработает popstate
 addEventListener('popstate', () => { if (room) leave(); });
 
-// В комнате для двоих уже двое: возвращаем на стартовый экран.
+// В комнате уже максимум соединений (защита сервера): возвращаем на стартовый экран.
 function roomFull() {
   leave();
-  showJoinMsg('В этой комнате уже двое. Создайте свою или зайдите в открытую.');
+  showJoinMsg('В этой комнате уже слишком много людей. Создайте свою или зайдите в другую.');
   $('joinMsg').focus();
 }
 
@@ -887,11 +891,11 @@ function post(path, data) {
   }).then(
     (r) => {
       if (r.status === 429) toast('Слишком часто. Подождите секунду.');
-      else if (!r.ok) toast(path === 'state' ? 'Второй не увидел это действие: сервер его не принял' : 'Сервер не принял действие');
+      else if (!r.ok) toast(path === 'state' ? 'Остальные не увидели это действие: сервер его не принял' : 'Сервер не принял действие');
       return r.status;
     },
     () => {
-      toast(path === 'state' ? 'Нет связи: второй не увидел это действие' : 'Нет связи с сервером. Проверьте интернет.');
+      toast(path === 'state' ? 'Нет связи: остальные не увидели это действие' : 'Нет связи с сервером. Проверьте интернет.');
       return 0;
     },
   );
@@ -929,8 +933,8 @@ const paintOnline = () => document.querySelectorAll('.ava').forEach(paintAva);
 function showPeople(m) {
   online = new Set(m.members.map((p) => p.pid));
   if (m.mode === 'public') status(`Открытая комната «${m.title}»: в комнате ${m.n}`);
-  else status(m.n > 1 ? 'Комната для двоих: вы вместе (2 из 2)' : 'Комната для двоих: ждём второго по ссылке-приглашению…');
-  $('share').textContent = m.mode === 'public' ? 'Позвать друзей' : 'Пригласить второго';
+  else status(m.n > 1 ? `Комната по приглашению: в комнате ${m.n}` : 'Комната по приглашению: ждём друзей по ссылке…');
+  $('share').textContent = m.mode === 'public' ? 'Позвать друзей' : 'Пригласить друзей';
   $('people').replaceChildren(...m.members.map((p) => {
     const row = document.createElement('span');
     row.className = 'person';
@@ -1646,12 +1650,22 @@ async function search(q) {
     if (!r.ok) throw new Error();
     const list = await r.json();
     if (!list.length) return findStatus('Ничего не нашёл. Попробуйте по-английски: многие фильмы подписаны так.');
-    findStatus(`Найдено: ${list.length}. Нажмите на фильм, чтобы открыть его у обоих:`);
+    findStatus(`Найдено: ${list.length}. Нажмите на фильм, чтобы открыть его у всех:`);
     for (const m of list) {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'pick';
-      b.textContent = m.year && !m.title.includes(m.year) ? `${m.title} (${m.year})` : m.title; // textContent: название с archive.org не выполняется как HTML
+      b.className = 'pick movie';
+      const img = new Image(); // обложка с archive.org через наш сервер; нет обложки — остаётся заглушка 🎬
+      img.alt = '';
+      img.loading = 'lazy';
+      img.onerror = () => img.remove();
+      img.src = '/poster?id=' + encodeURIComponent(m.id);
+      const cover = document.createElement('span');
+      cover.className = 'cover';
+      cover.append(img);
+      const name = document.createElement('span');
+      name.textContent = m.year && !m.title.includes(m.year) ? `${m.title} (${m.year})` : m.title; // textContent: название с archive.org не выполняется как HTML
+      b.append(cover, name);
       b.onclick = () => openMovie(m);
       $('found').append(b);
     }
@@ -1684,7 +1698,7 @@ async function openMovie(m) {
     // сервер даёт путь /video?..., второму телефону нужен полный адрес
     $('quality').replaceChildren(...options.map((o, i) => new Option(o.label, new URL(o.url, location.href).href, false, i === pick)));
     $('qualityBox').hidden = false;
-    findStatus(`«${m.title}» открыт у обоих. Нажмите ▶`);
+    findStatus(`«${m.title}» открыт у всех. Нажмите ▶`);
     shareUrl($('quality').value);
   } catch {
     findStatus('Не удалось открыть фильм, попробуйте другой');
@@ -1750,12 +1764,12 @@ $('file').onchange = () => {
   if (localFile) URL.revokeObjectURL(localFile);
   v.src = localFile = URL.createObjectURL(f);
   sharedUrl = '';
-  status('Файл открыт только у вас. Второй должен открыть такой же файл у себя — дальше пауза и перемотка общие.');
+  status('Файл открыт только у вас. Остальные должны открыть такой же файл у себя — дальше пауза и перемотка общие.');
 };
 
 $('share').onclick = () => {
   const link = location.href;
-  const ask = () => prompt('Отправьте эту ссылку второму:', link);
+  const ask = () => prompt('Отправьте эту ссылку друзьям:', link);
   if (navigator.share) navigator.share({ title: 'HiKi', text: 'Смотрим вместе', url: link }).catch((e) => { if (e.name !== 'AbortError') ask(); });
   else ask();
 };
