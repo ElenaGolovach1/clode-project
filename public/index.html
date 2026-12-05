@@ -60,7 +60,10 @@
   .row { display: flex; gap: 8px; margin: 8px 0 0; }
   .row input { flex: 1; min-width: 0; }
   video { display: block; width: 100%; max-height: 70vh; margin-top: 12px; background: #000; border-radius: 16px; box-shadow: 0 12px 40px #000a; }
-  #status { color: var(--ok); font-size: 14px; font-weight: 600; margin: 0 0 10px; }
+  #status { color: var(--ok); font-size: 14px; font-weight: 600; margin: 0; }
+  #roomTop { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+  #back { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 50%; }
+  #back svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
   #status::before { content: "● " / ""; }
   #status.err { color: #fca5a5; }
   #status:focus { outline: none; }
@@ -324,7 +327,10 @@
 
 <section id="watch" hidden>
   <div class="card">
-  <p id="status" role="status" tabindex="-1"></p>
+  <div id="roomTop">
+    <button type="button" id="back" class="ghost" aria-label="Назад — выйти из комнаты"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <p id="status" role="status" tabindex="-1"></p>
+  </div>
   <button id="share">Пригласить второго</button>
   </div>
 
@@ -714,7 +720,9 @@ function join(code, mode = '', title = '') {
   const name = $('name').value.trim();
   store.set('name', name);
   clearInterval(roomsTimer);
-  history.replaceState(null, '', '?room=' + room);
+  // Из стартового экрана — новая запись в истории: кнопка «назад» телефона вернёт на главную, а не закроет сайт.
+  pushed = !params.get('room') && !location.search;
+  history[pushed ? 'pushState' : 'replaceState'](null, '', '?room=' + room);
   $('joinMsg').hidden = true;
   $('join').hidden = true;
   $('watch').hidden = false;
@@ -760,11 +768,18 @@ function showJoinMsg(text) {
   $('joinMsg').hidden = false;
 }
 
-// В комнате для двоих уже двое: возвращаем на стартовый экран.
-function roomFull() {
-  es.close();
+// Выход из комнаты на стартовый экран: кнопка «Назад», «назад» телефона, комната переполнена.
+let pushed = false;
+function leave() {
+  es?.close(); // сервер увидит обрыв и покажет второму, что мы вышли
   room = undefined;
+  pushed = false;
   history.replaceState(null, '', '/');
+  v.pause();
+  v.removeAttribute('src'); // фильм не должен играть за кадром
+  v.load();
+  sharedUrl = '';
+  $('url').value = '';
   $('watch').hidden = true;
   $('join').hidden = false;
   $('invited').hidden = true;
@@ -772,10 +787,19 @@ function roomFull() {
   $('tabRooms').hidden = false;
   tab('home');
   resetChat();
-  showJoinMsg('В этой комнате уже двое. Создайте свою или зайдите в открытую.');
-  $('joinMsg').focus();
+  clearInterval(roomsTimer);
   loadRooms();
   roomsTimer = setInterval(loadRooms, 10000);
+  scrollTo(0, 0);
+}
+$('back').onclick = () => (pushed ? history.back() : leave()); // назад по истории — тогда сработает popstate
+addEventListener('popstate', () => { if (room) leave(); });
+
+// В комнате для двоих уже двое: возвращаем на стартовый экран.
+function roomFull() {
+  leave();
+  showJoinMsg('В этой комнате уже двое. Создайте свою или зайдите в открытую.');
+  $('joinMsg').focus();
 }
 
 function onMessage(m) {

@@ -395,6 +395,28 @@ test('два телефона смотрят синхронно', async (t) => {
     await p.context().close();
   });
 
+  await t.test('кнопка «Назад» и «назад» телефона выводят из комнаты на главную', async () => {
+    const p = await phone('Galaxy S9+');
+    await p.goto(app);
+    await p.click('#newPrivate');
+    await logIn(p, 'gosha'); // зарегистрирован в тесте выше
+    await p.waitForSelector('#watch:not([hidden])');
+    await p.fill('#url', `${media}/video.webm`);
+    await p.click('#load');
+    await p.click('#back');
+    await p.waitForSelector('#join:not([hidden])');
+    assert.ok(await p.isVisible('#tabs'));
+    assert.strictEqual(new URL(p.url()).search, '');
+    assert.strictEqual(await p.evaluate(() => document.getElementById('v').getAttribute('src')), null); // фильм не играет за кадром
+    assert.ok(await p.isHidden('#toast')); // и ошибки видео не всплывает
+    await p.click('#newPrivate');
+    await p.waitForSelector('#watch:not([hidden])');
+    await p.goBack();
+    await p.waitForSelector('#join:not([hidden])');
+    assert.ok(await p.isHidden('#watch'));
+    await p.context().close();
+  });
+
   await t.test('открытая комната: видна в списке, зайти может любой, ушедший — не в сети', async () => {
     const host = await phone('Galaxy S9+');
     await host.goto(app);
