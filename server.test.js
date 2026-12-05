@@ -392,6 +392,7 @@ test('где посмотреть законно: ссылки на сервис
     P9586: { labels: { en: { value: 'Apple TV movie ID' } }, claims: { P1630: fmt('https://tv.apple.com/movie/$1') } },
     P9751: { labels: { en: { value: 'Apple TV show ID' } }, claims: { P1630: fmt('https://tv.apple.com/show/$1') } },
     P345: { labels: { en: { value: 'IMDb ID' } }, claims: { P1630: fmt('https://www.imdb.com/title/$1/') } }, // не сервис для просмотра
+    P3418: { labels: { en: { value: 'Google Play Store app ID' } }, claims: { P1630: fmt('https://play.google.com/store/apps/details?id=$1') } }, // приложение, не фильм
     P2603: { labels: { en: { value: 'Kinopoisk film ID' } }, claims: { P1630: fmt('javascript:alert($1)') } }, // не https — ссылки не будет
   };
   globalThis.fetch = async (url, opts) => {
@@ -408,7 +409,7 @@ test('где посмотреть законно: ссылки на сервис
         P1874: [claim('P1874', '20557937')],
         P14727: [claim('P14727', 'matritsa/sezon 1')],
         P9586: [claim('P9586', 'umc.1')], P9751: [claim('P9751', 'umc.2')],
-        P345: [claim('P345', 'tt0133093')], P2603: [claim('P2603', '301')],
+        P345: [claim('P345', 'tt0133093')], P2603: [claim('P2603', '301')], P3418: [claim('P3418', 'com.matrix')],
         P577: [{ rank: 'normal', mainsnak: { datavalue: { value: { time: '+1999-03-31T00:00:00Z' } } } }],
       } },
       Q2: { labels: { ru: { value: 'Матрица' } }, claims: { P345: [claim('P345', 'tt1')] } }, // не фильм: ссылок нет, в ответ не попадает

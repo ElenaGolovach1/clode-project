@@ -123,8 +123,8 @@ async function searchMovies(q) {
 // «Где посмотреть законно»: Wikidata знает, на каких сервисах есть фильм (Кинопоиск, Okko, ivi, Netflix…). Бесплатно, без ключа.
 // Номера полей не зашиты: берём у фильма все внешние ID, чьё название — сервис, а адрес ссылки — из шаблона в самой Wikidata.
 const WD = 'https://www.wikidata.org/w/api.php?format=json&';
-const SERVICE = /^(netflix|okko|ivi|kinopoisk|apple tv|itunes|amazon prime video|prime video|disney\+|hbo max|hulu|wink|kion|premier|start|megogo|amediateka|more\.tv|google play)\b/i;
-const RU_NAMES = { Kinopoisk: 'Кинопоиск', Ivi: 'ivi' };
+const SERVICE = /^(netflix|okko|ivi|kinopoisk|apple tv|itunes|amazon prime video|prime video|disney\+|hbo max|hulu|wink|kion|premier|start|megogo|amediateka|more\.tv|google play movies)\b/i; // не «Google Play Store app»: это приложения, не фильмы
+const RU_NAMES = { Kinopoisk: 'Кинопоиск', Ivi: 'ivi', Google: 'Google Play' };
 const services = new Map(); // P-номер → { name, fmt } или null, если это не сервис; поля Wikidata не меняются, храним всё время работы
 const wdEntities = async (ids, props) => (await getJson(WD + new URLSearchParams({
   action: 'wbgetentities', ids: ids.join('|'), props, languages: 'ru|en',
