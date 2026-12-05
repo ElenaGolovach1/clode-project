@@ -59,9 +59,10 @@ test('два телефона смотрят синхронно', async (t) => {
   for (const [p, name] of [[galaxy, 'Аня'], [iphone, 'Боря']]) {
     await p.goto(`${app}/?room=e2e`);
     assert.ok(await p.isHidden('#tabRooms')); // по приглашению — без вкладки «Комнаты»
-    await tab(p, 'me');
-    await p.fill('#name', name);
-    await tab(p, 'home');
+    await p.waitForSelector('#inviteAuth [data-auth=register]'); // сначала регистрация и вход
+    assert.ok(await p.isHidden('#go'));
+    await p.click('#inviteGuest');
+    await p.fill('#name', name); // поле имени переехало в карточку приглашения
     await p.click('#go');
   }
   await iphone.waitForFunction(() => document.getElementById('status').textContent.includes('2'));
@@ -275,6 +276,7 @@ test('два телефона смотрят синхронно', async (t) => {
   await t.test('комната для двоих: третий по ссылке не попадает', async () => {
     const third = await phone('iPhone 13');
     await third.goto(`${app}/?room=e2e`);
+    await third.click('#inviteGuest');
     await third.click('#go');
     await third.waitForSelector('#joinMsg:not([hidden])');
     assert.match(await third.textContent('#joinMsg'), /уже двое/);
@@ -360,6 +362,21 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.match(await guest.textContent('#people'), /mila/);
     await host.context().close();
     await guest.context().close();
+  });
+
+  await t.test('по приглашению: сначала регистрация, потом сразу «Войти в комнату» с именем аккаунта', async () => {
+    const p = await phone('Galaxy S9+');
+    await p.goto(`${app}/?room=e2e-invite`);
+    await p.click('#inviteAuth [data-auth=register]');
+    await p.fill('#aLogin', 'gosha');
+    await p.fill('#aPass', 'long-password');
+    await p.click('#authGo');
+    await p.click('#codeDone');
+    await p.waitForSelector('#go:visible');
+    assert.ok(await p.isHidden('#inviteAuth'));
+    await p.click('#go');
+    await p.waitForSelector('#people .person:has-text("gosha")');
+    await p.context().close();
   });
 
   await t.test('открытая комната: видна в списке, зайти может любой, ушедший — не в сети', async () => {
