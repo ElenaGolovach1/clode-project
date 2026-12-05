@@ -205,6 +205,26 @@
   @keyframes clap { 0% { transform: rotate(0); } 30% { transform: rotate(-18deg) scale(1.15); } 60% { transform: rotate(10deg); } 100% { transform: none; } }
   @keyframes rise { from { opacity: 0; transform: translateY(14px); } }
   @keyframes pop { from { opacity: 0; transform: translateY(8px) scale(.94); } }
+  @media (max-width: 899px) { /* телефон: «Как это работает» под формой, как раньше */
+    #join { display: flex; flex-direction: column; }
+    .hero { display: contents; }
+    #how { order: 1; margin-top: 0; } /* во flex отступы не схлопываются */
+  }
+  @media (min-width: 900px) { /* компьютер: две колонки вместо узкой телефонной */
+    body { max-width: 1120px; padding-inline: 32px; }
+    h1 { font-size: 34px; margin: 20px 0 24px; }
+    h1 img { width: 46px; height: 46px; border-radius: 12px; }
+    #join { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: start; }
+    .hero { position: sticky; top: 24px; }
+    .tagline { margin: 0 0 18px; font-size: 30px; line-height: 1.25; font-weight: 700; color: var(--text); letter-spacing: -.01em; }
+    .side > .card:first-child, .hero > .card:first-of-type { margin-top: 0; }
+    #watch { display: grid; grid-template-columns: minmax(0, 1fr) 400px; grid-template-rows: repeat(5, auto) 1fr; gap: 0 24px; align-items: start; }
+    #watch > .card:last-child { grid-column: 2; grid-row: 1 / 7; position: sticky; top: 16px; margin-top: 0; }
+    #watch > .card:first-child { margin-top: 0; }
+    #watch video { max-height: 78vh; }
+    #chat { max-height: calc(100dvh - 260px); min-height: 300px; }
+    footer { max-width: 560px; margin-inline: auto; }
+  }
   @media (prefers-reduced-motion: reduce) {
     .dots i, .line.flash .msg, .recDot, body::before, h1 span, h1 img, .card, .line.pop, .emo.play, .react.bump, .particle { animation: none !important; }
     #emojis button:active, #menu .emo button:active { transform: none; }
@@ -216,11 +236,23 @@
 <h1><img src="/icon.svg" alt="" width="34" height="34"> <span>HiKi</span></h1>
 
 <section id="join">
+<div class="hero">
   <p class="tagline">Смотрите фильм вместе, даже когда вы далеко. Пауза, перемотка и чат — сразу у обоих.</p>
   <div id="installBox" class="card" hidden>
     <button id="install" type="button" class="ghost" aria-describedby="installHelp"><span aria-hidden="true">📲</span> Установить на телефон</button>
     <p id="installHelp" class="note" role="status" hidden></p>
   </div>
+  <div class="card" id="how">
+    <h2>Как это работает</h2>
+    <ol class="steps">
+      <li><b>Создайте комнату</b> и отправьте ссылку тому, с кем хотите смотреть.</li>
+      <li><b>Выберите фильм:</b> найдите бесплатный, вставьте ссылку на видео или откройте файл с телефона.</li>
+      <li><b>Нажмите ▶</b> — пауза, перемотка и чат работают у обоих одновременно.</li>
+    </ol>
+    <p class="note">Safari на iPhone, Chrome или Samsung Internet на Android. Регистрация не нужна.</p>
+  </div>
+</div>
+<div class="side">
   <div class="card">
     <label for="name" style="margin:0">Ваше имя в чате</label>
     <input id="name" maxlength="24" autocomplete="nickname" placeholder="Например: Аня">
@@ -247,16 +279,8 @@
       <h2>Открытые комнаты сейчас</h2>
       <div id="publicRooms" class="note">Загрузка…</div>
     </div>
-    <div class="card">
-      <h2>Как это работает</h2>
-      <ol class="steps">
-        <li><b>Создайте комнату</b> и отправьте ссылку тому, с кем хотите смотреть.</li>
-        <li><b>Выберите фильм:</b> найдите бесплатный, вставьте ссылку на видео или откройте файл с телефона.</li>
-        <li><b>Нажмите ▶</b> — пауза, перемотка и чат работают у обоих одновременно.</li>
-      </ol>
-      <p class="note">Safari на iPhone, Chrome или Samsung Internet на Android. Регистрация не нужна.</p>
-    </div>
   </div>
+</div>
 </section>
 
 <section id="watch" hidden>
