@@ -231,12 +231,30 @@
     #join { display: flex; flex-direction: column; }
     .hero { display: contents; }
     #how { order: 1; margin-top: 0; } /* во flex отступы не схлопываются */
+    /* разделы стартового экрана: показываем только выбранный во вкладках снизу */
+    body[data-tab=home] [data-pane]:not([data-pane=home]),
+    body[data-tab=rooms] [data-pane]:not([data-pane=rooms]),
+    body[data-tab=me] [data-pane]:not([data-pane=me]) { display: none; }
+    body:not([data-tab=room]) { padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
+    body:not([data-tab=room]) #tabs { display: flex; }
   }
+  #tabs { display: none; position: fixed; z-index: 5; left: 0; right: 0; bottom: 0; padding: 6px max(8px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); background: #120f27f2; border-top: 1px solid var(--line); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+  #tabs button { flex: 1; display: grid; justify-items: center; gap: 4px; padding: 6px 0 4px; background: none; color: #8a86b8; font-size: 12px; font-weight: 500; }
+  #tabs [aria-current] { color: #fff; }
+  #tabs svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  #tabs [aria-current] .f { fill: currentColor; } /* выбранная — залитая, как в приложениях */
+  #tabs [aria-current] .c { fill: #120f27; stroke: #120f27; }
+  #tabs .dot { fill: currentColor; }
+  #tabAva { width: 28px; height: 28px; font-size: 12px; box-shadow: none; }
+  #tabAva svg { color: #8a86b8; } /* человечок, пока не вошли: цвет как у остальных вкладок */
+  #tabs [aria-current] #tabAva svg { color: #fff; }
+  #tabs [aria-current] #tabAva { box-shadow: 0 0 0 2px #120f27, 0 0 0 3.5px #fff; } /* кольцо вокруг аватарки, как в Инстаграме */
   @media (min-width: 900px) { /* компьютер: две колонки вместо узкой телефонной */
     body { max-width: 1120px; padding-inline: 32px; }
     h1 { font-size: 34px; margin: 20px 0 24px; }
     h1 img { width: 46px; height: 46px; border-radius: 12px; }
     #join { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: start; }
+    #joinMsg { grid-column: 1 / -1; margin: 0; }
     .hero { position: sticky; top: 24px; }
     .tagline { margin: 0 0 18px; font-size: 30px; line-height: 1.25; font-weight: 700; color: var(--text); letter-spacing: -.01em; }
     .side > .card:first-child, .hero > .card:first-of-type { margin-top: 0; }
@@ -254,17 +272,18 @@
   }
 </style>
 </head>
-<body>
+<body data-tab="home">
 <h1><img src="/icon.svg" alt="" width="34" height="34"> <span>HiKi</span></h1>
 
 <section id="join">
+<p id="joinMsg" role="alert" tabindex="-1" hidden></p>
 <div class="hero">
-  <p class="tagline">Смотрите фильм вместе, даже когда вы далеко. Пауза, перемотка и чат — сразу у обоих.</p>
-  <div id="installBox" class="card" hidden>
+  <p class="tagline" data-pane="home">Смотрите фильм вместе, даже когда вы далеко. Пауза, перемотка и чат — сразу у обоих.</p>
+  <div id="installBox" class="card" data-pane="home" hidden>
     <button id="install" type="button" class="ghost" aria-describedby="installHelp"><span aria-hidden="true">📲</span> Установить на телефон</button>
     <p id="installHelp" class="note" role="status" hidden></p>
   </div>
-  <div class="card" id="how">
+  <div class="card" id="how" data-pane="home">
     <h2>Как это работает</h2>
     <ol class="steps">
       <li><b>Создайте комнату</b> и отправьте ссылку тому, с кем хотите смотреть.</li>
@@ -275,7 +294,7 @@
   </div>
 </div>
 <div class="side">
-  <div class="card">
+  <div class="card" data-pane="me">
     <div id="meBox" hidden>
       <label id="meAvaBtn" title="Сменить фото"><span id="meAva" class="ava big" aria-hidden="true"></span><input id="avaInput" type="file" accept="image/*" aria-label="Сменить фото профиля"></label>
       <div><b>@<span id="meLogin"></span></b><span class="note" id="meHint">Нажмите на кружок, чтобы поставить фото</span><button type="button" id="codeLink" class="link"></button></div>
@@ -284,26 +303,25 @@
     <label for="name" style="margin:0">Ваше имя в чате</label>
     <input id="name" maxlength="24" autocomplete="nickname" placeholder="Например: Аня">
     <p id="authLinks" class="note" hidden>Хотите аватарку со своим фото? <button type="button" class="link" data-auth="login">Войти</button> или <button type="button" class="link" data-auth="register">зарегистрироваться</button></p>
-    <p id="joinMsg" role="alert" tabindex="-1" hidden></p>
   </div>
 
-  <div id="invited" class="card" hidden>
+  <div id="invited" class="card" data-pane="home" hidden>
     <h2>Вас пригласили посмотреть фильм <span aria-hidden="true">🍿</span></h2>
     <button id="go" style="width:100%">Войти в комнату</button>
   </div>
 
   <div id="create">
-    <div class="card">
+    <div class="card" data-pane="home">
       <h2><span aria-hidden="true">👫</span> Комната для двоих</h2>
       <p class="note">Зайти можно только по вашей ссылке-приглашению, третьего не пустит.</p>
       <button id="newPrivate" style="width:100%">Создать и пригласить</button>
     </div>
-    <div class="card">
+    <div class="card" data-pane="rooms">
       <h2><span aria-hidden="true">🌍</span> Открытая комната</h2>
       <p class="note">Видна всем на этой странице, зайти может любой.</p>
       <div class="row"><input id="title" maxlength="40" placeholder="Название, например: Ужасы в пятницу" aria-label="Название открытой комнаты"><button id="newPublic">Открыть</button></div>
     </div>
-    <div class="card">
+    <div class="card" data-pane="rooms">
       <h2>Открытые комнаты сейчас</h2>
       <div id="publicRooms" class="note">Загрузка…</div>
     </div>
@@ -371,7 +389,7 @@
   </div>
 </section>
 
-<footer>
+<footer data-pane="me">
   <details>
     <summary>Правила и конфиденциальность</summary>
     <p>Аккаунт не обязателен: без него имя хранится только в вашем браузере. Если зарегистрироваться, на сервере хранятся логин, имя, фото и пароль в виде необратимого хэша — чтобы входить с любого устройства. Сообщения, фото и голосовые лежат в памяти сервера, пока комната открыта, и пропадают через 10 минут после того, как все вышли, или при перезапуске сервера. Видео по ссылке загружается с сайта, где оно лежит. Рекламы и сторонних счётчиков нет.</p>
@@ -413,6 +431,22 @@
 <dialog id="viewer" aria-label="Фото"><button type="button" id="viewerClose" aria-label="Закрыть фото">✕</button><img alt="Фото"></dialog>
 <p id="toast" role="alert" hidden></p>
 
+<!-- Нижнее меню — только на телефоне и только на стартовом экране; на компьютере всё видно сразу в две колонки -->
+<nav id="tabs" aria-label="Разделы">
+  <button type="button" data-go="home" aria-current="page">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path class="f" d="M4 10.4 12 4l8 6.4V19a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path class="c" d="M10.4 12.6v4.3l3.7-2.15z"/></svg>
+    <span>Главная</span>
+  </button>
+  <button type="button" data-go="rooms" id="tabRooms">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8.5 3 3.5 3.5L15.5 3"/><rect class="f" x="3" y="6.5" width="18" height="14" rx="3.5"/><rect class="c" x="6" y="9.5" width="9" height="8" rx="1.8"/><circle class="c dot" cx="18" cy="12" r=".6"/><circle class="c dot" cx="18" cy="15" r=".6"/></svg>
+    <span>Комнаты</span>
+  </button>
+  <button type="button" data-go="me">
+    <span id="tabAva" class="ava"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="10" r="3.2"/><path d="M6.3 18.2a6.6 6.6 0 0 1 11.4 0"/></svg></span>
+    <span>Профиль</span>
+  </button>
+</nav>
+
 <script>
 const $ = (id) => document.getElementById(id);
 const v = $('v');
@@ -450,18 +484,25 @@ $('name').value = store.get('name') || '';
 let account = null;
 let accountsOn = false;
 let authMode = 'login';
+const PERSON = $('tabAva').innerHTML; // значок человечка во вкладке «Профиль», пока не вошли
 function showAccount(user) {
   account = user;
   $('meBox').hidden = !user;
   $('delBox').hidden = !user;
   $('authLinks').hidden = Boolean(user) || !accountsOn;
-  if (!user) return;
+  const t = $('tabAva');
+  if (!user) {
+    t.innerHTML = PERSON;
+    t.style.backgroundColor = '';
+    return setPhoto(t, '');
+  }
   $('meLogin').textContent = user.login;
   $('name').value = user.name;
-  const a = $('meAva');
-  a.style.backgroundColor = `hsl(${parseInt(user.id.slice(0, 4), 16) % 360} 55% 30%)`;
-  a.textContent = ([...user.name][0] || '?').toUpperCase();
-  setPhoto(a, user.ava);
+  for (const a of [$('meAva'), t]) { // вкладка «Профиль» — с вашей аватаркой, как в Инстаграме
+    a.style.backgroundColor = `hsl(${parseInt(user.id.slice(0, 4), 16) % 360} 55% 30%)`;
+    a.textContent = ([...user.name][0] || '?').toUpperCase();
+    setPhoto(a, user.ava);
+  }
   $('meHint').textContent = user.ava ? 'Нажмите на фото, чтобы сменить' : 'Нажмите на кружок, чтобы поставить фото';
   $('codeLink').textContent = user.has_code ? 'Новый код восстановления' : '⚠️ Создайте код восстановления пароля';
 }
@@ -589,10 +630,26 @@ $('go').onclick = () => join(params.get('room'));
 $('newPrivate').onclick = () => join(randomCode(16), 'private'); // длинный случайный код: угадать ссылку нельзя
 $('newPublic').onclick = () => join(randomCode(10), 'public', $('title').value.trim());
 
+// Вкладки снизу (телефон): какой раздел стартового экрана показать. В комнате — 'room', меню скрыто.
+function tab(name) {
+  document.body.dataset.tab = name;
+  for (const b of $('tabs').children) {
+    if (b.dataset.go === name) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  }
+}
+$('tabs').onclick = (e) => {
+  const b = e.target.closest('[data-go]');
+  if (!b) return;
+  tab(b.dataset.go);
+  scrollTo(0, 0);
+};
+
 let roomsTimer;
 if (params.get('room')) {
   $('invited').hidden = false;
   $('create').hidden = true;
+  $('tabRooms').hidden = true; // по приглашению создавать комнаты незачем
 } else {
   loadRooms();
   roomsTimer = setInterval(loadRooms, 10000);
@@ -642,6 +699,7 @@ function join(code, mode = '', title = '') {
   $('joinMsg').hidden = true;
   $('join').hidden = true;
   $('watch').hidden = false;
+  tab('room');
   status('Подключение…');
   $('status').focus(); // нажатая кнопка исчезла: фокус (и VoiceOver) — на строку статуса
   // сам переподключается при обрыве; mode и title нужны только при создании комнаты
@@ -692,6 +750,8 @@ function roomFull() {
   $('join').hidden = false;
   $('invited').hidden = true;
   $('create').hidden = false;
+  $('tabRooms').hidden = false;
+  tab('home');
   resetChat();
   showJoinMsg('В этой комнате уже двое. Создайте свою или зайдите в открытую.');
   $('joinMsg').focus();

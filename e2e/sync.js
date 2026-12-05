@@ -44,6 +44,7 @@ test('два телефона смотрят синхронно', async (t) => {
   });
 
   const phone = async (name) => (await browser.newContext(devices[name])).newPage();
+  const tab = (p, name) => p.click(`#tabs [data-go=${name}]`); // нижнее меню телефона
   const galaxy = await phone('Galaxy S9+');
   const iphone = await phone('iPhone 13');
   // Как настоящий iPhone: сам запустить видео не может, пока человек не нажмёт ▶.
@@ -57,7 +58,10 @@ test('два телефона смотрят синхронно', async (t) => {
 
   for (const [p, name] of [[galaxy, 'Аня'], [iphone, 'Боря']]) {
     await p.goto(`${app}/?room=e2e`);
+    assert.ok(await p.isHidden('#tabRooms')); // по приглашению — без вкладки «Комнаты»
+    await tab(p, 'me');
     await p.fill('#name', name);
+    await tab(p, 'home');
     await p.click('#go');
   }
   await iphone.waitForFunction(() => document.getElementById('status').textContent.includes('2'));
@@ -281,6 +285,7 @@ test('два телефона смотрят синхронно', async (t) => {
   await t.test('аккаунт: регистрация, фото-аватарка видна второму, после перезагрузки вход сохраняется', async () => {
     const host = await phone('Galaxy S9+');
     await host.goto(app);
+    await tab(host, 'me');
     await host.click('[data-auth="register"]');
     await host.fill('#aLogin', 'mila');
     await host.fill('#aPass', '123');
@@ -302,6 +307,7 @@ test('два телефона смотрят синхронно', async (t) => {
     // Занятое имя видно сразу, пока печатаешь; забытый пароль меняется по коду.
     const other = await phone('iPhone 13');
     await other.goto(app);
+    await tab(other, 'me');
     await other.click('[data-auth="register"]');
     await other.fill('#aLogin', 'MILA');
     await other.waitForSelector('#loginState:not([hidden])');
@@ -333,17 +339,22 @@ test('два телефона смотрят синхронно', async (t) => {
     });
     await host.setInputFiles('#avaInput', { name: 'me.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
     await host.waitForSelector('#meAva.photo');
+    await host.waitForSelector('#tabAva.photo'); // и во вкладке «Профиль», как в Инстаграме
     const url = await host.evaluate(() => document.getElementById('meAva').style.backgroundImage.slice(5, -2));
     const size = await host.evaluate(async (u) => { const i = new Image(); i.src = u; await i.decode(); return [i.naturalWidth, i.naturalHeight]; }, url);
     assert.deepStrictEqual(size, [256, 256]);
 
     await host.reload();
+    await tab(host, 'me');
     await host.waitForSelector('#meBox:not([hidden])'); // cookie: вход сохранился
+    await tab(host, 'rooms');
     await host.fill('#title', 'Кино с Милой');
     await host.click('#newPublic');
     const guest = await phone('iPhone 13');
     await guest.goto(app);
+    await tab(guest, 'me');
     assert.ok(await guest.isVisible('#authLinks'));
+    await tab(guest, 'rooms');
     await guest.click('#publicRooms .pick:has-text("Кино с Милой")');
     await guest.waitForSelector('#people .ava.photo');
     assert.match(await guest.textContent('#people'), /mila/);
@@ -354,13 +365,17 @@ test('два телефона смотрят синхронно', async (t) => {
   await t.test('открытая комната: видна в списке, зайти может любой, ушедший — не в сети', async () => {
     const host = await phone('Galaxy S9+');
     await host.goto(app);
+    await tab(host, 'me');
     await host.fill('#name', 'Вика');
+    await tab(host, 'rooms');
     await host.fill('#title', 'Ужасы в пятницу');
     await host.click('#newPublic');
     await host.waitForFunction(() => document.getElementById('status').textContent.includes('Ужасы в пятницу'));
     const guest = await phone('iPhone 13');
     await guest.goto(app);
+    await tab(guest, 'me');
     await guest.fill('#name', 'Гена');
+    await tab(guest, 'rooms');
     await guest.click('#publicRooms .pick:has-text("Ужасы в пятницу")');
     await host.waitForFunction(() => document.getElementById('status').textContent.includes('в комнате 2'));
     await guest.fill('#text', 'я тут');
