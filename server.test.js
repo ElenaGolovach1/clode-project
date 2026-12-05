@@ -338,7 +338,20 @@ test('защита: сервер не падает, комнаты живут п
     const r = await fetch(`${base}/upload?room=safe&id=a&kind=${kind}`, { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: 'x' });
     assert.strictEqual(r.status, 415);
   }
-  assert.strictEqual((await fetch(`${base}/favicon.ico`)).status, 404);
+  const missing = await fetch(`${base}/favicon.ico`);
+  assert.strictEqual(missing.status, 404);
+  assert.match(await missing.text(), /Такой страницы нет/); // понятная страница, а не пустой ответ
+  // Иконки, превью ссылки и robots: всё, на что ссылаются страница и manifest, реально отдаётся.
+  const page = await (await fetch(`${base}/`)).text();
+  const manifest = await (await fetch(`${base}/manifest.json`)).json();
+  const linked = [...page.matchAll(/(?:href|src|content)="(?:https:\/\/clode-project\.onrender\.com)?(\/[\w.-]+\.(?:svg|png|jpg|json))"/g)].map((m) => m[1]);
+  for (const f of new Set([...linked, ...manifest.icons.map((i) => i.src), '/robots.txt'])) {
+    const r = await fetch(base + f);
+    assert.strictEqual(r.status, 200, f);
+    assert.ok((await r.arrayBuffer()).byteLength > 0, f);
+  }
+  assert.ok(linked.includes('/og.jpg') && linked.includes('/apple-touch-icon.png'));
+  assert.strictEqual((await fetch(`${base}/og.jpg`)).headers.get('cache-control'), 'public, max-age=604800');
   assert.strictEqual((await fetch(`${base}/`)).headers.get('content-security-policy')?.includes("frame-ancestors 'none'"), true);
 
   // Файл больше 2 МБ отбрасывается сразу по заголовку, не читая тело.

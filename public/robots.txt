@@ -1,0 +1,7 @@
+User-agent: *
+Disallow: /?room=
+Disallow: /events
+Disallow: /video
+Disallow: /media
+Disallow: /search
+Disallow: /movie

@@ -14,10 +14,22 @@ const PAGE_HEADERS = {
   'cache-control': 'no-cache',
 };
 const files = {};
-for (const [url, file, type] of [['/', 'index.html', 'text/html; charset=utf-8'], ['/manifest.json', 'manifest.json', 'application/manifest+json']]) {
+for (const [url, file, type] of [
+  ['/', 'index.html', 'text/html; charset=utf-8'],
+  ['/manifest.json', 'manifest.json', 'application/manifest+json'],
+  ['/robots.txt', 'robots.txt', 'text/plain; charset=utf-8'],
+  ['/icon.svg', 'icon.svg', 'image/svg+xml'],
+  ['/icon-192.png', 'icon-192.png', 'image/png'],
+  ['/icon-512.png', 'icon-512.png', 'image/png'],
+  ['/icon-maskable.png', 'icon-maskable.png', 'image/png'],
+  ['/apple-touch-icon.png', 'apple-touch-icon.png', 'image/png'],
+  ['/og.jpg', 'og.jpg', 'image/jpeg'], // картинка превью ссылки в Telegram и WhatsApp
+]) {
   const body = fs.readFileSync(path.join(__dirname, 'public', file));
-  files[url] = { type, body, gz: zlib.gzipSync(body) };
+  const text = !/^image\/(png|jpeg)/.test(type); // png и jpeg уже сжаты
+  files[url] = { type, body, gz: text && zlib.gzipSync(body), cache: text ? 'no-cache' : 'public, max-age=604800' };
 }
+const NOT_FOUND = fs.readFileSync(path.join(__dirname, 'public', '404.html'));
 const ROOM = /^[a-z0-9-]{1,32}$/;
 // shortcut: комнаты живут в памяти и пропадают, когда все вышли или сервер перезапустился; нужна база, если состояние должно жить дольше.
 const rooms = new Map(); // имя -> { clients: Set<res>, state, msgs: Map<id, сообщение>, lastMsg, mediaBytes, epoch, mode: 'private' | 'public', title }
@@ -352,10 +364,11 @@ function handle(req, res) {
 
   if (req.method === 'GET' && files[u.pathname]) {
     const f = files[u.pathname];
-    const gzip = /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+    const gzip = f.gz && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
     return res.writeHead(200, {
       ...PAGE_HEADERS,
       'content-type': f.type,
+      'cache-control': f.cache,
       vary: 'accept-encoding',
       ...(gzip && { 'content-encoding': 'gzip' }),
     }).end(gzip ? f.gz : f.body);
@@ -384,7 +397,10 @@ function handle(req, res) {
     return replyJson(res, Promise.resolve(list));
   }
 
-  if (!ROOM_ROUTES.has(u.pathname)) return res.writeHead(404).end();
+  if (!ROOM_ROUTES.has(u.pathname)) {
+    if (req.method !== 'GET') return res.writeHead(404).end();
+    return res.writeHead(404, { ...PAGE_HEADERS, 'content-type': 'text/html; charset=utf-8' }).end(NOT_FOUND);
+  }
   const name = u.searchParams.get('room') || '';
   const id = u.searchParams.get('id') || '';
   if (!ROOM.test(name) || !id || id.length > 64) return res.writeHead(400).end();

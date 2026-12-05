@@ -8,7 +8,22 @@
 <meta name="apple-mobile-web-app-title" content="Кино">
 <meta name="theme-color" content="#0c0a1d">
 <link rel="manifest" href="/manifest.json">
-<title>Кино вдвоём</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<title>Кино вдвоём — смотрите фильм вместе</title>
+<meta name="description" content="Смотрите фильм вместе на двух телефонах: пауза, перемотка и чат сразу у обоих. Без регистрации, на iPhone и Android.">
+<!-- Превью ссылки-приглашения в Telegram, WhatsApp, ВКонтакте: картинке нужен полный адрес -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Кино вдвоём">
+<meta property="og:locale" content="ru_RU">
+<meta property="og:title" content="Кино вдвоём — посмотрим фильм вместе?">
+<meta property="og:description" content="Пауза, перемотка и чат сразу у обоих. Откройте ссылку на телефоне — регистрация не нужна.">
+<meta property="og:image" content="https://clode-project.onrender.com/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Кино вдвоём: смотрите фильм вместе, даже когда вы далеко">
+<meta name="twitter:card" content="summary_large_image">
 <style>
   :root {
     --bg: #0c0a1d; --card: #17142e; --field: #221e3d; --line: #2f2a52;
@@ -25,8 +40,9 @@
     background: radial-gradient(120% 480px at 50% -80px, #3b1a78, var(--bg)) no-repeat, var(--bg);
   }
   h1 { font-size: 26px; font-weight: 800; letter-spacing: -.02em; margin: 8px 0 18px; }
-  h1 span + span { background: linear-gradient(90deg, #c084fc, #a78bfa, #f0abfc, #c084fc) 0 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 8s linear infinite; }
-  h1 span:first-child { display: inline-block; animation: clap .9s .2s backwards; }
+  h1 { display: flex; align-items: center; gap: 10px; }
+  h1 span { background: linear-gradient(90deg, #c084fc, #a78bfa, #f0abfc, #c084fc) 0 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 8s linear infinite; }
+  h1 img { border-radius: 9px; animation: clap .9s .2s backwards; }
   h2 { font-size: 17px; font-weight: 700; margin: 0 0 6px; }
   label { display: block; margin-top: 12px; color: var(--muted); font-size: 14px; }
   [hidden] { display: none !important; } /* иначе label { display: block } пересиливает hidden */
@@ -55,6 +71,14 @@
   #qualityBox, #audioBox { flex: 1 1 140px; min-width: 0; }
   .row:has(#qualityBox) { flex-wrap: wrap; }
   .note { color: var(--muted); font-size: 14px; margin: 4px 0 8px; }
+  .tagline { margin: -8px 0 14px; color: var(--muted); font-size: 15px; }
+  .steps { margin: 8px 0; padding-left: 22px; }
+  .steps li { margin: 8px 0; }
+  .steps li::marker { color: var(--accent2); font-weight: 700; }
+  footer { margin: 28px 0 0; text-align: center; color: var(--muted); font-size: 13px; }
+  footer details { text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 0 16px; }
+  footer summary { cursor: pointer; padding: 12px 0; min-height: 20px; font-weight: 600; color: var(--text); }
+  footer details p { margin: 0 0 12px; font-size: 14px; }
   video:not([src]) { display: none; } /* пустой плеер показывает значок «сломанного» видео */
   #name { width: 100%; margin-top: 6px; }
   #joinMsg { color: #fbbf24; }
@@ -152,15 +176,16 @@
   @keyframes rise { from { opacity: 0; transform: translateY(14px); } }
   @keyframes pop { from { opacity: 0; transform: translateY(8px) scale(.94); } }
   @media (prefers-reduced-motion: reduce) {
-    .dots i, .line.flash .msg, .recDot, body::before, h1 span, .card, .line.pop { animation: none !important; }
+    .dots i, .line.flash .msg, .recDot, body::before, h1 span, h1 img, .card, .line.pop { animation: none !important; }
     button { transition: none; }
   }
 </style>
 </head>
 <body>
-<h1><span aria-hidden="true">🎬</span> <span>Кино вдвоём</span></h1>
+<h1><img src="/icon.svg" alt="" width="34" height="34"> <span>Кино вдвоём</span></h1>
 
 <section id="join">
+  <p class="tagline">Смотрите фильм вместе, даже когда вы далеко. Пауза, перемотка и чат — сразу у обоих.</p>
   <div class="card">
     <label for="name" style="margin:0">Ваше имя в чате</label>
     <input id="name" maxlength="24" autocomplete="nickname" placeholder="Например: Аня">
@@ -186,6 +211,15 @@
     <div class="card">
       <h2>Открытые комнаты сейчас</h2>
       <div id="publicRooms" class="note">Загрузка…</div>
+    </div>
+    <div class="card">
+      <h2>Как это работает</h2>
+      <ol class="steps">
+        <li><b>Создайте комнату</b> и отправьте ссылку тому, с кем хотите смотреть.</li>
+        <li><b>Выберите фильм:</b> найдите бесплатный, вставьте ссылку на видео или откройте файл с телефона.</li>
+        <li><b>Нажмите ▶</b> — пауза, перемотка и чат работают у обоих одновременно.</li>
+      </ol>
+      <p class="note">Safari на iPhone, Chrome или Samsung Internet на Android. Регистрация не нужна.</p>
     </div>
   </div>
 </section>
@@ -249,6 +283,15 @@
   </div>
   </div>
 </section>
+
+<footer>
+  <details>
+    <summary>Правила и конфиденциальность</summary>
+    <p>Аккаунтов нет: имя хранится только в вашем браузере. Сообщения, фото и голосовые лежат в памяти сервера, пока комната открыта, и пропадают через 10 минут после того, как все вышли, или при перезапуске сервера. Видео по ссылке загружается с сайта, где оно лежит. Рекламы и сторонних счётчиков нет.</p>
+    <p>Смотрите только то, на что у вас есть права: свои видео, бесплатные фильмы, ссылки, которыми правообладатель разрешил делиться. Не отправляйте в чат незаконное и оскорбительное.</p>
+  </details>
+  <p>Кино вдвоём — смотрите вместе</p>
+</footer>
 
 <dialog id="viewer" aria-label="Фото"><button type="button" id="viewerClose" aria-label="Закрыть фото">✕</button><img alt="Фото"></dialog>
 <p id="toast" role="alert" hidden></p>
