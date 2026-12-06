@@ -63,6 +63,10 @@ const db = T ? {
   purge: async (uid) => { for (let i = memStories.length - 1; i >= 0; i--) if (memStories[i].user_id === uid && memStories[i].at <= since()) memStories.splice(i, 1); },
 };
 
+// Замороженных (3 месяца без захода) не видно: ни в поиске, ни в друзьях, ни в историях; когда человек вернётся, всё на месте.
+const peopleRaw = db.people;
+db.people = (ids) => peopleRaw(ids.filter((id) => !accounts.isFrozen(id)));
+
 const other = (e, uid) => (e.a === uid ? e.b : e.a);
 const state = (uid, e) => (!e ? 'none' : e.status === 'ok' ? 'friends' : e.a === uid ? 'sent' : 'received');
 const card = (u, extra) => ({ id: u.id, name: u.name, nick: u.nick || null, ava: accounts.avatarUrl(u.id, u), ...extra });
@@ -134,7 +138,7 @@ function route(req, res, u) {
     if (!UUID.test(photo[1])) return res.writeHead(404).end();
     return db.story(photo[1]).then(async (s) => {
       // чужую историю отдаём только другу; всем остальным она «не существует»
-      const ok = s && s.at > since() && (s.user_id === uid || (await edgeBetween(uid, s.user_id))?.status === 'ok');
+      const ok = s && s.at > since() && !accounts.isFrozen(s.user_id) && (s.user_id === uid || (await edgeBetween(uid, s.user_id))?.status === 'ok');
       if (!ok) return res.writeHead(404).end();
       res.writeHead(200, { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff' }).end(Buffer.from(s.photo, 'base64'));
     }).catch(oops);

@@ -3,6 +3,7 @@ const assert = require('node:assert');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const server = require('./server');
+const accounts = require('./accounts'); // тот же экземпляр, что внутри сервера (sweep)
 
 // Логины тестов превращаем в номера: один логин (в любом регистре) — всегда один номер.
 const tel = (s) => '+7' + String([...s.toLowerCase()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 1e9, 7)).padStart(9, '0') + '0';
@@ -1070,6 +1071,7 @@ test('друзья в Supabase: таблиц ещё нет — понятное 
   const paths = ['./accounts', './social'].map((p) => require.resolve(p));
   paths.forEach((p) => delete require.cache[p]);
   const social = require('./social');
+  const acc = require('./accounts'); // экземпляр с подставной базой
   paths.forEach((p) => delete require.cache[p]);
   delete process.env.SUPABASE_URL;
   delete process.env.SUPABASE_KEY;
@@ -1089,6 +1091,10 @@ test('друзья в Supabase: таблиц ещё нет — понятное 
   assert.strictEqual(nick.status, 409);
   assert.ok(seen.some((s) => s.startsWith(`PATCH /rest/v1/users?id=eq.${id}`)));
   assert.ok(seen.some((s) => /^GET \/rest\/v1\/friends\?or=\(a\.eq\./.test(s)));
+  // Неактивные: запросы на удаление (180 дней) и заморозку (90 дней); ответ без колонки seen (400) сервер не роняет.
+  await acc.sweep();
+  assert.ok(seen.some((s) => /^GET \/rest\/v1\/users\?seen=lt\..*&limit=50$/.test(s)));
+  assert.ok(seen.some((s) => /^GET \/rest\/v1\/users\?seen=lt\..*&limit=1000$/.test(s)));
   // Чтение историй раз в час подчищает просроченные.
   await fetch(`${base}/api/stories`, { headers: { cookie } });
   await new Promise((ok) => setTimeout(ok, 50));
@@ -1096,4 +1102,50 @@ test('друзья в Supabase: таблиц ещё нет — понятное 
   await fetch(`${base}/api/stories`, { headers: { cookie } });
   await new Promise((ok) => setTimeout(ok, 50));
   assert.strictEqual(seen.filter((s) => /^DELETE \/rest\/v1\/stories\?at=lt\./.test(s)).length, 1); // не чаще раза в час
+});
+
+test('неактивные аккаунты: 90 дней — заморожен, 180 — удалён, заход оживляет сразу', async (t) => {
+  await new Promise((ok) => server.listen(0, ok));
+  const realNow = Date.now;
+  t.after(() => { server.closeAllConnections(); server.close(); Date.now = realNow; });
+  const base = `http://localhost:${server.address().port}`;
+  const DAY = 864e5;
+  const call = (path, body, cookie = '', method = 'POST') => fetch(`${base}${path}`, { method, headers: { 'content-type': 'application/json', cookie, 'cf-connecting-ip': '10.8.8.8' }, body: body && JSON.stringify(body) });
+  const cookieOf = (r) => /^hiki=[^;]*/.exec(r.headers.get('set-cookie'))[0];
+  const reg = async (name) => {
+    const r = await call('/api/register', { tg: await tgVerify(base, tel(name)), password: 'secret-pass', name, nick: `u_${name}` });
+    return { cookie: cookieOf(r), id: (await r.json()).user.id, nick: `u_${name}` };
+  };
+  const logIn = async (u) => { const r = await call('/api/login', { login: u.nick, password: 'secret-pass' }); return r.status === 200 ? cookieOf(r) : null; };
+  const [anna, boris, carl] = [await reg('idle_anna'), await reg('idle_boris'), await reg('idle_carl')];
+  await call('/api/friend', { to: boris.id }, anna.cookie);
+  await call('/api/friend/accept', { from: anna.id }, boris.cookie);
+  const friendsOf = async (cookie) => (await (await call('/api/friends', undefined, cookie, 'GET')).json()).friends.map((x) => x.id);
+  assert.deepStrictEqual(await friendsOf(boris.cookie), [anna.id]);
+
+  // Через 91 день Боря заходит, Аня и Карл — нет: Аня заморожена, её не видно, но дружба и аккаунт целы.
+  Date.now = () => realNow() + 91 * DAY;
+  boris.cookie = await logIn(boris);
+  await accounts.sweep();
+  assert.strictEqual((await call(`/api/find?nick=${anna.nick}`, undefined, boris.cookie, 'GET')).status, 404);
+  assert.deepStrictEqual(await friendsOf(boris.cookie), []);
+  assert.strictEqual((await call('/api/friend', { to: anna.id }, boris.cookie)).status, 404);
+  // Аня вернулась (вход) — снова видна сразу, без ожидания, дружба на месте.
+  anna.cookie = await logIn(anna);
+  assert.ok(anna.cookie);
+  assert.deepStrictEqual(await friendsOf(boris.cookie), [anna.id]);
+  assert.strictEqual((await (await call(`/api/find?nick=${anna.nick}`, undefined, boris.cookie, 'GET')).json()).state, 'friends');
+
+  // Через 185 дней без захода Карла: он удалён совсем (и номер, и ник свободны), а Аня (94 дня) только заморожена.
+  Date.now = () => realNow() + 185 * DAY;
+  boris.cookie = await logIn(boris);
+  await accounts.sweep();
+  assert.strictEqual(accounts.cached(carl.id), null);
+  assert.strictEqual(await logIn(carl), null);
+  assert.strictEqual((await call(`/api/find?nick=${carl.nick}`, undefined, boris.cookie, 'GET')).status, 404);
+  assert.strictEqual((await call('/api/friend', { to: anna.id }, boris.cookie)).status, 404); // заморожена
+  assert.ok(await logIn(anna)); // но входит и оживает
+  assert.deepStrictEqual(await friendsOf(boris.cookie), [anna.id]);
+  const again = await call('/api/register', { tg: await tgVerify(base, tel('idle_carl')), password: 'secret-pass', name: 'Карл', nick: carl.nick });
+  assert.strictEqual(again.status, 200); // можно зарегистрироваться заново с тем же номером и ником
 });

@@ -89,6 +89,9 @@ const db = remote ? {
   },
   avatar: async (id) => (await rest('GET', `?id=eq.${id}&select=avatar`))[0]?.avatar || null,
   remove: (id) => rest('DELETE', `?id=eq.${id}&select=id`),
+  // Колонка seen (когда заходили в последний раз) добавляется руками; без неё эти запросы падают с 400, и ничего не замораживается и не удаляется.
+  touch: (id) => call('PATCH', `?id=eq.${id}&select=id`, { seen: new Date().toISOString() }),
+  stale: (before, limit) => call('GET', `?seen=lt.${encodeURIComponent(new Date(before).toISOString())}&select=id,nick&order=seen.asc&limit=${limit}`),
 } : {
   byLogin: async (login) => {
     const u = [...mem.values()].find((x) => x.login === login);
@@ -101,7 +104,7 @@ const db = remote ? {
   byId: async (id) => (mem.has(id) ? { ...mem.get(id) } : null),
   create: async (u) => {
     if ([...mem.values()].some((x) => x.login === u.login || (u.nick && x.nick === u.nick))) return null;
-    const x = { id: crypto.randomUUID(), avatar_v: 0, avatar: null, recovery: null, nick: null, ...u };
+    const x = { id: crypto.randomUUID(), avatar_v: 0, avatar: null, recovery: null, nick: null, seen: Date.now(), ...u };
     mem.set(x.id, x);
     return { ...x };
   },
@@ -114,6 +117,8 @@ const db = remote ? {
   },
   avatar: async (id) => mem.get(id)?.avatar || null,
   remove: async (id) => mem.delete(id),
+  touch: async (id) => { if (mem.has(id)) mem.get(id).seen = Date.now(); },
+  stale: async (before, limit) => [...mem.values()].filter((x) => x.seen < before).sort((x, y) => x.seen - y.seen).slice(0, limit).map(({ id, nick }) => ({ id, nick })),
 };
 
 // Вход и восстановление: логин человека — его ник. Номер в то же поле принимаем только для старых аккаунтов (до ников, и чтобы они выбрали себе ник).
@@ -245,6 +250,37 @@ async function load(id) {
   if (!u) cache.set(id, null);
   return remember(u);
 }
+
+// Неактивные аккаунты: 90 дней без захода — «заморожен» (скрыт от друзей и поиска, ничего не стирается, заход оживляет сразу),
+// 180 дней — удаляется вместе с отзывами, друзьями и историями (каскад в базе). Заморозка считается из users.seen, отдельно не хранится.
+const FREEZE_DAYS = 90;
+const DELETE_DAYS = 180;
+const frozen = new Set(); // id замороженных; пересобирается в sweep()
+const touched = new Map(); // id -> когда в последний раз писали «заходил»: в базу не чаще раза в сутки
+let touchFailed = false;
+const isFrozen = (id) => frozen.has(id);
+function touch(id) {
+  const now = Date.now();
+  if (!id || (now - (touched.get(id) || 0) < 864e5 && !frozen.has(id))) return;
+  if (touched.size > 20000) touched.clear();
+  touched.set(id, now);
+  frozen.delete(id);
+  db.touch(id).catch((e) => { if (!touchFailed) console.error('не записал заход (нет колонки seen?):', e.message); touchFailed = true; });
+}
+async function sweep() {
+  const now = Date.now();
+  try {
+    for (const u of await db.stale(now - DELETE_DAYS * 864e5, 50)) { // до 50 за раз: если часы сервера уйдут вперёд, пострадает не вся база
+      await db.remove(u.id);
+      cache.set(u.id, null);
+      avatars.delete(u.id);
+      console.log(`удалён неактивный аккаунт ${u.nick || u.id}`);
+    }
+    const cold = await db.stale(now - FREEZE_DAYS * 864e5, 1000);
+    frozen.clear();
+    for (const u of cold) frozen.add(u.id);
+  } catch (e) { console.error('неактивные аккаунты:', e.message); }
+}
 const avatarUrl = (id, u) => (u?.avatar_v ? `/avatar/${id}.jpg?v=${u.avatar_v}` : '');
 
 // Подбор пароля: не больше 10 попыток за 10 минут с одного адреса и на один логин.
@@ -302,7 +338,7 @@ function route(req, res, u) {
 
   const uid = uidFrom(req);
   const p = u.pathname;
-  const done = (user, extra) => json(res, 200, { user: { ...pub(user), ava: avatarUrl(user.id, user) }, ...extra });
+  const done = (user, extra) => touch(user.id) || json(res, 200, { user: { ...pub(user), ava: avatarUrl(user.id, user) }, ...extra });
   const oops = (e) => {
     console.error('аккаунт:', e.message, e.cause?.code || ''); // подробности ошибки базы — только в лог, наружу не отдаём
     if (!res.headersSent) json(res, 502, { error: 'Сервер аккаунтов не отвечает. Попробуйте через минуту.' });
@@ -312,6 +348,7 @@ function route(req, res, u) {
     if (!uid) return json(res, 200, { enabled, user: null });
     load(uid).then((user) => {
       if (!user) setSession(req, res, null);
+      else touch(uid);
       json(res, 200, { enabled, user: user && { ...pub(user), ava: avatarUrl(uid, user) } });
     }, (e) => { console.error('аккаунт:', e.message); json(res, 200, { enabled, user: null, down: true }); });
     return;
@@ -480,4 +517,4 @@ const ping = () => remote && rest('GET', '?select=id&limit=1').catch((e) => cons
 // Смотреть только с аккаунтом — когда аккаунты в настоящей базе. В памяти (локально, тесты) они пропадают при перезапуске, там не требуем.
 // Для отзывов (reviews.js): та же база, лимиты и разбор запросов.
 const table = remote ? (name, method, query, body, prefer) => call(method, query, body, name, prefer) : null;
-module.exports = { startBot, route, uidFrom, cached, load, setNick, byNick: (n) => db.byNick(n), NICK, nickOf, nickError, BAD_NICK, NICK_TAKEN, avatarUrl, enabled, ping, ipOf, tooMany, readRaw, json, fail, table, required: remote };
+module.exports = { startBot, route, sweep, touch, isFrozen, uidFrom, cached, load, setNick, byNick: (n) => db.byNick(n), NICK, nickOf, nickError, BAD_NICK, NICK_TAKEN, avatarUrl, enabled, ping, ipOf, tooMany, readRaw, json, fail, table, required: remote };
