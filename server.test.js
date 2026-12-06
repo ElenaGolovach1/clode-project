@@ -6,6 +6,33 @@ const server = require('./server');
 
 // Логины тестов превращаем в номера: один логин (в любом регистре) — всегда один номер.
 const tel = (s) => '+7' + String([...s.toLowerCase()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 1e9, 7)).padStart(9, '0') + '0';
+// Telegram: бот «настоящий» только для сервера, запросы к api.telegram.org подменены. tgSay — то, что бот ответил людям.
+process.env.TELEGRAM_BOT_TOKEN = '123:TEST';
+process.env.TELEGRAM_WEBHOOK_SECRET = 'test-secret';
+process.env.PUBLIC_URL = 'https://hiki.test';
+const tgSay = [];
+const tgHooks = [];
+const fetch0 = globalThis.fetch;
+globalThis.fetch = (url, opts) => {
+  const m = /^https:\/\/api\.telegram\.org\/bot123:TEST\/(\w+)$/.exec(String(url));
+  if (!m) return fetch0(url, opts);
+  const body = JSON.parse(opts.body);
+  if (m[1] === 'getMe') return Promise.resolve(Response.json({ ok: true, result: { username: 'hiki_test_bot' } }));
+  if (m[1] === 'setWebhook') tgHooks.push(body);
+  if (m[1] === 'sendMessage') tgSay.push(body);
+  return Promise.resolve(Response.json({ ok: true, result: true }));
+};
+// Человек в Telegram: открыл ссылку бота и поделился номером. Возвращает токен, готовый для регистрации.
+let tgUser = 1000;
+async function tgVerify(base, phone, { id = ++tgUser, share = phone } = {}) {
+  const post = (path, body, headers = {}) => fetch0(`${base}/api/${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  const { token } = await (await post('tg/start', {})).json();
+  const hook = (message) => post('tg/hook', { message: { from: { id }, chat: { id }, ...message } }, { 'x-telegram-bot-api-secret-token': 'test-secret' });
+  await hook({ text: `/start ${token}` });
+  await hook({ contact: { phone_number: share.slice(1), user_id: id } });
+  await new Promise((ok) => setTimeout(ok, 20)); // бот отвечает после ответа Telegram'у
+  return token;
+}
 const pid = (id) => crypto.createHash('sha256').update(id).digest('hex').slice(0, 32);
 const guest = (id) => ({ pid: pid(id), name: 'Гость' });
 
@@ -480,38 +507,52 @@ test('анимированные эмодзи Noto через сервер и «
   void a;
 });
 
-test('SMS через Twilio Verify: код уходит на номер, регистрация только с подтверждённым кодом', async (t) => {
+test('Telegram-бот: номер подтверждается только своим контактом, ссылка одноразовая, один номер — один аккаунт', async (t) => {
   await new Promise((ok) => server.listen(0, ok));
-  const realFetch = globalThis.fetch;
-  const env = { TWILIO_ACCOUNT_SID: 'ACtest', TWILIO_AUTH_TOKEN: 'tok', TWILIO_VERIFY_SID: 'VAtest' };
-  Object.assign(process.env, env);
-  const calls = [];
-  globalThis.fetch = (url, opts) => {
-    if (!String(url).startsWith('https://verify.twilio.com/')) return realFetch(url, opts);
-    const form = Object.fromEntries(new URLSearchParams(String(opts.body)));
-    calls.push({ url: String(url), auth: opts.headers.authorization, form });
-    if (String(url).endsWith('/Verifications')) return Promise.resolve(Response.json(form.To === '+70000000000' ? {} : { status: 'pending' }, { status: form.To === '+70000000000' ? 400 : 201 }));
-    return Promise.resolve(Response.json({ status: form.Code === '424242' ? 'approved' : 'pending' }));
-  };
-  t.after(() => {
-    globalThis.fetch = realFetch;
-    for (const k of Object.keys(env)) delete process.env[k];
-    server.closeAllConnections();
-    server.close();
-  });
-  const api = (path, body) => realFetch(`http://localhost:${server.address().port}/api/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://localhost:${server.address().port}`;
+  const post = (path, body, headers = {}) => fetch0(`${base}/api/${path}`, { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '10.5.5.5', ...headers }, body: JSON.stringify(body) });
+  const status = async (token) => (await fetch0(`${base}/api/tg/status?token=${token}`)).json();
 
-  assert.strictEqual((await api('phone', { phone: '+7 999 555 66 77' })).status, 200);
-  assert.strictEqual(calls[0].form.To, '+79995556677');
-  assert.strictEqual(calls[0].form.Channel, 'sms');
-  assert.strictEqual(calls[0].auth, 'Basic ' + Buffer.from('ACtest:tok').toString('base64'));
-  assert.strictEqual((await api('phone', { phone: '+70000000000' })).status, 400); // Twilio: такого номера нет
-  // Тестовый код 000000 здесь не работает: решает только Twilio.
-  assert.strictEqual((await api('register', { phone: '+79995556677', sms: '000000', password: 'long-password' })).status, 400);
-  const ok = await api('register', { phone: '+79995556677', sms: '424242', password: 'long-password', name: 'Тест' });
+  const start = await (await post('tg/start', {})).json();
+  assert.match(start.link, /^https:\/\/t\.me\/hiki_test_bot\?start=[\w-]{20,}$/);
+  assert.deepStrictEqual(tgHooks.at(-1), { url: 'https://hiki.test/api/tg/hook', secret_token: 'test-secret', allowed_updates: ['message'] });
+  assert.deepStrictEqual(await status(start.token), { state: 'wait' });
+  assert.deepStrictEqual(await status('nope'), { state: 'expired' });
+
+  // Без секрета Telegram вебхук не принимает.
+  const fake = await post('tg/hook', { message: { from: { id: 1 }, chat: { id: 1 }, text: `/start ${start.token}` } });
+  assert.strictEqual(fake.status, 403);
+  const hook = (message, id = 7) => post('tg/hook', { message: { from: { id }, chat: { id }, ...message } }, { 'x-telegram-bot-api-secret-token': 'test-secret' });
+  const wait = () => new Promise((ok) => setTimeout(ok, 30));
+
+  tgSay.length = 0;
+  assert.strictEqual((await hook({ text: `/start ${start.token}` })).status, 200);
+  await wait();
+  assert.strictEqual(tgSay[0].reply_markup.keyboard[0][0].request_contact, true); // просит поделиться номером
+  // Чужой контакт (не свой номер) не принимается.
+  await hook({ contact: { phone_number: '79995556677', user_id: 999 } });
+  await wait();
+  assert.deepStrictEqual(await status(start.token), { state: 'wait' });
+  assert.match(tgSay.at(-1).text, /своим номером/);
+  await hook({ contact: { phone_number: '7 999 555-66-77', user_id: 7 } });
+  await wait();
+  assert.deepStrictEqual(await status(start.token), { state: 'ok', phone: '+79995556677', taken: false });
+
+  assert.strictEqual((await post('register', { tg: 'nope', password: 'long-password' })).status, 400); // номер не подтверждён
+  assert.strictEqual((await post('register', { tg: start.token, password: 'short' })).status, 400);
+  const ok = await post('register', { tg: start.token, password: 'long-password', name: 'Тест' });
   assert.strictEqual(ok.status, 200);
   assert.strictEqual((await ok.json()).user.login, '+79995556677');
-  assert.strictEqual((await api('register', { phone: '+7 (999) 555-66-77', sms: '424242', password: 'long-password' })).status, 409);
+  assert.deepStrictEqual(await status(start.token), { state: 'expired' }); // токен одноразовый
+
+  // Тот же номер второй раз: сразу видно, что занят, и аккаунт не создаётся.
+  const again = await tgVerify(base, '+79995556677');
+  assert.deepStrictEqual(await status(again), { state: 'ok', phone: '+79995556677', taken: true });
+  assert.strictEqual((await post('register', { tg: again, password: 'long-password' })).status, 409);
+  // Вход — по номеру в любой записи.
+  assert.strictEqual((await post('login', { login: '8 (999) 555-66-77', password: 'long-password' })).status, 401); // 8… — не международный формат
+  assert.strictEqual((await post('login', { login: '+7 (999) 555-66-77', password: 'long-password' })).status, 200);
 });
 
 test('аккаунты: регистрация, вход, фото в комнате и в чате', async (t) => {
@@ -526,26 +567,21 @@ test('аккаунты: регистрация, вход, фото в комна
   });
   const cookieOf = (r) => /^hiki=[^;]*/.exec(r.headers.get('set-cookie'))[0];
 
-  assert.strictEqual((await api('register', { phone: 'a b', sms: '000000', password: '12345678' })).status, 400);
-  assert.strictEqual((await api('register', { phone: tel('anya'), sms: '000000', password: 'short' })).status, 400);
-  const reg = await api('register', { phone: tel('Anya'), sms: '000000', password: 'secret-pass', name: 'Аня' });
+  assert.strictEqual((await api('register', { tg: 'a b', password: '12345678' })).status, 400);
+  assert.strictEqual((await api('register', { tg: await tgVerify(base, tel('anya')), password: 'short' })).status, 400);
+  const reg = await api('register', { tg: await tgVerify(base, tel('Anya')), password: 'secret-pass', name: 'Аня' });
   assert.strictEqual(reg.status, 200);
   assert.match(reg.headers.get('set-cookie'), /HttpOnly; SameSite=Lax/);
   const me = cookieOf(reg);
   const { user, code } = await reg.json();
   assert.deepStrictEqual({ ...user, id: 'x' }, { id: 'x', login: tel('anya'), name: 'Аня', avatar_v: 0, has_code: true, ava: '' });
   assert.match(code, /^[A-HJ-NP-Z2-9]{4}(-[A-HJ-NP-Z2-9]{4}){3}$/); // код восстановления показывается один раз
-  const taken = await api('register', { phone: tel('anya'), sms: '000000', password: 'other-pass' });
+  const taken = await api('register', { tg: await tgVerify(base, tel('anya')), password: 'other-pass' });
   assert.strictEqual(taken.status, 409);
   assert.strictEqual((await taken.json()).error, 'Этот номер уже зарегистрирован. Войдите.');
-  // Один номер — один аккаунт, как бы номер ни был записан; код из SMS обязателен.
-  const again = await api('register', { phone: tel('anya').replace('+7', '7 (').replace(/(\d{3})(\d{3})(\d{4})$/, '$1) $2-$3'), sms: '000000', password: 'other-pass' });
+  // Один номер — один аккаунт: второй раз тот же номер не зарегистрировать.
+  const again = await api('register', { tg: await tgVerify(base, tel('anya')), password: 'other-pass' });
   assert.strictEqual(again.status, 409);
-  assert.strictEqual((await api('phone', { phone: tel('anya') })).status, 409); // код на занятый номер не шлём
-  assert.strictEqual((await api('phone', { phone: '123' })).status, 400);
-  assert.strictEqual((await api('phone', { phone: '89991234567' }).then((r) => r.status)), 200); // без ключей Twilio — тестовый режим
-  assert.strictEqual((await api('register', { phone: tel('newbie'), sms: '111111', password: 'long-password' })).status, 400); // неверный код
-  assert.strictEqual((await api('register', { phone: 'abc', sms: '000000', password: 'long-password' })).status, 400);
   assert.strictEqual((await api('register', { login: 'letters', password: 'long-password' })).status, 400); // по логину больше не регистрируют
 
   // Забыл пароль: код + новый пароль; код одноразовый, взамен новый.
@@ -668,7 +704,7 @@ test('оценки и отзывы: от 1 до 5, одна запись на ч
   });
   const base = `http://localhost:${server.address().port}`;
   const signUp = async (login, name) => {
-    const r = await fetch(`${base}/api/register`, { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '10.7.7.7' }, body: JSON.stringify({ phone: tel(login), sms: '000000', password: 'long-password', name }) });
+    const r = await fetch(`${base}/api/register`, { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '10.7.7.7' }, body: JSON.stringify({ tg: await tgVerify(base, tel(login)), password: 'long-password', name }) });
     return /^hiki=[^;]*/.exec(r.headers.get('set-cookie'))[0];
   };
   const ann = await signUp('rev_ann', 'Аня');
@@ -807,36 +843,25 @@ test('аккаунты в Supabase: правильные запросы к REST 
   delete process.env.SUPABASE_KEY;
   const app = http.createServer((req, res) => acc.route(req, res, new URL(req.url, 'http://x')));
   await new Promise((ok) => app.listen(0, ok));
-  // В настоящей базе регистрация идёт только с SMS: подменяем Twilio, код 000000 он «подтверждает».
-  const realFetch = globalThis.fetch;
-  Object.assign(process.env, { TWILIO_ACCOUNT_SID: 'ACtest', TWILIO_AUTH_TOKEN: 'tok', TWILIO_VERIFY_SID: 'VAtest' });
-  globalThis.fetch = (url, opts) => (String(url).startsWith('https://verify.twilio.com/')
-    ? Promise.resolve(Response.json({ status: new URLSearchParams(String(opts.body)).get('Code') === '000000' ? 'approved' : 'pending' }))
-    : realFetch(url, opts));
-  t.after(() => {
-    globalThis.fetch = realFetch;
-    for (const k of ['TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_VERIFY_SID']) delete process.env[k];
-    app.close();
-    fake.close();
-  });
+  t.after(() => { app.close(); fake.close(); });
   const base = `http://localhost:${app.address().port}`;
   const api = (p, body, cookie = '') => fetch(`${base}/api/${p}`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body) });
 
   // Колонки ещё нет: регистрация и вход работают, кода не показываем.
-  const old = await api('register', { phone: tel('olga'), sms: '000000', password: 'secret-pass' });
+  const old = await api('register', { tg: await tgVerify(base, tel('olga')), password: 'secret-pass' });
   assert.strictEqual(old.status, 200);
   assert.deepStrictEqual(Object.keys(await old.json()), ['user']);
   assert.strictEqual((await api('login', { login: tel('olga'), password: 'secret-pass' })).status, 200);
   noRecovery = false; // колонку добавили — без перезапуска сервера
   rows.length = 0;
 
-  const reg = await api('register', { phone: tel('boris'), sms: '000000', password: 'secret-pass' });
+  const reg = await api('register', { tg: await tgVerify(base, tel('boris')), password: 'secret-pass' });
   assert.strictEqual(reg.status, 200);
   assert.strictEqual(rows[0].login, 'p' + tel('boris').slice(1));
   assert.match(rows[0].pass, /^s1\$/); // в базе только хэш
   assert.match(rows[0].recovery, /^s1\$/);
   assert.ok((await reg.clone().json()).code);
-  assert.strictEqual((await api('register', { phone: tel('boris'), sms: '000000', password: 'secret-pass' })).status, 409);
+  assert.strictEqual((await api('register', { tg: await tgVerify(base, tel('boris')), password: 'secret-pass' })).status, 409);
   const me = /^hiki=[^;]*/.exec(reg.headers.get('set-cookie'))[0];
   assert.strictEqual((await api('login', { login: tel('boris'), password: 'secret-pass' })).status, 200);
   const up = await fetch(`${base}/api/avatar`, { method: 'POST', headers: { 'content-type': 'image/jpeg', cookie: me }, body: Buffer.from([0xff, 0xd8, 0xff, 0]) });

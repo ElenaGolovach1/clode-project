@@ -1,4 +1,4 @@
-// Аккаунты: номер телефона (с SMS-кодом), пароль, имя в чате и фото. Хранятся в Supabase (Postgres через его REST API, без зависимостей),
+// Аккаунты: номер телефона (подтверждается в Telegram-боте), пароль, имя в чате и фото. Хранятся в Supabase (Postgres через его REST API, без зависимостей),
 // а без SUPABASE_URL/SUPABASE_KEY — в памяти (локальный запуск и тесты).
 const crypto = require('node:crypto');
 const { promisify } = require('node:util');
@@ -14,7 +14,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const LOGIN = /^[a-z0-9_]{3,20}$/;
 // Номер телефона — это и есть логин: 'p' + цифры номера. Уникальность логина в базе даёт «один номер — один аккаунт», таблицу менять не нужно.
 const PHONE = /^\+[1-9]\d{7,14}$/;
-const PHONE_HINT = 'Номер — в международном формате, например +7 999 123-45-67';
 const phoneNorm = (s) => {
   const t = String(s || '').replace(/[\s().-]/g, '');
   const n = /^\d/.test(t) ? '+' + t : t;
@@ -30,36 +29,6 @@ const idOf = (s) => {
 };
 const showLogin = (login) => (/^p\d{8,15}$/.test(login) ? '+' + login.slice(1) : login);
 
-// SMS-код: Twilio Verify сам делает код, шлёт его и считает попытки. Без ключей локально (не на Render с базой) принимается код 000000.
-const twilio = () => {
-  const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: tok, TWILIO_VERIFY_SID: svc } = process.env;
-  return sid && tok && svc ? { sid, tok, svc } : null;
-};
-async function verify(path, form) {
-  const t = twilio();
-  const r = await fetch(`https://verify.twilio.com/v2/Services/${t.svc}/${path}`, {
-    method: 'POST',
-    headers: { authorization: 'Basic ' + Buffer.from(`${t.sid}:${t.tok}`).toString('base64'), 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams(form),
-    signal: AbortSignal.timeout(8000),
-  });
-  return { status: r.status, body: await r.json().catch(() => ({})) };
-}
-const sms = {
-  ready: () => Boolean(twilio()) || !remote,
-  start: async (phone) => {
-    if (!twilio()) return 'ok';
-    const r = await verify('Verifications', { To: phone, Channel: 'sms' });
-    if (r.status === 429) return 'limit';
-    if (r.status === 400) return 'bad'; // Twilio: такого номера не бывает
-    if (r.status >= 300) throw new Error(`twilio ${r.status}: ${r.body.code || ''}`);
-    return 'ok';
-  },
-  check: async (phone, code) => {
-    if (!twilio()) return String(code) === '000000';
-    return (await verify('VerificationCheck', { To: phone, Code: String(code || '').replace(/\D/g, '').slice(0, 10) })).body.status === 'approved';
-  },
-};
 const COLS = 'id,login,name,avatar_v,recovery';
 const AVATAR_MAX = 150 * 1024;
 
@@ -156,6 +125,72 @@ function setSession(req, res, id) {
   res.setHeader('set-cookie', `hiki=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${id ? DAYS * 86400 : 0}${secure}`);
 }
 
+// Подтверждение номера через Telegram-бота: человек открывает ссылку на бота и жмёт «Поделиться номером» — Telegram сам
+// отдаёт его настоящий номер. Без SMS и без платных сервисов. Нужен бот из @BotFather: токен в TELEGRAM_BOT_TOKEN (только на сервере).
+const botToken = () => process.env.TELEGRAM_BOT_TOKEN;
+const HOOK_SECRET = () => process.env.TELEGRAM_WEBHOOK_SECRET || mac('tg-hook');
+async function tgCall(method, body) {
+  const r = await fetch(`https://api.telegram.org/bot${botToken()}/${method}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(8000),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!d.ok) throw new Error(`telegram ${method}: ${d.description || r.status}`);
+  return d.result;
+}
+// Имя бота и адрес вебхука узнаём один раз; не вышло — в следующий раз попробуем снова.
+let botReady;
+function bot() {
+  if (!botToken()) return Promise.reject(new Error('нет TELEGRAM_BOT_TOKEN'));
+  botReady ||= (async () => {
+    const me = await tgCall('getMe', {});
+    const base = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/+$/, '');
+    if (!base) throw new Error('нет адреса сайта: задайте PUBLIC_URL');
+    await tgCall('setWebhook', { url: `${base}/api/tg/hook`, secret_token: HOOK_SECRET(), allowed_updates: ['message'] });
+    return me.username;
+  })().catch((e) => { botReady = null; throw e; });
+  return botReady;
+}
+const startBot = () => botToken() && bot().catch((e) => console.error('бот Telegram:', e.message));
+
+// Ожидающие подтверждения: токен (его знает только открытая страница) -> { until, from, phone, taken }. Живут 10 минут, в памяти.
+const pending = new Map();
+const TG_MINUTES = 10;
+function tgStart() {
+  const now = Date.now();
+  if (pending.size > 5000) for (const [k, t] of pending) if (t.until < now) pending.delete(k);
+  if (pending.size > 8000) pending.clear();
+  const token = crypto.randomBytes(16).toString('base64url');
+  pending.set(token, { until: now + TG_MINUTES * 60e3, from: null, phone: null, taken: false });
+  return token;
+}
+const live = (token) => {
+  const t = pending.get(token);
+  if (t && t.until < Date.now()) pending.delete(token);
+  return pending.get(token) || null;
+};
+// Сообщение от Telegram: /start <токен> или контакт. Номер принимаем только если человек поделился СВОИМ (contact.user_id == его id).
+async function tgUpdate(update) {
+  const m = update?.message;
+  const chat = m?.chat?.id;
+  const from = m?.from?.id;
+  if (!chat || !from) return;
+  const say = (text, markup) => tgCall('sendMessage', { chat_id: chat, text, ...(markup && { reply_markup: markup }) });
+  if (m.contact) {
+    const t = [...pending.entries()].reverse().find(([, x]) => x.from === from && !x.phone && x.until > Date.now())?.[1];
+    if (!t) return say('Откройте ссылку со страницы регистрации заново.');
+    const phone = m.contact.user_id === from && phoneNorm(m.contact.phone_number);
+    if (!phone) return say('Нужно поделиться своим номером кнопкой «Поделиться номером».');
+    t.phone = phone;
+    t.taken = Boolean(await db.byLogin(loginOf(phone)));
+    return say('Номер подтверждён ✓ Вернитесь на сайт HiKi.', { remove_keyboard: true });
+  }
+  const start = /^\/start\s+([\w-]{10,40})$/.exec(String(m.text || '').trim());
+  const t = start && live(start[1]);
+  if (!t) return say('Ссылка устарела. Начните регистрацию на сайте HiKi заново.');
+  t.from = from;
+  return say('Нажмите кнопку ниже, чтобы подтвердить номер телефона.', { keyboard: [[{ text: 'Поделиться номером', request_contact: true }]], resize_keyboard: true, one_time_keyboard: true });
+}
+
 // Комнатам имя и фото нужны сразу, без похода в базу.
 const cache = new Map(); // id -> { name, avatar_v } или null (аккаунт удалён)
 function remember(u) {
@@ -240,6 +275,12 @@ function route(req, res, u) {
     }, (e) => { console.error('аккаунт:', e.message); json(res, 200, { enabled, user: null, down: true }); });
     return;
   }
+  // Страница спрашивает, поделился ли человек номером в боте.
+  if (req.method === 'GET' && p === '/api/tg/status') {
+    if (tooMany(`tgs:${ipOf(req)}`, 400)) return fail(res, 429, 'Слишком много запросов. Подождите 10 минут.');
+    const t = live(u.searchParams.get('token'));
+    return json(res, 200, !t ? { state: 'expired' } : t.phone ? { state: 'ok', phone: t.phone, taken: t.taken } : { state: 'wait' });
+  }
   if (req.method !== 'POST' && req.method !== 'DELETE') return res.writeHead(404).end();
   if (!enabled) return fail(res, 503, 'Регистрация пока выключена');
   // Чужой сайт не пришлёт сюда JSON или image/jpeg без разрешения браузера (CORS), а cookie у нас SameSite=Lax.
@@ -261,6 +302,16 @@ function route(req, res, u) {
   }
 
   if (!type.startsWith('application/json')) return fail(res, 415, 'Нужен JSON');
+  // Вебхук Telegram: подлинность — по секрету в заголовке.
+  if (p === '/api/tg/hook') {
+    const got = String(req.headers['x-telegram-bot-api-secret-token'] || '');
+    const want = HOOK_SECRET();
+    if (!botToken() || got.length !== want.length || !crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want))) return res.writeHead(403).end();
+    return readRaw(req, res, 65536, (raw) => {
+      res.writeHead(200).end(); // Telegram ждёт быстрый ответ, разбираем после
+      try { tgUpdate(JSON.parse(raw.toString('utf8'))).catch((e) => console.error('бот Telegram:', e.message)); } catch { /* не JSON — игнорируем */ }
+    });
+  }
   readRaw(req, res, 4096, (raw) => {
     let b;
     try { b = JSON.parse(raw.toString('utf8') || '{}'); } catch { return fail(res, 400, 'Неверный запрос'); }
@@ -268,36 +319,31 @@ function route(req, res, u) {
     const pass = String(b.password || '');
 
     const badPass = pass.length < 8 || pass.length > 128;
-    // Шаг 1 регистрации: отправить SMS-код на номер (если номер уже занят — сразу говорим об этом).
-    if (p === '/api/phone') {
-      const phone = phoneNorm(b.phone);
-      if (!phone) return fail(res, 400, PHONE_HINT);
-      if (!sms.ready()) return fail(res, 503, 'Регистрация по SMS пока не настроена');
-      if (tooMany(`sms:${ipOf(req)}`, 10) || tooMany(`smsn:${phone}`, 3)) return fail(res, 429, 'Слишком много кодов. Подождите 10 минут.');
-      return db.byLogin(loginOf(phone))
-        .then(async (user) => {
-          if (user) return fail(res, 409, TAKEN);
-          const r = await sms.start(phone);
-          if (r === 'bad') return fail(res, 400, PHONE_HINT);
-          if (r === 'limit') return fail(res, 429, 'Слишком много кодов. Подождите 10 минут.');
-          json(res, 200, { sent: true });
+    // Шаг 1 регистрации: ссылка на бота. Токен из ссылки страница потом обменивает на подтверждённый номер.
+    if (p === '/api/tg/start') {
+      if (tooMany(`tg:${ipOf(req)}`, 60)) return fail(res, 429, 'Слишком много попыток. Подождите 10 минут.');
+      return bot()
+        .then((name) => {
+          const token = tgStart();
+          json(res, 200, { token, link: `https://t.me/${name}?start=${token}`, minutes: TG_MINUTES });
         })
-        .catch(oops);
+        .catch((e) => {
+          console.error('бот Telegram:', e.message);
+          fail(res, 503, 'Регистрация через Telegram пока не настроена');
+        });
     }
-    // Шаг 2: код из SMS + пароль. Номер уникален, второй аккаунт на него не создать.
+    // Шаг 2: токен с подтверждённым номером + пароль. Номер уникален, второй аккаунт на него не создать.
     if (p === '/api/register') {
-      const phone = phoneNorm(b.phone);
-      if (!phone) return fail(res, 400, PHONE_HINT);
+      const t = live(b.tg);
+      if (!t?.phone) return fail(res, 400, 'Номер ещё не подтверждён в Telegram');
       if (badPass) return fail(res, 400, 'Пароль — от 8 до 128 символов');
-      if (!sms.ready()) return fail(res, 503, 'Регистрация по SMS пока не настроена');
-      if (tooMany(`reg:${ipOf(req)}`) || tooMany(`regn:${phone}`)) return fail(res, 429, 'Слишком много попыток. Подождите 10 минут.');
+      if (tooMany(`reg:${ipOf(req)}`)) return fail(res, 429, 'Слишком много попыток. Подождите 10 минут.');
+      pending.delete(b.tg); // токен одноразовый
       const code = newCode();
-      return sms.check(phone, b.sms)
-        .then((ok) => (ok ? Promise.all([hashPass(pass), hashCode(code)]) : null))
-        .then((hashes) => hashes && db.create({ login: loginOf(phone), pass: hashes[0], recovery: hashes[1], name: cleanName(b.name) || 'Гость' }).then((user) => user || 'taken'))
+      return Promise.all([hashPass(pass), hashCode(code)])
+        .then(([hash, recovery]) => db.create({ login: loginOf(t.phone), pass: hash, recovery, name: cleanName(b.name) || 'Гость' }))
         .then((user) => {
-          if (!user) return fail(res, 400, 'Неверный или просроченный код из SMS');
-          if (user === 'taken') return fail(res, 409, TAKEN);
+          if (!user) return fail(res, 409, TAKEN);
           setSession(req, res, user.id);
           done(remember(user), user.recovery ? { code } : {}); // код показываем один раз (и только если он сохранился)
         }, oops);
@@ -373,4 +419,4 @@ const ping = () => remote && rest('GET', '?select=id&limit=1').catch((e) => cons
 // Смотреть только с аккаунтом — когда аккаунты в настоящей базе. В памяти (локально, тесты) они пропадают при перезапуске, там не требуем.
 // Для отзывов (reviews.js): та же база, лимиты и разбор запросов.
 const table = remote ? (name, method, query, body, prefer) => call(method, query, body, name, prefer) : null;
-module.exports = { route, uidFrom, cached, load, avatarUrl, enabled, ping, ipOf, tooMany, readRaw, json, fail, table, required: remote };
+module.exports = { startBot, route, uidFrom, cached, load, avatarUrl, enabled, ping, ipOf, tooMany, readRaw, json, fail, table, required: remote };

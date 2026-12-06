@@ -36,34 +36,52 @@ test('два телефона смотрят синхронно', async (t) => {
   // Название фильма сервер берёт у archive.org — подменяем только этот запрос сервера, с самого начала:
   // иначе настоящий ответ «такого нет» запомнится раньше подмены.
   const realFetch = globalThis.fetch;
-  globalThis.fetch = (url, opts) => (/archive\.org\/metadata\/film-1\/metadata\/title$/.test(String(url))
-    ? Promise.resolve(Response.json({ result: 'Nosferatu' })) : realFetch(url, opts));
+  Object.assign(process.env, { TELEGRAM_BOT_TOKEN: '123:TEST', TELEGRAM_WEBHOOK_SECRET: 'test-secret', PUBLIC_URL: 'https://hiki.test' });
+  globalThis.fetch = (url, opts) => {
+    if (/^https:\/\/api\.telegram\.org\/bot123:TEST\//.test(String(url))) { // «Telegram»: бот на месте, сообщения людям никуда не уходят
+      return Promise.resolve(Response.json({ ok: true, result: String(url).endsWith('/getMe') ? { username: 'hiki_test_bot' } : true }));
+    }
+    return /archive\.org\/metadata\/film-1\/metadata\/title$/.test(String(url))
+      ? Promise.resolve(Response.json({ result: 'Nosferatu' })) : realFetch(url, opts);
+  };
   const media = await listen(videoServer);
   // Ненастоящий микрофон: для проверки голосовых.
   const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
   t.after(async () => {
     globalThis.fetch = realFetch;
+    for (const k of ['TELEGRAM_BOT_TOKEN', 'TELEGRAM_WEBHOOK_SECRET', 'PUBLIC_URL']) delete process.env[k];
     await browser.close();
     server.closeAllConnections();
     server.close();
     videoServer.close();
   });
 
-  const phone = async (name) => (await browser.newContext(devices[name])).newPage();
+  let ipN = 0;
+  const phone = async (name) => {
+    const page = await (await browser.newContext(devices[name])).newPage();
+    // Лимиты считаются на адрес: у каждого «телефона» теста свой адрес, как у разных людей.
+    await page.route('**/api/tg/start', (r) => r.continue({ headers: { ...r.request().headers(), 'cf-connecting-ip': `10.9.${++ipN >> 8}.${ipN & 255}` } }));
+    return page;
+  };
+  // Человек в Telegram: открыл ссылку бота со страницы, нажал «Старт» и «Поделиться номером».
+  let tgUser = 0;
+  const tgShare = async (p, phoneNumber) => {
+    await p.waitForSelector('#tgLink[aria-disabled=false]');
+    const token = new URL(await p.getAttribute('#tgLink', 'href')).searchParams.get('start');
+    const id = ++tgUser;
+    const hook = (message) => realFetch(`${app}/api/tg/hook`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': 'test-secret' }, body: JSON.stringify({ message: { from: { id }, chat: { id }, ...message } }) });
+    await hook({ text: `/start ${token}` });
+    await hook({ contact: { phone_number: phoneNumber.slice(1), user_id: id } });
+  };
   const tab = (p, name) => p.click(`#tabs [data-go=${name}]`); // нижнее меню телефона
   // Смотреть можно только с аккаунтом. Окно регистрации могло уже открыться само (нажали кнопку комнаты без входа).
   // Логины тестов превращаем в номера телефонов: один и тот же логин (в любом регистре) — всегда один номер.
-  let ipN = 0;
   const tel = (s) => '+7' + String([...s.toLowerCase()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 1e9, 7)).padStart(9, '0') + '0';
   const signUp = async (p, login, name = login) => {
     await p.evaluate((n) => { document.getElementById('name').value = n; }, name);
     if (!(await p.isVisible('#auth'))) await p.click('[data-auth=register]:visible');
-    await p.fill('#aLogin', tel(login));
-    // Лимит SMS — на адрес; у каждого «телефона» теста свой адрес, как у разных людей.
-    await p.route('**/api/phone', (r) => r.continue({ headers: { ...r.request().headers(), 'cf-connecting-ip': `10.9.${++ipN >> 8}.${ipN & 255}` } }));
-    await p.click('#smsSend');
-    await p.waitForSelector('#loginState.ok');
-    await p.fill('#aSms', '000000'); // без ключей Twilio сервер принимает этот код
+    await tgShare(p, tel(login));
+    await p.waitForSelector('#tgState.ok');
     await p.fill('#aPass', 'long-password');
     await p.click('#authGo');
     await p.click('#codeDone');
@@ -319,19 +337,15 @@ test('два телефона смотрят синхронно', async (t) => {
     await tab(host, 'me');
     await host.click('[data-auth="register"]');
     await host.evaluate(() => { document.getElementById('name').value = 'mila'; });
-    await host.fill('#aLogin', '+7 (999) 111-22-33');
-    await host.fill('#aSms', '000000');
+    await host.fill('#aPass', 'long-password');
+    await host.click('#authGo'); // номер ещё не подтверждён в Telegram
+    await host.waitForFunction(() => /не подтверждён/.test(document.getElementById('authMsg').textContent));
+    await tgShare(host, '+7 (999) 111-22-33'.replace(/[^\d+]/g, ''));
+    await host.waitForFunction(() => /\+79991112233 подтверждён/.test(document.getElementById('tgState').textContent));
     await host.fill('#aPass', '123');
     await host.click('#authGo');
-    await host.waitForSelector('#authMsg:not([hidden])');
-    assert.match(await host.textContent('#authMsg'), /от 8/);
+    await host.waitForFunction(() => /от 8/.test(document.getElementById('authMsg').textContent));
     await host.fill('#aPass', 'long-password');
-    await host.fill('#aSms', '111111'); // неверный код из SMS
-    await host.click('#authGo');
-    await host.waitForFunction(() => /код из SMS/.test(document.getElementById('authMsg').textContent));
-    await host.click('#smsSend');
-    await host.waitForSelector('#loginState.ok');
-    await host.fill('#aSms', '000000');
     await host.click('#authGo');
     await host.waitForSelector('#codeView:not([hidden])'); // код восстановления показывается один раз
     const code = await host.textContent('#codeOut');
@@ -343,14 +357,13 @@ test('два телефона смотрят синхронно', async (t) => {
     await host.waitForSelector('#meBox:not([hidden])');
     assert.strictEqual(await host.inputValue('#name'), 'mila');
 
-    // На один номер один аккаунт: занятый номер видно сразу при отправке кода; забытый пароль меняется по коду.
+    // На один номер один аккаунт: занятый номер видно сразу, как только поделились им в Telegram; забытый пароль меняется по коду.
     const other = await phone('iPhone 13');
     await other.goto(app);
     await tab(other, 'me');
     await other.click('[data-auth="register"]');
-    await other.fill('#aLogin', '79991112233'); // тот же номер, записанный иначе
-    await other.click('#smsSend');
-    await other.waitForFunction(() => /уже зарегистрирован/.test(document.getElementById('loginState').textContent));
+    await tgShare(other, '+79991112233'); // тот же номер
+    await other.waitForFunction(() => /уже зарегистрирован/.test(document.getElementById('tgState').textContent));
     await other.click('#authSwitch');
     await other.click('#authForgot');
     await other.fill('#aLogin', '+7 999 111 22 33');
@@ -405,10 +418,8 @@ test('два телефона смотрят синхронно', async (t) => {
     await p.goto(`${app}/?room=e2e-invite`);
     await p.click('#inviteAuth [data-auth=register]');
     await p.evaluate(() => { document.getElementById('name').value = 'gosha'; });
-    await p.fill('#aLogin', tel('gosha'));
-    await p.click('#smsSend');
-    await p.waitForSelector('#loginState.ok');
-    await p.fill('#aSms', '000000');
+    await tgShare(p, tel('gosha'));
+    await p.waitForSelector('#tgState.ok');
     await p.fill('#aPass', 'long-password');
     await p.click('#authGo');
     await p.click('#codeDone');

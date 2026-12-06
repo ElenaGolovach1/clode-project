@@ -133,6 +133,10 @@
   #auth input { width: 100%; margin-top: 6px; }
   #authGo { width: 100%; margin-top: 16px; }
   #authSwitch, #authForgot { display: block; margin: 14px auto 0; }
+  #tgLink { display: block; box-sizing: border-box; text-align: center; text-decoration: none; padding: 12px 14px; border-radius: 14px; color: #fff; font-weight: 600; background: linear-gradient(135deg, var(--fill1), var(--fill2)); }
+  #tgLink[aria-disabled=true] { opacity: .5; pointer-events: none; }
+  #tgState { margin: 8px 0 0; }
+  #tgState.ok { color: var(--ok); }
   #loginState { margin: 6px 0 0; color: #fca5a5; }
   #loginState.ok { color: var(--ok); }
   #codeOut { margin: 14px 0; padding: 14px; border-radius: 14px; background: var(--field); text-align: center; font: 700 22px/1.3 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .06em; user-select: all; overflow-wrap: anywhere; }
@@ -566,10 +570,9 @@
       <input id="aLogin" type="tel" inputmode="tel" maxlength="24" placeholder="+7 999 123-45-67" autocomplete="tel" autocapitalize="off" autocorrect="off" spellcheck="false" required aria-describedby="loginState">
       <p id="loginState" class="note" role="status" hidden></p>
     </div>
-    <div id="smsBox" hidden>
-      <button type="button" id="smsSend" class="ghost">Получить код по SMS</button>
-      <label for="aSms">Код из SMS</label>
-      <input id="aSms" inputmode="numeric" maxlength="10" autocomplete="one-time-code" autocorrect="off" spellcheck="false">
+    <div id="tgBox" hidden>
+      <a id="tgLink" role="button" target="_blank" rel="noopener" aria-disabled="true">Подтвердить номер в Telegram</a>
+      <p id="tgState" class="note" role="status">Откроется Telegram: нажмите «Старт» и «Поделиться номером», потом вернитесь сюда.</p>
     </div>
     <div id="codeBox" hidden>
       <label for="aCode">Код восстановления</label>
@@ -577,7 +580,7 @@
     </div>
     <label for="aPass" id="aPassLabel">Пароль</label>
     <input id="aPass" type="password" maxlength="128" autocomplete="current-password" required>
-    <p id="authRules" class="note" hidden>Номер — в международном формате, например +7 999 123-45-67. Пароль — от 8 символов. На один номер — один аккаунт.</p>
+    <p id="authRules" class="note" hidden>Номер подтверждается в Telegram. Пароль — от 8 символов. На один номер — один аккаунт.</p>
     <p id="authMsg" role="alert" hidden></p>
     <button id="authGo">Войти</button>
     <button type="button" id="authForgot" class="link">Забыли пароль?</button>
@@ -741,10 +744,11 @@ function openAuth(mode) {
   $('aPassLabel').textContent = m.pass;
   $('aPass').autocomplete = m.ac;
   $('aPass').value = '';
-  $('loginBox').hidden = mode === 'code';
   $('codeBox').hidden = mode !== 'reset';
-  $('smsBox').hidden = mode !== 'register';
-  $('aSms').value = '';
+  $('tgBox').hidden = mode !== 'register';
+  $('loginBox').hidden = mode === 'code' || mode === 'register';
+  tgStop();
+  if (mode === 'register') tgPrepare();
   $('authRules').hidden = mode !== 'register' && mode !== 'reset';
   $('authForgot').hidden = mode !== 'login';
   $('authSwitch').hidden = !m.other;
@@ -752,7 +756,7 @@ function openAuth(mode) {
   $('loginState').hidden = true;
   $('authMsg').hidden = true;
   if (!$('auth').open) $('auth').showModal();
-  (mode === 'code' ? $('aPass') : $('aLogin')).focus();
+  (mode === 'code' || mode === 'register' ? $('aPass') : $('aLogin')).focus();
 }
 document.querySelectorAll('[data-auth]').forEach((b) => { b.onclick = () => openAuth(b.dataset.auth); });
 $('authSwitch').onclick = () => openAuth(authMode === 'login' ? 'register' : 'login');
@@ -765,33 +769,61 @@ $('codeDone').onclick = () => $('auth').close();
 $('codeCopy').onclick = () => navigator.clipboard.writeText($('codeOut').textContent)
   .then(() => { $('codeCopy').textContent = 'Скопировано ✓'; }, () => toast('Не удалось скопировать — запишите код или сделайте скриншот'));
 
-// Шаг 1 регистрации: SMS с кодом на номер. Занятый номер сервер отклоняет сразу.
-$('smsSend').onclick = async () => {
-  $('smsSend').disabled = true;
-  $('loginState').hidden = false;
+// Регистрация: ссылка на бота готовится заранее (один тап без блокировщика окон), пока человек не поделится номером — спрашиваем сервер.
+let tgToken = null, tgPoll = null;
+function tgStop() { clearInterval(tgPoll); tgPoll = null; }
+function tgSay(text, ok) {
+  $('tgState').textContent = text;
+  $('tgState').classList.toggle('ok', Boolean(ok));
+}
+async function tgPrepare() {
+  tgToken = null;
+  $('tgLink').setAttribute('aria-disabled', 'true');
+  $('tgLink').removeAttribute('href');
+  tgSay('Готовим ссылку…');
   try {
-    await authApi('phone', { phone: $('aLogin').value });
-    $('loginState').textContent = 'Код отправлен. Введите его ниже.';
-    $('loginState').classList.add('ok');
-    $('aSms').focus();
+    const d = await authApi('tg/start', {});
+    if (authMode !== 'register') return;
+    tgToken = d.token;
+    $('tgLink').href = d.link;
+    $('tgLink').setAttribute('aria-disabled', 'false');
+    tgSay('Откроется Telegram: нажмите «Старт» и «Поделиться номером», потом вернитесь сюда.');
+    tgPoll = setInterval(tgCheck, 2000);
   } catch (err) {
-    $('loginState').textContent = err.message;
-    $('loginState').classList.remove('ok');
-  } finally {
-    $('smsSend').disabled = false;
+    tgSay(err.message);
   }
-};
+}
+async function tgCheck() {
+  const token = tgToken;
+  if (!token || authMode !== 'register') return tgStop();
+  try {
+    const d = await (await fetch('/api/tg/status?token=' + encodeURIComponent(token))).json();
+    if (token !== tgToken) return;
+    if (d.state === 'expired') { tgStop(); return tgPrepare(); }
+    if (d.state !== 'ok') return;
+    tgStop();
+    if (d.taken) {
+      tgToken = null;
+      $('tgLink').setAttribute('aria-disabled', 'true');
+      return tgSay('Этот номер уже зарегистрирован. Нажмите «Уже есть аккаунт? Войти».');
+    }
+    $('tgLink').setAttribute('aria-disabled', 'true');
+    tgSay(`Номер ${d.phone} подтверждён ✓ Придумайте пароль.`, true);
+    $('aPass').focus();
+  } catch { /* нет связи — спросим снова через 2 секунды */ }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && tgPoll) tgCheck(); });
+$('auth').addEventListener('close', tgStop);
 
 $('authForm').onsubmit = async (e) => {
   e.preventDefault();
   $('authGo').disabled = true;
   try {
     const body = authMode === 'code' ? { password: $('aPass').value }
-      : { login: $('aLogin').value, phone: $('aLogin').value, sms: $('aSms').value, password: $('aPass').value, code: $('aCode').value, name: $('name').value.trim() };
+      : { login: $('aLogin').value, tg: tgToken, password: $('aPass').value, code: $('aCode').value, name: $('name').value.trim() };
     const { user, code } = await authApi(authMode, body);
     $('aPass').value = '';
     $('aCode').value = '';
-    $('aSms').value = '';
     showAccount(user);
     store.set('name', user.name);
     if (!code) return $('auth').close();

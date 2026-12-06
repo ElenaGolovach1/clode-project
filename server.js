@@ -757,6 +757,7 @@ if (require.main === module) {
   const self = process.env.RENDER_EXTERNAL_URL;
   if (self) setInterval(() => fetch(`${self}/robots.txt`).catch((e) => console.error('не разбудил себя:', e.message)), 10 * 60 * 1000);
   setInterval(accounts.ping, 24 * 3600 * 1000).unref();
+  accounts.startBot(); // вебхук Telegram-бота для подтверждения номера
 }
 
 module.exports = server;
