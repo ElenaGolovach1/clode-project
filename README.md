@@ -74,10 +74,15 @@ alter table public.friends enable row level security;
 alter table public.stories enable row level security;
 
 -- API Supabase держит схему в кэше: сообщаем ему о новых таблицах
+-- права серверной роли: в новых проектах Supabase таблицы, созданные через SQL, их сами не получают
+grant usage on schema public to service_role;
+grant select, insert, update, delete on public.friends, public.stories to service_role;
+grant select, insert, update, delete on public.users to service_role;
+
 notify pgrst, 'reload schema';
 ```
 
-Если RLS включён, а в `SUPABASE_KEY` лежит публичный ключ (anon / publishable), запись в новые таблицы не пройдёт (ошибка с кодом 42501): нужен именно секретный `sb_secret_…`. Ошибка с кодом PGRST205 значит, что API Supabase ещё не обновил схему: выполните `notify pgrst, 'reload schema';`.
+Ошибка с кодом 42501 («нет прав») значит одно из двух: у роли `service_role` нет прав на таблицы (помогают строки `grant` выше) или в `SUPABASE_KEY` лежит публичный ключ вместо секретного `sb_secret_…`. Ошибка с кодом PGRST205 значит, что API Supabase ещё не обновил схему: выполните `notify pgrst, 'reload schema';`.
 
 Если Supabase предложит «Запустите и включите RLS», выбирайте его. То же стоит включить и на старых таблицах (там пароли и отзывы), если ещё не включено: `alter table public.users enable row level security;`, затем `reviews` и `replies`. Сайт от этого не пострадает, пока в `SUPABASE_KEY` секретный ключ `sb_secret_…`, а не публичный.
 
