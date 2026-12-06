@@ -60,7 +60,7 @@ test('два телефона смотрят синхронно', async (t) => {
   const phone = async (name) => {
     const page = await (await browser.newContext(devices[name] || { viewport: { width: 1280, height: 800 } })).newPage(); // не телефон — компьютер
     // Лимиты считаются на адрес: у каждого «телефона» теста свой адрес, как у разных людей.
-    await page.route('**/api/{tg/start,login}', (r) => r.continue({ headers: { ...r.request().headers(), 'cf-connecting-ip': `10.9.${++ipN >> 8}.${ipN & 255}` } }));
+    await page.route('**/api/{tg/start,login,register}', (r) => r.continue({ headers: { ...r.request().headers(), 'cf-connecting-ip': `10.9.${++ipN >> 8}.${ipN & 255}` } }));
     return page;
   };
   // Человек в Telegram: открыл ссылку бота со страницы, нажал «Старт» и «Поделиться номером».
@@ -78,11 +78,12 @@ test('два телефона смотрят синхронно', async (t) => {
   // Смотреть можно только с аккаунтом. Окно регистрации могло уже открыться само (нажали кнопку комнаты без входа).
   // Логины тестов превращаем в номера телефонов: один и тот же логин (в любом регистре) — всегда один номер.
   const tel = (s) => '+7' + String([...s.toLowerCase()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 1e9, 7)).padStart(9, '0') + '0';
-  const signUp = async (p, login, name = login) => {
+  const signUp = async (p, login, name = login, nick = `n_${login}`) => {
     await p.evaluate((n) => { document.getElementById('name').value = n; }, name);
     if (!(await p.isVisible('#auth'))) await p.locator('[data-auth=register]:visible, [data-open=register]').first().click();
     await tgShare(p, tel(login));
     await p.waitForSelector('#tgState.ok');
+    await p.fill('#aNick', nick);
     await p.fill('#aPass', 'long-password');
     await p.click('#authGo');
     await p.click('#codeDone');
@@ -341,6 +342,7 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.ok(await host.isHidden('#tabs'));
     await host.click('[data-open=register]');
     await host.evaluate(() => { document.getElementById('name').value = 'mila'; });
+    await host.fill('#aNick', 'mila_m');
     await host.fill('#aPass', 'long-password');
     await host.click('#authGo'); // номер ещё не подтверждён в Telegram
     await host.waitForFunction(() => /не подтверждён/.test(document.getElementById('authMsg').textContent));
@@ -420,6 +422,52 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.match(await guest.textContent('#people'), /mila/);
     await host.context().close();
     await guest.context().close();
+  });
+
+  await t.test('ник: при регистрации обязателен и уникален; старому аккаунту без ника предлагают выбрать', async () => {
+    const p = await phone('Galaxy S9+');
+    await p.goto(app);
+    await signUp(p, 'nk_one', 'Нина', 'nina_k');
+
+    // Другой человек: без ника и с чужим ником (регистр не важен) — понятные ошибки, а номер заново подтверждать не надо.
+    const q = await phone('Galaxy S9+');
+    await q.goto(app);
+    await q.evaluate(() => { document.getElementById('name').value = 'Нил'; });
+    await q.locator('[data-auth=register]:visible, [data-open=register]').first().click();
+    await tgShare(q, tel('nk_two'));
+    await q.waitForSelector('#tgState.ok');
+    await q.fill('#aPass', 'long-password');
+    const msg = (page, id) => page.waitForFunction((i) => { const e = document.getElementById(i); return !e.hidden && e.textContent; }, id).then((h) => h.jsonValue());
+    await q.click('#authGo');
+    assert.match(await msg(q, 'authMsg'), /ник/i);
+    await q.fill('#aNick', 'NINA_K');
+    await q.click('#authGo');
+    await q.waitForFunction(() => /занят/.test(document.getElementById('authMsg').textContent));
+    assert.strictEqual(await q.getAttribute('#aNick', 'aria-invalid'), 'true');
+    await q.fill('#aNick', 'nil_k');
+    await q.click('#authGo');
+    await q.click('#codeDone');
+
+    // Старый аккаунт без ника (подменяем ответ /api/me): окно не закрывается, пока ник не выбран.
+    await q.route('**/api/me', async (route) => {
+      const r = await route.fetch();
+      const d = await r.json();
+      if (d.user) d.user.nick = null;
+      await route.fulfill({ response: r, json: d });
+    });
+    await q.reload();
+    await q.waitForSelector('#nickGate[open]');
+    await q.keyboard.press('Escape');
+    await q.keyboard.press('Escape');
+    await q.waitForSelector('#nickGate[open]');
+    await q.fill('#gNick', 'nina_k');
+    await q.click('#gGo');
+    assert.match(await msg(q, 'gMsg'), /занят/);
+    await q.fill('#gNick', 'nil_k2');
+    await q.click('#gGo');
+    await q.waitForSelector('#nickGate:not([open])', { state: 'attached' });
+    await tab(q, 'me');
+    await q.waitForFunction(() => document.getElementById('nick').value === 'nil_k2');
   });
 
   await t.test('компьютер: вкладки сверху; новый код, выход и удаление аккаунта только с паролем', async () => {
@@ -556,6 +604,7 @@ test('два телефона смотрят синхронно', async (t) => {
     await p.evaluate(() => { document.getElementById('name').value = 'gosha'; });
     await tgShare(p, tel('gosha'));
     await p.waitForSelector('#tgState.ok');
+    await p.fill('#aNick', 'gosha_g');
     await p.fill('#aPass', 'long-password');
     await p.click('#authGo');
     await p.click('#codeDone');

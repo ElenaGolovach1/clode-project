@@ -30,7 +30,12 @@ const idOf = (s) => {
 };
 const showLogin = (login) => (/^p\d{8,15}$/.test(login) ? '+' + login.slice(1) : login);
 
-const COLS = 'id,login,name,avatar_v,recovery';
+const COLS = 'id,login,name,avatar_v,recovery,nick';
+// Ник — уникальное публичное имя (по нему находят друзей); телефон-логин никому не показывается.
+const NICK = /^[a-z0-9_]{3,20}$/;
+const nickOf = (s) => String(s ?? '').trim().toLowerCase().replace(/^@/, '');
+const BAD_NICK = 'Ник — от 3 до 20 знаков: латинские буквы, цифры и _';
+const NICK_TAKEN = 'Этот ник занят';
 const AVATAR_MAX = 150 * 1024;
 
 // Новые ключи Supabase (sb_secret_…) идут только в apikey, старый service_role (JWT) — ещё и в Authorization.
@@ -64,7 +69,7 @@ async function call(method, query, body, table = 'users', prefer = 'return=repre
 
 const mem = new Map(); // id -> пользователь, когда базы нет
 // Наружу — без хэшей; has_code: есть ли код восстановления.
-const pub = (u) => u && { id: u.id, login: showLogin(u.login), name: u.name, avatar_v: u.avatar_v, has_code: Boolean(u.recovery) };
+const pub = (u) => u && { id: u.id, login: showLogin(u.login), name: u.name, avatar_v: u.avatar_v, nick: u.nick || null, has_code: Boolean(u.recovery) };
 
 // id и логин в запросы попадают только после проверки UUID / LOGIN.
 const db = remote ? {
@@ -72,6 +77,13 @@ const db = remote ? {
   byId: async (id) => (await rest('GET', `?id=eq.${id}&select=${COLS}`))[0] || null,
   create: async (u) => (await rest('POST', `?select=${COLS}`, u))?.[0] || null,
   update: async (id, f) => (await rest('PATCH', `?id=eq.${id}&select=${COLS}`, f))[0] || null,
+  byNick: async (nick) => (await rest('GET', `?nick=eq.${nick}&select=id`))[0]?.id || null,
+  setNick: async (id, nick) => {
+    try { return (await rest('PATCH', `?id=eq.${id}&select=${COLS}`, { nick }))[0] || null; } catch (e) {
+      if (/supabase 409/.test(e.message)) return 'taken'; // уникальный индекс users_nick_key
+      throw e;
+    }
+  },
   avatar: async (id) => (await rest('GET', `?id=eq.${id}&select=avatar`))[0]?.avatar || null,
   remove: (id) => rest('DELETE', `?id=eq.${id}&select=id`),
 } : {
@@ -81,12 +93,18 @@ const db = remote ? {
   },
   byId: async (id) => (mem.has(id) ? { ...mem.get(id) } : null),
   create: async (u) => {
-    if ([...mem.values()].some((x) => x.login === u.login)) return null;
-    const x = { id: crypto.randomUUID(), avatar_v: 0, avatar: null, recovery: null, ...u };
+    if ([...mem.values()].some((x) => x.login === u.login || (u.nick && x.nick === u.nick))) return null;
+    const x = { id: crypto.randomUUID(), avatar_v: 0, avatar: null, recovery: null, nick: null, ...u };
     mem.set(x.id, x);
     return { ...x };
   },
   update: async (id, f) => (mem.has(id) ? { ...Object.assign(mem.get(id), f) } : null),
+  byNick: async (nick) => [...mem.values()].find((x) => x.nick === nick)?.id || null,
+  setNick: async (id, nick) => {
+    if (!mem.has(id)) return null;
+    if ([...mem.values()].some((x) => x.nick === nick && x.id !== id)) return 'taken';
+    return { ...Object.assign(mem.get(id), { nick }) };
+  },
   avatar: async (id) => mem.get(id)?.avatar || null,
   remove: async (id) => mem.delete(id),
 };
@@ -201,10 +219,12 @@ async function tgUpdate(update) {
 const cache = new Map(); // id -> { name, avatar_v } или null (аккаунт удалён)
 function remember(u) {
   if (cache.size > 5000) cache.clear();
-  if (u) cache.set(u.id, { name: u.name, avatar_v: u.avatar_v });
+  if (u) cache.set(u.id, { name: u.name, avatar_v: u.avatar_v, nick: u.nick });
   return u;
 }
 const cached = (id) => cache.get(id);
+// Смена ника: 'taken' — занят, null — аккаунта нет; иначе обновлённый пользователь (кэш обновляется).
+const setNick = async (id, nick) => { const r = await db.setNick(id, nick); return r && r !== 'taken' ? remember(r) : r; };
 async function load(id) {
   const u = await db.byId(id);
   if (!u) cache.set(id, null);
@@ -343,15 +363,25 @@ function route(req, res, u) {
       const t = live(b.tg);
       if (!t?.phone) return fail(res, 400, 'Номер ещё не подтверждён в Telegram');
       if (badPass) return fail(res, 400, 'Пароль — от 8 до 128 символов');
+      const nick = nickOf(b.nick);
+      if (!NICK.test(nick)) return fail(res, 400, 'Придумайте ник: 3–20 знаков, латинские буквы, цифры и _');
       if (tooMany(`reg:${ipOf(req)}`)) return fail(res, 429, 'Слишком много попыток. Подождите 10 минут.');
       if (t.busy) return fail(res, 429, 'Регистрация уже идёт');
-      t.busy = true; // токен одноразовый: удаляем после записи, а если база не ответила — оставляем, чтобы не гонять человека в Telegram заново
+      t.busy = true; // токен одноразовый: удаляем после записи, а если база не ответила или ник занят — оставляем, чтобы не гонять человека в Telegram заново
       const code = newCode();
-      return Promise.all([hashPass(pass), hashCode(code)])
-        .then(([hash, recovery]) => db.create({ login: loginOf(t.phone), pass: hash, recovery, name: cleanName(b.name) || 'Гость' }))
+      return db.byNick(nick)
+        .then((taken) => taken || Promise.all([hashPass(pass), hashCode(code)])
+          .then(([hash, recovery]) => db.create({ login: loginOf(t.phone), pass: hash, recovery, nick, name: cleanName(b.name) || 'Гость' })))
         .then((user) => {
+          if (user === null) { // база отказала: занят номер или (редкая гонка) только что заняли ник
+            return db.byNick(nick).then((x) => {
+              if (x) { t.busy = false; return fail(res, 409, NICK_TAKEN); }
+              pending.delete(b.tg);
+              fail(res, 409, TAKEN);
+            }, (e) => { t.busy = false; oops(e); });
+          }
+          if (typeof user === 'string') { t.busy = false; return fail(res, 409, NICK_TAKEN); } // byNick вернул id: ник занят
           pending.delete(b.tg);
-          if (!user) return fail(res, 409, TAKEN);
           setSession(req, res, user.id);
           done(remember(user), user.recovery ? { code } : {}); // код показываем один раз (и только если он сохранился)
         }, (e) => { t.busy = false; oops(e); });
@@ -435,4 +465,4 @@ const ping = () => remote && rest('GET', '?select=id&limit=1').catch((e) => cons
 // Смотреть только с аккаунтом — когда аккаунты в настоящей базе. В памяти (локально, тесты) они пропадают при перезапуске, там не требуем.
 // Для отзывов (reviews.js): та же база, лимиты и разбор запросов.
 const table = remote ? (name, method, query, body, prefer) => call(method, query, body, name, prefer) : null;
-module.exports = { startBot, route, uidFrom, cached, load, avatarUrl, enabled, ping, ipOf, tooMany, readRaw, json, fail, table, required: remote };
+module.exports = { startBot, route, uidFrom, cached, load, setNick, byNick: (n) => db.byNick(n), NICK, nickOf, BAD_NICK, NICK_TAKEN, avatarUrl, enabled, ping, ipOf, tooMany, readRaw, json, fail, table, required: remote };

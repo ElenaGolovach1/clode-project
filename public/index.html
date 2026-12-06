@@ -130,12 +130,12 @@
   #avaInput { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
   .ava.big { width: 56px; height: 56px; font-size: 22px; }
   .ava.photo { background-size: cover; background-position: center; color: transparent; }
-  #auth { box-sizing: border-box; width: min(400px, calc(100vw - 32px)); padding: 22px; border: 1px solid var(--line); border-radius: 22px; background: var(--card); color: var(--text); box-shadow: 0 20px 60px #000c; }
-  #auth::backdrop { background: #000b; }
-  #auth h2 { font-size: 22px; margin: 0 0 4px; }
-  #auth input { width: 100%; margin-top: 6px; }
-  #authGo { width: 100%; margin-top: 16px; }
-  #authSwitch, #authForgot { display: block; margin: 14px auto 0; }
+  #auth, #nickGate { box-sizing: border-box; width: min(400px, calc(100vw - 32px)); padding: 22px; border: 1px solid var(--line); border-radius: 22px; background: var(--card); color: var(--text); box-shadow: 0 20px 60px #000c; }
+  #auth::backdrop, #nickGate::backdrop { background: #000b; }
+  #auth h2, #nickGate h2 { font-size: 22px; margin: 0 0 4px; }
+  #auth input, #nickGate input { width: 100%; margin-top: 6px; }
+  #authGo, #gGo { width: 100%; margin-top: 16px; }
+  #authSwitch, #authForgot, #gOut { display: block; margin: 14px auto 0; }
   #tgLink { display: block; box-sizing: border-box; text-align: center; text-decoration: none; padding: 12px 14px; border-radius: 14px; color: #fff; font-weight: 600; background: linear-gradient(135deg, var(--fill1), var(--fill2)); }
   #tgBox { margin-top: 12px; }
   #tgLink[aria-disabled=true] { opacity: .5; pointer-events: none; }
@@ -146,7 +146,7 @@
   #codeView button { display: block; width: 100%; margin-top: 10px; }
   #codeLink { justify-self: start; margin-top: 4px; font-size: 14px; }
   #authClose { position: absolute; top: 12px; right: 12px; min-width: 44px; min-height: 44px; padding: 0; background: var(--field); }
-  #authMsg { color: #fca5a5; margin: 10px 0 0; }
+  #authMsg, #gMsg { color: #fca5a5; margin: 10px 0 0; }
   #share { width: 100%; }
   #chat { max-height: max(36dvh, 240px); overflow-y: auto; margin: 8px -4px 0; padding: 0 4px; }
   .line { display: flex; gap: 8px; align-items: flex-end; margin: 6px 0; }
@@ -665,6 +665,11 @@
       <label for="aCode">Код восстановления</label>
       <input id="aCode" maxlength="24" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX">
     </div>
+    <div id="nickBox" hidden>
+      <label for="aNick">Ник — по нему вас находят друзья</label>
+      <input id="aNick" maxlength="20" placeholder="например: anna_1" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <p class="note">Латинские буквы, цифры и _, 3–20 знаков. У каждого свой.</p>
+    </div>
     <label for="aPass" id="aPassLabel">Пароль</label>
     <input id="aPass" type="password" maxlength="128" autocomplete="current-password" required>
     <p id="authRules" class="note" hidden>Номер подтверждается в Telegram. Пароль — от 8 символов. На один номер — один аккаунт.</p>
@@ -680,6 +685,18 @@
     <button type="button" id="codeCopy" class="ghost">Скопировать код</button>
     <button type="button" id="codeDone">Я сохранил код</button>
   </div>
+</dialog>
+<dialog id="nickGate" aria-labelledby="gateTitle">
+  <form id="gateForm" novalidate>
+    <h2 id="gateTitle">Выберите ник</h2>
+    <p class="note">Теперь у каждого свой уникальный ник: по нему вас находят друзья. Выберите его, чтобы продолжить.</p>
+    <label for="gNick">Ник</label>
+    <input id="gNick" maxlength="20" placeholder="например: anna_1" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <p class="note">Латинские буквы, цифры и _, от 3 до 20 знаков.</p>
+    <p id="gMsg" role="alert" hidden></p>
+    <button id="gGo">Сохранить</button>
+    <button type="button" id="gOut" class="link">Выйти из аккаунта</button>
+  </form>
 </dialog>
 <dialog id="filmSheet" aria-labelledby="sheetTitle">
   <button type="button" id="sheetClose" aria-label="Закрыть">✕</button>
@@ -805,6 +822,7 @@ function showAccount(user) {
   }
   $('codeLink').textContent = user.has_code ? 'Новый код восстановления' : '⚠️ Создайте код восстановления пароля';
   loadSocial();
+  if (!user.nick) askNick();
 }
 async function authApi(path, body, method = 'POST') {
   const r = await fetch('/api/' + path, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -863,6 +881,8 @@ function openAuth(mode) {
   $('aPass').value = '';
   $('codeBox').hidden = mode !== 'reset';
   $('tgBox').hidden = mode !== 'register';
+  $('nickBox').hidden = mode !== 'register';
+  $('aNick').removeAttribute('aria-invalid');
   const noLogin = mode === 'code' || mode === 'register' || mode === 'delete'; // этим режимам номер не нужен
   $('loginBox').hidden = noLogin;
   tgStop();
@@ -941,7 +961,7 @@ $('authForm').onsubmit = async (e) => {
   $('authGo').disabled = true;
   try {
     const body = authMode === 'code' || authMode === 'delete' ? { password: $('aPass').value }
-      : { login: $('aLogin').value, tg: tgToken, password: $('aPass').value, code: $('aCode').value, name: $('name').value.trim() };
+      : { login: $('aLogin').value, tg: tgToken, password: $('aPass').value, code: $('aCode').value, name: $('name').value.trim(), nick: $('aNick').value };
     if (authMode === 'delete') {
       await authApi('account', body, 'DELETE');
       $('aPass').value = '';
@@ -951,6 +971,7 @@ $('authForm').onsubmit = async (e) => {
     const { user, code } = await authApi(authMode, body);
     $('aPass').value = '';
     $('aCode').value = '';
+    $('aNick').value = '';
     showAccount(user);
     store.set('name', user.name);
     if (!code) { $('auth').close(); return focusHome(); }
@@ -964,12 +985,40 @@ $('authForm').onsubmit = async (e) => {
   } catch (err) {
     // Сначала прячем, потом показываем: тот же текст повторной ошибки скринридер иначе не озвучит.
     $('authMsg').hidden = true;
-    $('aPass').setAttribute('aria-invalid', 'true');
+    $('aNick').removeAttribute('aria-invalid');
+    $('aPass').removeAttribute('aria-invalid');
+    $((authMode === 'register' && /ник/i.test(err.message) ? 'aNick' : 'aPass')).setAttribute('aria-invalid', 'true');
     setTimeout(() => { $('authMsg').textContent = err.message; $('authMsg').hidden = false; }, 50);
   } finally {
     $('authGo').disabled = false;
   }
 };
+// Старые аккаунты без ника: пока не выберут, окно не закрывается (Esc и «назад» его открывают снова); выйти можно.
+function askNick() {
+  $('gMsg').hidden = true;
+  $('gNick').removeAttribute('aria-invalid');
+  if (!$('nickGate').open) $('nickGate').showModal();
+  $('gNick').focus();
+}
+$('nickGate').addEventListener('cancel', (e) => e.preventDefault());
+$('nickGate').addEventListener('close', () => { if (account && !account.nick) askNick(); });
+$('gateForm').onsubmit = async (e) => {
+  e.preventDefault();
+  $('gGo').disabled = true;
+  try {
+    const d = await authApi('nick', { nick: $('gNick').value });
+    account.nick = d.nick;
+    $('gNick').value = '';
+    $('nickGate').close();
+    loadSocial();
+    focusHome();
+  } catch (err) {
+    $('gNick').setAttribute('aria-invalid', 'true');
+    $('gMsg').hidden = true;
+    setTimeout(() => { $('gMsg').textContent = err.message; $('gMsg').hidden = false; }, 50);
+  } finally { $('gGo').disabled = false; }
+};
+$('gOut').onclick = () => authApi('logout', {}).catch(() => {}).then(() => { showAccount(null); $('nickGate').close(); });
 $('logout').onclick = () => authApi('logout', {}).catch(() => {}).then(() => showAccount(null));
 $('delAccount').onclick = () => openAuth('delete');
 
@@ -1028,6 +1077,7 @@ $('nickSave').onclick = async () => {
   try {
     const d = await authApi('nick', { nick: $('nick').value });
     $('nick').value = d.nick;
+    account.nick = d.nick;
     $('nickMsg').textContent = 'Ник сохранён ✓ Друзья найдут вас по нему.';
     loadSocial();
   } catch (e) { $('nickMsg').textContent = e.message; }

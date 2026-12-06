@@ -5,7 +5,6 @@ const crypto = require('node:crypto');
 const accounts = require('./accounts');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const NICK = /^[a-z0-9_]{3,20}$/;
 const DAY = 864e5;
 const MAX_STORIES = 5; // активных у одного человека
 const MAX_FRIENDS = 300; // друзей и заявок вместе
@@ -15,19 +14,11 @@ const since = () => new Date(Date.now() - DAY).toISOString();
 const esc = encodeURIComponent;
 
 const T = accounts.table;
-const memNick = new Map(); // uid -> ник
 const memEdges = []; // { a, b, status }: a отправил заявку b
 const memStories = []; // { id, user_id, photo, text, at }
 // id и ник попадают в запросы только после проверки UUID / NICK.
 const db = T ? {
   people: async (ids) => (ids.length ? new Map((await T('users', 'GET', `?id=in.(${ids.join(',')})&select=id,name,avatar_v,nick`)).map((u) => [u.id, u])) : new Map()),
-  byNick: async (nick) => (await T('users', 'GET', `?nick=eq.${nick}&select=id`))[0]?.id || null,
-  setNick: async (uid, nick) => {
-    try { return (await T('users', 'PATCH', `?id=eq.${uid}&select=id`, { nick })).length > 0; } catch (e) {
-      if (/supabase 409/.test(e.message)) return 'taken';
-      throw e;
-    }
-  },
   edges: (uid) => T('friends', 'GET', `?or=(a.eq.${uid},b.eq.${uid})&select=a,b,status&limit=1000`),
   addEdge: (a, b) => T('friends', 'POST', '?on_conflict=a,b', { a, b, status: 'pending' }, 'resolution=ignore-duplicates,return=representation'),
   accept: async (a, b) => (await T('friends', 'PATCH', `?a=eq.${a}&b=eq.${b}&status=eq.pending&select=a`, { status: 'ok' })).length > 0,
@@ -40,14 +31,8 @@ const db = T ? {
 } : {
   people: async (ids) => new Map((await Promise.all(ids.map(async (id) => {
     const u = accounts.cached(id) ?? await accounts.load(id).catch(() => null);
-    return [id, u && { id, name: u.name, avatar_v: u.avatar_v, nick: memNick.get(id) || null }];
+    return [id, u && { id, name: u.name, avatar_v: u.avatar_v, nick: u.nick || null }];
   }))).filter(([, u]) => u)),
-  byNick: async (nick) => [...memNick].find(([, n]) => n === nick)?.[0] || null,
-  setNick: async (uid, nick) => {
-    if ([...memNick].some(([id, n]) => n === nick && id !== uid)) return 'taken';
-    memNick.set(uid, nick);
-    return true;
-  },
   edges: async (uid) => memEdges.filter((e) => e.a === uid || e.b === uid).map((e) => ({ ...e })),
   addEdge: async (a, b) => { if (!memEdges.some((e) => e.a === a && e.b === b)) memEdges.push({ a, b, status: 'pending' }); },
   accept: async (a, b) => {
@@ -150,9 +135,9 @@ function route(req, res, u) {
 
   if (req.method === 'GET' && p === '/api/find') {
     if (accounts.tooMany(`find:${uid}`, 30)) return fail(res, 429, 'Слишком много поисков. Подождите 10 минут.');
-    const nick = String(u.searchParams.get('nick') || '').trim().toLowerCase().replace(/^@/, '');
-    if (!NICK.test(nick)) return fail(res, 400, 'Ник — от 3 до 20 знаков: латинские буквы, цифры и _');
-    return db.byNick(nick).then(async (id) => {
+    const nick = accounts.nickOf(u.searchParams.get('nick'));
+    if (!accounts.NICK.test(nick)) return fail(res, 400, accounts.BAD_NICK);
+    return accounts.byNick(nick).then(async (id) => {
       if (!id) return fail(res, 404, 'Никого с таким ником нет');
       if (id === uid) return fail(res, 400, 'Это вы');
       const [people, e] = await Promise.all([db.people([id]), edgeBetween(uid, id)]);
@@ -163,10 +148,10 @@ function route(req, res, u) {
 
   if (req.method === 'POST' && p === '/api/nick') {
     return body(1024, async (b) => {
-      const nick = String(b.nick || '').trim().toLowerCase().replace(/^@/, '');
-      if (!NICK.test(nick)) return fail(res, 400, 'Ник — от 3 до 20 знаков: латинские буквы, цифры и _');
-      const r = await db.setNick(uid, nick);
-      if (r === 'taken') return fail(res, 409, 'Этот ник занят');
+      const nick = accounts.nickOf(b.nick);
+      if (!accounts.NICK.test(nick)) return fail(res, 400, accounts.BAD_NICK);
+      const r = await accounts.setNick(uid, nick);
+      if (r === 'taken') return fail(res, 409, accounts.NICK_TAKEN);
       if (!r) return fail(res, 401, 'Аккаунт не найден');
       json(res, 200, { nick });
     });

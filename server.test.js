@@ -553,7 +553,7 @@ test('Telegram-бот: номер подтверждается только св
 
   assert.strictEqual((await post('register', { tg: 'nope', password: 'long-password' })).status, 400); // номер не подтверждён
   assert.strictEqual((await post('register', { tg: start.token, password: 'short' })).status, 400);
-  const ok = await post('register', { tg: start.token, password: 'long-password', name: 'Тест' });
+  const ok = await post('register', { tg: start.token, password: 'long-password', name: 'Тест', nick: 'test_t' });
   assert.strictEqual(ok.status, 200);
   assert.strictEqual((await ok.json()).user.login, '+79995556677');
   assert.deepStrictEqual(await status(start.token), { state: 'expired' }); // токен одноразовый
@@ -561,7 +561,7 @@ test('Telegram-бот: номер подтверждается только св
   // Тот же номер второй раз: сразу видно, что занят, и аккаунт не создаётся.
   const again = await tgVerify(base, '+79995556677');
   assert.deepStrictEqual(await status(again), { state: 'ok', phone: '+79995556677', taken: true });
-  assert.strictEqual((await post('register', { tg: again, password: 'long-password' })).status, 409);
+  assert.strictEqual((await post('register', { tg: again, password: 'long-password', nick: 'test_u' })).status, 409);
   // Вход — по номеру в любой записи.
   assert.strictEqual((await post('login', { login: '8 (999) 555-66-77', password: 'long-password' })).status, 401); // 8… — не международный формат
   assert.strictEqual((await post('login', { login: '+7 (999) 555-66-77', password: 'long-password' })).status, 200);
@@ -581,20 +581,35 @@ test('аккаунты: регистрация, вход, фото в комна
 
   assert.strictEqual((await api('register', { tg: 'a b', password: '12345678' })).status, 400);
   assert.strictEqual((await api('register', { tg: await tgVerify(base, tel('anya')), password: 'short' })).status, 400);
-  const reg = await api('register', { tg: await tgVerify(base, tel('Anya')), password: 'secret-pass', name: 'Аня' });
+  const reg = await api('register', { tg: await tgVerify(base, tel('Anya')), password: 'secret-pass', name: 'Аня', nick: 'Anya_A' });
   assert.strictEqual(reg.status, 200);
   assert.match(reg.headers.get('set-cookie'), /HttpOnly; SameSite=Lax/);
   const me = cookieOf(reg);
   const { user, code } = await reg.json();
-  assert.deepStrictEqual({ ...user, id: 'x' }, { id: 'x', login: tel('anya'), name: 'Аня', avatar_v: 0, has_code: true, ava: '' });
+  assert.deepStrictEqual({ ...user, id: 'x' }, { id: 'x', login: tel('anya'), name: 'Аня', avatar_v: 0, nick: 'anya_a', has_code: true, ava: '' });
   assert.match(code, /^[A-HJ-NP-Z2-9]{4}(-[A-HJ-NP-Z2-9]{4}){3}$/); // код восстановления показывается один раз
-  const taken = await api('register', { tg: await tgVerify(base, tel('anya')), password: 'other-pass' });
+  const taken = await api('register', { tg: await tgVerify(base, tel('anya')), password: 'other-pass', nick: 'anya_b' });
   assert.strictEqual(taken.status, 409);
   assert.strictEqual((await taken.json()).error, 'Этот номер уже зарегистрирован. Войдите.');
   // Один номер — один аккаунт: второй раз тот же номер не зарегистрировать.
-  const again = await api('register', { tg: await tgVerify(base, tel('anya')), password: 'other-pass' });
+  const again = await api('register', { tg: await tgVerify(base, tel('anya')), password: 'other-pass', nick: 'anya_c' });
   assert.strictEqual(again.status, 409);
   assert.strictEqual((await api('register', { login: 'letters', password: 'long-password' })).status, 400); // по логину больше не регистрируют
+
+  // Ник обязателен и уникален (регистр не важен); телефон тут ни при чём, токен Telegram при занятом нике остаётся живым.
+  const nt = await tgVerify(base, tel('nora'));
+  for (const bad of [undefined, '', 'ab', 'Привет', 'a'.repeat(21), 'with space']) {
+    const r = await api('register', { tg: nt, password: 'secret-pass', nick: bad });
+    assert.strictEqual(r.status, 400, String(bad));
+    assert.match((await r.json()).error, /ник/i);
+  }
+  const dup = await api('register', { tg: nt, password: 'secret-pass', nick: '@ANYA_A' });
+  assert.strictEqual(dup.status, 409);
+  assert.strictEqual((await dup.json()).error, 'Этот ник занят');
+  const nora = await api('register', { tg: nt, password: 'secret-pass', nick: 'nora_n' });
+  assert.strictEqual(nora.status, 200);
+  assert.strictEqual((await nora.json()).user.nick, 'nora_n');
+  assert.strictEqual((await (await fetch(`${base}/api/me`, { headers: { cookie: cookieOf(nora) } })).json()).user.nick, 'nora_n');
 
   // Забыл пароль: код + новый пароль; код одноразовый, взамен новый.
   assert.strictEqual((await api('reset', { login: tel('anya'), code: 'AAAA-BBBB-CCCC-DDDD', password: 'new-secret' })).status, 401);
@@ -720,7 +735,7 @@ test('оценки и отзывы: от 1 до 5, одна запись на ч
   });
   const base = `http://localhost:${server.address().port}`;
   const signUp = async (login, name) => {
-    const r = await fetch(`${base}/api/register`, { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '10.7.7.7' }, body: JSON.stringify({ tg: await tgVerify(base, tel(login)), password: 'long-password', name }) });
+    const r = await fetch(`${base}/api/register`, { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '10.7.7.7' }, body: JSON.stringify({ tg: await tgVerify(base, tel(login)), password: 'long-password', name, nick: `n_${login}` }) });
     return /^hiki=[^;]*/.exec(r.headers.get('set-cookie'))[0];
   };
   const ann = await signUp('rev_ann', 'Аня');
@@ -864,20 +879,21 @@ test('аккаунты в Supabase: правильные запросы к REST 
   const api = (p, body, cookie = '') => fetch(`${base}/api/${p}`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body) });
 
   // Колонки ещё нет: регистрация и вход работают, кода не показываем.
-  const old = await api('register', { tg: await tgVerify(base, tel('olga')), password: 'secret-pass' });
+  const old = await api('register', { tg: await tgVerify(base, tel('olga')), password: 'secret-pass', nick: 'olga_o' });
   assert.strictEqual(old.status, 200);
   assert.deepStrictEqual(Object.keys(await old.json()), ['user']);
   assert.strictEqual((await api('login', { login: tel('olga'), password: 'secret-pass' })).status, 200);
   noRecovery = false; // колонку добавили — без перезапуска сервера
   rows.length = 0;
 
-  const reg = await api('register', { tg: await tgVerify(base, tel('boris')), password: 'secret-pass' });
+  const reg = await api('register', { tg: await tgVerify(base, tel('boris')), password: 'secret-pass', nick: 'boris_b' });
   assert.strictEqual(reg.status, 200);
   assert.strictEqual(rows[0].login, 'p' + tel('boris').slice(1));
   assert.match(rows[0].pass, /^s1\$/); // в базе только хэш
   assert.match(rows[0].recovery, /^s1\$/);
+  assert.strictEqual(rows[0].nick, 'boris_b'); // ник пишется вместе с логином
   assert.ok((await reg.clone().json()).code);
-  assert.strictEqual((await api('register', { tg: await tgVerify(base, tel('boris')), password: 'secret-pass' })).status, 409);
+  assert.strictEqual((await api('register', { tg: await tgVerify(base, tel('boris')), password: 'secret-pass', nick: 'boris_c' })).status, 409);
   const me = /^hiki=[^;]*/.exec(reg.headers.get('set-cookie'))[0];
   assert.strictEqual((await api('login', { login: tel('boris'), password: 'secret-pass' })).status, 200);
   const up = await fetch(`${base}/api/avatar`, { method: 'POST', headers: { 'content-type': 'image/jpeg', cookie: me }, body: Buffer.from([0xff, 0xd8, 0xff, 0]) });
@@ -918,11 +934,11 @@ test('Supabase: 409 в отзывах — ошибка, а не «логин з�
   await assert.rejects(acc.table('replies', 'POST', '', { film: 'x' }), /supabase 409/);
 
   const token = await tgVerify(base, '+79990001111');
-  assert.strictEqual((await api('register', { tg: token, password: 'secret-pass' })).status, 502);
+  assert.strictEqual((await api('register', { tg: token, password: 'secret-pass', nick: 'kot_k' })).status, 502);
   down = false; // база ожила: тот же токен подходит, в Telegram заново идти не нужно
-  assert.strictEqual((await api('register', { tg: token, password: 'secret-pass' })).status, 200);
+  assert.strictEqual((await api('register', { tg: token, password: 'secret-pass', nick: 'kot_k' })).status, 200);
   assert.strictEqual(rows.length, 1);
-  assert.strictEqual((await api('register', { tg: token, password: 'secret-pass' })).status, 400); // а теперь токен потрачен
+  assert.strictEqual((await api('register', { tg: token, password: 'secret-pass', nick: 'kot_k' })).status, 400); // а теперь токен потрачен
 });
 
 test('друзья и истории: ник, заявки, фото только друзьям, 24 часа, лимит', async (t) => {
@@ -934,7 +950,7 @@ test('друзья и истории: ник, заявки, фото тольк�
   const send = (path, body, cookie = '', method = 'POST') => fetch(`${base}${path}`, { method, headers: { 'content-type': 'application/json', cookie, 'cf-connecting-ip': ip }, body: body && JSON.stringify(body) });
   const get = (path, cookie = '') => fetch(`${base}${path}`, { headers: { cookie, 'cf-connecting-ip': ip } });
   const reg = async (name) => {
-    const r = await send('/api/register', { tg: await tgVerify(base, tel(name)), password: 'secret-pass', name });
+    const r = await send('/api/register', { tg: await tgVerify(base, tel(name)), password: 'secret-pass', name, nick: `u_${name}` });
     return { cookie: /^hiki=[^;]*/.exec(r.headers.get('set-cookie'))[0], id: (await r.json()).user.id, phone: tel(name).slice(1) };
   };
   const [anna, boris, vera] = [await reg('soc_anna'), await reg('soc_boris'), await reg('soc_vera')];
