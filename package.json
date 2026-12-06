@@ -1,8 +1,8 @@
 {
-  "name": "kino-vdvoem",
+  "name": "hiki",
   "version": "1.0.0",
   "private": true,
-  "description": "Смотреть видео вдвоём синхронно на разных телефонах",
+  "description": "HiKi: смотреть фильмы вместе синхронно, с чатом, на телефонах и компьютерах",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

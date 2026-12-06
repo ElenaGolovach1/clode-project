@@ -1,6 +1,6 @@
 // Service worker: с ним Chrome предлагает установить приложение, а без сети вместо ошибки браузера открывается сохранённая страница.
 // Перехватываем только открытие страниц; видео, чат, файлы и поиск всегда идут напрямую в сеть.
-const CACHE = 'kino-v1';
+const CACHE = 'hiki-v1';
 const SHELL = ['/', '/manifest.json', '/icon.svg', '/icon-192.png', '/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {

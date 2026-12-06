@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Кино">
+<meta name="apple-mobile-web-app-title" content="HiKi">
 <meta name="theme-color" content="#0c0a1d">
 <link rel="manifest" href="/manifest.json">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
@@ -85,7 +85,7 @@
   .filmActs button { padding: 8px 12px; font-size: 14px; }
   .pick .note { display: block; margin: 2px 0 0; }
   .stars { display: flex; gap: 2px; }
-  .stars button { width: 36px; height: 36px; padding: 0; background: none; color: #4b4570; font-size: 26px; line-height: 1; }
+  .stars button { width: 44px; height: 44px; padding: 0; background: none; color: #8a86b8; font-size: 26px; line-height: 1; }
   .stars button.on { color: #fbbf24; }
   .filmHead { display: flex; align-items: center; gap: 12px; }
   .filmHead h2 { margin: 0; }
@@ -120,6 +120,7 @@
   #name { width: 100%; margin-top: 6px; }
   #joinMsg { color: #fbbf24; }
   button.link { padding: 0; background: none; color: var(--accent2); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+  @media (pointer: coarse) { button.link { min-height: 44px; } }
   #meBox { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
   #meBox > div { flex: 1; min-width: 0; display: grid; }
   #meAvaBtn { position: relative; margin: 0; cursor: pointer; border-radius: 50%; }
@@ -135,14 +136,13 @@
   #authSwitch, #authForgot { display: block; margin: 14px auto 0; }
   #tgLink { display: block; box-sizing: border-box; text-align: center; text-decoration: none; padding: 12px 14px; border-radius: 14px; color: #fff; font-weight: 600; background: linear-gradient(135deg, var(--fill1), var(--fill2)); }
   #tgLink[aria-disabled=true] { opacity: .5; pointer-events: none; }
+  #tgLink:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
   #tgState { margin: 8px 0 0; }
   #tgState.ok { color: var(--ok); }
-  #loginState { margin: 6px 0 0; color: #fca5a5; }
-  #loginState.ok { color: var(--ok); }
   #codeOut { margin: 14px 0; padding: 14px; border-radius: 14px; background: var(--field); text-align: center; font: 700 22px/1.3 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .06em; user-select: all; overflow-wrap: anywhere; }
   #codeView button { display: block; width: 100%; margin-top: 10px; }
   #codeLink { justify-self: start; margin-top: 4px; font-size: 14px; }
-  #authClose { position: absolute; top: 12px; right: 12px; min-width: 40px; min-height: 40px; padding: 0; background: var(--field); }
+  #authClose { position: absolute; top: 12px; right: 12px; min-width: 44px; min-height: 44px; padding: 0; background: var(--field); }
   #authMsg { color: #fca5a5; margin: 10px 0 0; }
   #share { width: 100%; }
   #chat { max-height: max(36dvh, 240px); overflow-y: auto; margin: 8px -4px 0; padding: 0 4px; }
@@ -327,7 +327,7 @@
   .sheetBody h2 { font-size: 24px; letter-spacing: -.02em; margin: 6px 0 2px; overflow-wrap: anywhere; }
   #sheetRate { color: #fbbf24; font-weight: 600; margin: 4px 0 0; }
   #sheetDesc { color: #d6d1f0; font-size: 15px; margin: 14px 0 0; }
-  #sheetClose { position: absolute; z-index: 2; top: 12px; right: 12px; min-width: 40px; min-height: 40px; padding: 0; background: #0009; }
+  #sheetClose { position: absolute; z-index: 2; top: 12px; right: 12px; min-width: 44px; min-height: 44px; padding: 0; background: #0009; }
   /* Разделы стартового экрана одинаковы на телефоне и компьютере: показываем только выбранный во вкладках (снизу на телефоне, сверху на компьютере) */
   #join { display: flex; flex-direction: column; }
   .hero { display: contents; }
@@ -390,6 +390,7 @@
   @media (prefers-reduced-motion: reduce) {
     #filmSheet[open], #filmSheet[open]::backdrop, .banner, #shelves .shelf { animation: none !important; }
     .tile .cover { transition: none; }
+    .skel .cover, .skel b { animation: none; }
     .dots i, .line.flash .msg, .recDot, body::before, h1 span, h1 img, .card, .line.pop, .emo.play, .react.bump, .particle { animation: none !important; }
     #emojis button:active, #menu .emo button:active { transform: none; }
     button { transition: none; }
@@ -589,11 +590,10 @@
     <h2 id="authTitle">Вход</h2>
     <div id="loginBox">
       <label for="aLogin">Номер телефона</label>
-      <input id="aLogin" type="tel" inputmode="tel" maxlength="24" placeholder="+7 999 123-45-67" autocomplete="tel" autocapitalize="off" autocorrect="off" spellcheck="false" required aria-describedby="loginState">
-      <p id="loginState" class="note" role="status" hidden></p>
+      <input id="aLogin" type="tel" inputmode="tel" maxlength="24" placeholder="+7 999 123-45-67" autocomplete="tel" autocapitalize="off" autocorrect="off" spellcheck="false" required>
     </div>
     <div id="tgBox" hidden>
-      <a id="tgLink" role="button" target="_blank" rel="noopener" aria-disabled="true">Подтвердить номер в Telegram</a>
+      <a id="tgLink" target="_blank" rel="noopener" aria-disabled="true">Подтвердить номер в Telegram</a>
       <p id="tgState" class="note" role="status">Откроется Telegram: нажмите «Старт» и «Поделиться номером», потом вернитесь сюда.</p>
     </div>
     <div id="codeBox" hidden>
@@ -762,8 +762,8 @@ function openAuth(mode) {
   $('authForgot').hidden = mode !== 'login';
   $('authSwitch').hidden = !m.other;
   $('authSwitch').textContent = m.other || '';
-  $('loginState').hidden = true;
   $('authMsg').hidden = true;
+  $('aPass').removeAttribute('aria-invalid');
   if (!$('auth').open) $('auth').showModal();
   (noLogin ? $('aPass') : $('aLogin')).focus();
 }
@@ -774,7 +774,10 @@ $('codeLink').onclick = () => openAuth('code');
 $('authClose').onclick = () => $('auth').close();
 // Пока код на экране, окно случайно (Esc, «назад») не закрывается — только «Я сохранил код».
 $('auth').addEventListener('cancel', (e) => { if (!$('codeView').hidden) e.preventDefault(); });
-$('codeDone').onclick = () => $('auth').close();
+// Chrome закрывает окно на повторное Esc/«назад» даже после preventDefault — тогда открываем его снова: код больше не покажут.
+$('auth').addEventListener('close', () => { if (!$('codeView').hidden) $('auth').showModal(); });
+const focusHome = () => document.querySelector('#tabs [aria-current]')?.focus();
+$('codeDone').onclick = () => { $('codeView').hidden = true; $('auth').close(); focusHome(); };
 $('codeCopy').onclick = () => navigator.clipboard.writeText($('codeOut').textContent)
   .then(() => { $('codeCopy').textContent = 'Скопировано ✓'; }, () => toast('Не удалось скопировать — запишите код или сделайте скриншот'));
 
@@ -841,7 +844,7 @@ $('authForm').onsubmit = async (e) => {
     $('aCode').value = '';
     showAccount(user);
     store.set('name', user.name);
-    if (!code) return $('auth').close();
+    if (!code) { $('auth').close(); return focusHome(); }
     $('codeTitle').textContent = authMode === 'reset' ? 'Пароль изменён. Ваш новый код восстановления' : 'Сохраните код восстановления';
     $('codeOut').textContent = code;
     $('codeCopy').textContent = 'Скопировать код';
@@ -850,8 +853,10 @@ $('authForm').onsubmit = async (e) => {
     $('codeView').hidden = false;
     $('codeDone').focus();
   } catch (err) {
-    $('authMsg').textContent = err.message;
-    $('authMsg').hidden = false;
+    // Сначала прячем, потом показываем: тот же текст повторной ошибки скринридер иначе не озвучит.
+    $('authMsg').hidden = true;
+    $('aPass').setAttribute('aria-invalid', 'true');
+    setTimeout(() => { $('authMsg').textContent = err.message; $('authMsg').hidden = false; }, 50);
   } finally {
     $('authGo').disabled = false;
   }
@@ -2406,7 +2411,7 @@ function shelf(title, films, progressOf) {
     a.className = 'arrow ' + cls;
     a.setAttribute('aria-label', label);
     a.textContent = dir > 0 ? '›' : '‹';
-    a.onclick = () => rail.scrollBy({ left: dir * rail.clientWidth * 0.8, behavior: 'smooth' });
+    a.onclick = () => rail.scrollBy({ left: dir * rail.clientWidth * 0.8, behavior: reduceMotion.matches ? 'auto' : 'smooth' });
     return a;
   };
   box.append(h, arrow('l', 'Назад', -1), arrow('r', 'Дальше', 1), rail);

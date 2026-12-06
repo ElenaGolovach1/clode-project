@@ -58,9 +58,9 @@ test('два телефона смотрят синхронно', async (t) => {
 
   let ipN = 0;
   const phone = async (name) => {
-    const page = await (await browser.newContext(devices[name])).newPage();
+    const page = await (await browser.newContext(devices[name] || { viewport: { width: 1280, height: 800 } })).newPage(); // не телефон — компьютер
     // Лимиты считаются на адрес: у каждого «телефона» теста свой адрес, как у разных людей.
-    await page.route('**/api/tg/start', (r) => r.continue({ headers: { ...r.request().headers(), 'cf-connecting-ip': `10.9.${++ipN >> 8}.${ipN & 255}` } }));
+    await page.route('**/api/{tg/start,login}', (r) => r.continue({ headers: { ...r.request().headers(), 'cf-connecting-ip': `10.9.${++ipN >> 8}.${ipN & 255}` } }));
     return page;
   };
   // Человек в Telegram: открыл ссылку бота со страницы, нажал «Старт» и «Поделиться номером».
@@ -355,6 +355,8 @@ test('два телефона смотрят синхронно', async (t) => {
     const code = await host.textContent('#codeOut');
     assert.match(code, /^\w{4}-\w{4}-\w{4}-\w{4}$/);
     await host.keyboard.press('Escape');
+    await host.keyboard.press('Escape'); // Chrome на второе Esc закрывает окно — оно должно открыться снова
+    await host.waitForTimeout(100);
     assert.ok(await host.isVisible('#codeView')); // случайно не закрыть
     await host.click('#codeDone');
     assert.ok(await host.isHidden('#auth'));
@@ -418,6 +420,48 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.match(await guest.textContent('#people'), /mila/);
     await host.context().close();
     await guest.context().close();
+  });
+
+  await t.test('компьютер: вкладки сверху; новый код, выход и удаление аккаунта только с паролем', async () => {
+    const d = await phone('desktop');
+    await d.goto(app);
+    assert.ok(await d.isHidden('#tabs'));
+    await signUp(d, 'zoya');
+    await d.waitForSelector('#tabs');
+    const bar = await d.locator('#tabs').boundingBox();
+    assert.ok(bar.y < 120 && bar.height < 120, `вкладки должны быть сверху: ${JSON.stringify(bar)}`);
+
+    await tab(d, 'me');
+    await d.click('#codeLink'); // новый код — только с паролем
+    await d.fill('#aPass', 'long-password');
+    await d.click('#authGo');
+    await d.waitForSelector('#codeView:not([hidden])');
+    await d.keyboard.press('Escape');
+    await d.keyboard.press('Escape');
+    await d.waitForTimeout(100);
+    assert.ok(await d.isVisible('#codeView'));
+    await d.click('#codeDone');
+
+    await d.click('#logout'); // вышел: снова гость, ни вкладок, ни поиска
+    await d.waitForFunction(() => document.body.classList.contains('guest'));
+    assert.ok(await d.isHidden('#tabs'));
+    await logIn(d, 'zoya');
+    await d.waitForSelector('#tabs');
+
+    await tab(d, 'me');
+    await d.click('summary'); // кнопка удаления лежит в «Правилах и конфиденциальности»
+    await d.click('#delAccount'); // удаление — с паролем
+    await d.fill('#aPass', 'wrong-password');
+    await d.click('#authGo');
+    await d.waitForFunction(() => /Неверный пароль/.test(document.getElementById('authMsg').textContent));
+    assert.ok(await d.isVisible('#auth'));
+    await d.fill('#aPass', 'long-password');
+    await d.click('#authGo');
+    await d.waitForFunction(() => document.body.classList.contains('guest'));
+    assert.ok(await d.isHidden('#auth'));
+    await logIn(d, 'zoya'); // аккаунта больше нет
+    await d.waitForFunction(() => /Неверный номер или пароль/.test(document.getElementById('authMsg').textContent));
+    await d.context().close();
   });
 
   await t.test('по приглашению: сначала регистрация, потом сразу «Войти в комнату» с именем аккаунта', async () => {
