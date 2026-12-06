@@ -132,11 +132,11 @@ async function iaJson(path) {
   return r.json();
 }
 
-async function searchMovies(q) {
+async function searchMovies(q, n = 5) {
   const params = new URLSearchParams([
     ['q', `title:(${q}*) AND collection:feature_films AND mediatype:movies`], // * — по началу слова, для подсказок при вводе
     ['fl[]', 'identifier'], ['fl[]', 'title'], ['fl[]', 'year'],
-    ['sort[]', 'downloads desc'], ['rows', '5'], ['output', 'json'],
+    ['sort[]', 'downloads desc'], ['rows', String(n)], ['output', 'json'],
   ]);
   const docs = (await iaJson(`/advancedsearch.php?${params}`)).response.docs;
   return docs.map((d) => ({ id: d.identifier, title: String(d.title), year: d.year ? String(d.year) : '' }));
@@ -270,13 +270,40 @@ async function movieOptions(id) {
     const b = list[best];
     return o.r < b.r || (o.r === b.r && fit(o) > fit(b)) ? i : best;
   }, 0);
+  // Субтитры: у многих фильмов есть .srt (чаще автоматическое «asr»-распознавание речи, по-английски)
+  const subs = files.filter((f) => isSubPath(f.name) && Number(f.size) <= SUB_MAX).slice(0, 5).map((f) => ({
+    url: `/sub?${new URLSearchParams({ id, file: f.name })}`,
+    label: /\.asr\./i.test(f.name) ? 'English (авто)' : /\.vtt$/i.test(f.name) ? 'Субтитры (vtt)' : 'Субтитры',
+  }));
   return {
     pick,
+    subs,
     options: list.map(({ h, f }) => ({
       url: `/video?${new URLSearchParams({ id, file: f.name })}`,
       label: [h ? `${h}p` : f.format, sizeLabel(f.size)].filter(Boolean).join(' · '),
     })),
   };
+}
+
+// Субтитры: .srt и .vtt небольшого размера; .srt превращаем в WebVTT, который понимает <track>.
+const SUB_MAX = 500e3;
+const isSubPath = (name) => typeof name === 'string' && name.length <= 200 && /^[^/\\]+\.(srt|vtt)$/i.test(name) && name !== '.' && !name.includes('..');
+const subCache = new Map(); // «id/файл» → Promise<текст WebVTT>
+function subtitles(id, file) {
+  const key = `${id}/${file}`;
+  if (!subCache.has(key)) {
+    const job = fetch(`${IA}/download/${encodeURIComponent(id)}/${encodeURIComponent(file)}`, { signal: AbortSignal.timeout(10000) }).then(async (r) => {
+      if (!r.ok || Number(r.headers.get('content-length')) > SUB_MAX) { r.body?.cancel(); return null; }
+      const text = (await r.text()).replace(/^\uFEFF/, '');
+      if (text.length > SUB_MAX) return null;
+      if (/^WEBVTT/.test(text)) return text;
+      return 'WEBVTT\n\n' + text.replace(/\r\n?/g, '\n').replace(/(\d\d:\d\d:\d\d),(\d{3})/g, '$1.$2');
+    });
+    job.catch(() => subCache.delete(key));
+    subCache.set(key, job);
+    if (subCache.size > 50) subCache.delete(subCache.keys().next().value);
+  }
+  return subCache.get(key);
 }
 
 const ID = /^\w[\w.-]{0,99}$/; // идентификатор archive.org; первый символ не точка, иначе «..» выходит из /download/
@@ -503,12 +530,12 @@ function handle(req, res) {
   }
 
   // Поиск и фильмы через наш сервер — только вошедшим, как и комнаты: cookie SameSite=Lax чужой сайт не пришлёт.
-  if (accounts.required && ['/search', '/movie', '/video', '/poster', '/api/browse', '/api/about'].includes(u.pathname) && !accounts.uidFrom(req)) return res.writeHead(401).end();
+  if (accounts.required && ['/search', '/movie', '/video', '/poster', '/sub', '/api/browse', '/api/about'].includes(u.pathname) && !accounts.uidFrom(req)) return res.writeHead(401).end();
 
   if (req.method === 'GET' && u.pathname === '/search') {
     const q = (u.searchParams.get('q') || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim(); // спецсимволы ломают язык запросов archive.org
     if (!q || q.length > 100) return res.writeHead(400).end();
-    return replyJson(res, searchMovies(q));
+    return replyJson(res, searchMovies(q, u.searchParams.get('n') === '12' ? 12 : 5)); // 12 — главная, 5 — подсказки в комнате
   }
   const emoji = req.method === 'GET' && /^\/emoji\/(.+)\.json$/.exec(u.pathname);
   if (emoji) {
@@ -546,6 +573,17 @@ function handle(req, res) {
       ? res.writeHead(200, { 'content-type': p.type, 'cache-control': 'public, max-age=604800', 'x-content-type-options': 'nosniff' }).end(p.body)
       : res.writeHead(404, { 'cache-control': 'public, max-age=86400' }).end()), (e) => {
       console.error('обложка:', e.message);
+      res.writeHead(502).end();
+    });
+  }
+  if (req.method === 'GET' && u.pathname === '/sub') {
+    const id = u.searchParams.get('id') || '';
+    const file = u.searchParams.get('file') || '';
+    if (!ID.test(id) || !isSubPath(file)) return res.writeHead(400).end();
+    return subtitles(id, file).then((text) => (text
+      ? res.writeHead(200, { 'content-type': 'text/vtt; charset=utf-8', 'cache-control': 'public, max-age=86400', 'x-content-type-options': 'nosniff' }).end(text)
+      : res.writeHead(404).end()), (e) => {
+      console.error('субтитры:', e.message);
       res.writeHead(502).end();
     });
   }

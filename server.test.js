@@ -216,6 +216,7 @@ test('поиск фильмов идёт через сервер к archive.org'
     if (archiveDown) return new Response('', { status: 503 });
     if (String(url).includes('/download/slow/')) return new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array([0])); } }), { status: 200 }); // фильм, который качается вечно
     if (String(url).includes('/download/end/')) return new Response('', { status: 416, headers: { 'content-range': 'bytes */10' } });
+    if (String(url).includes('/download/film-1/film-1.asr.srt')) return new Response('\uFEFF1\r\n00:00:01,000 --> 00:00:02,500\r\nПривет\r\n');
     if (String(url).includes('/download/')) {
       return new Response('abc', { status: 206, headers: { 'content-range': 'bytes 0-2/10', 'content-length': '3', 'content-type': 'text/html' } });
     }
@@ -236,6 +237,8 @@ test('поиск фильмов идёт через сервер к archive.org'
       { name: 'sd_512kb.mp4', format: '512Kb MPEG4', height: '480', size: '700000000' }, // хуже формат при том же разрешении
       { name: 'clip.mov', format: 'QuickTime', height: '360', size: '5000000' },
       { name: 'low_512kb.mp4', format: '512Kb MPEG4', height: '240', size: '407000000' },
+      { name: 'film-1.asr.srt', size: '1000' },
+      { name: 'huge.srt', size: '900000' }, // слишком большой: не предлагаем
     ] });
   };
   await new Promise((ok) => server.listen(0, ok));
@@ -272,12 +275,25 @@ test('поиск фильмов идёт через сервер к archive.org'
       { url: '/video?id=film-1&file=clip.mov', label: '360p · 5 МБ' },
       { url: '/video?id=film-1&file=low_512kb.mp4', label: '240p · 407 МБ' },
     ],
+    subs: [{ url: '/sub?id=film-1&file=film-1.asr.srt', label: 'English (авто)' }],
   });
   // Без разрешения и размера: обычный MPEG4 лучше «512Kb», подпись — формат.
   assert.deepStrictEqual(await (await get('/movie?id=film-2')).json(), {
     pick: 0,
     options: [{ url: '/video?id=film-2&file=new.mp4', label: 'MPEG4' }],
+    subs: [],
   });
+
+  // Субтитры: .srt превращается в WebVTT (запятая в времени → точка, без BOM); посторонние файлы и пути не пускаем.
+  const sub = await get('/sub?id=film-1&file=film-1.asr.srt');
+  assert.strictEqual(sub.status, 200);
+  assert.match(sub.headers.get('content-type'), /^text\/vtt/);
+  assert.strictEqual(await sub.text(), 'WEBVTT\n\n1\n00:00:01.000 --> 00:00:02.500\nПривет\n');
+  assert.strictEqual((await get('/sub?id=film-1&file=clip.mov')).status, 400);
+  assert.strictEqual((await get('/sub?id=film-1&file=..%2Fx.srt')).status, 400);
+  assert.strictEqual((await get('/sub?id=..%2Fx&file=a.srt')).status, 400);
+  await get('/search?n=12&q=nosferatu');
+  assert.strictEqual(asked.at(-1).url.searchParams.get('rows'), '12');
 
   // /video отдаёт файл archive.org частями и пересылает Range.
   const video = await get('/video?id=film-1&file=dir%2Ffilm+1.ia.mp4', { range: 'bytes=0-2' });

@@ -585,5 +585,49 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.match(await galaxy.getAttribute('#shelves .shelf:first-child .bar i', 'style'), /width: 11%/);
     await galaxy.locator('#shelves .shelf:first-child .tile').click();
     assert.strictEqual(await galaxy.textContent('#sheetPlay'), '▶ Продолжить с 10:00');
+    await galaxy.click('#sheetClose');
+  });
+
+  await t.test('поиск на главной, рекомендации, субтитры и перемотка на 10 секунд', async () => {
+    const f = (id, title, year = '1930') => ({ id, title, year });
+    const [nos, dra, vam, hum] = [f('film-1', 'Nosferatu', '1922'), f('film-3', 'Dracula'), f('film-4', 'Vampyr'), f('film-5', 'Humor')];
+    await galaxy.route('**/api/browse', (r) => r.fulfill({ json: [{ title: 'Популярное', films: [nos, hum] }, { title: 'Ужасы', films: [nos, dra, vam] }, { title: 'Комедии', films: [hum] }] }));
+    await galaxy.route(/\/search\?/, (r) => r.fulfill({ json: [dra, vam] }));
+    await galaxy.route(/\/movie\?id=/, (r) => r.fulfill({ json: { pick: 0, options: [{ url: `${media}/video.webm`, label: '480p' }], subs: [{ url: '/sub?id=film-1&file=a.srt', label: 'English (авто)' }] } }));
+    await galaxy.route(/\/sub\?/, (r) => r.fulfill({ contentType: 'text/vtt', body: 'WEBVTT\n\n00:00:00.000 --> 00:00:30.000\nПривет\n' }));
+    await galaxy.evaluate(() => { catalog = null; localStorage.setItem('mylist', JSON.stringify([{ id: 'film-1', title: 'Nosferatu', year: '1922' }])); localStorage.removeItem('resume'); renderBrowse(); });
+    await tab(galaxy, 'home');
+
+    // Рекомендация по жанру «Ужасы»: фильмы ряда без уже виденного Носферату.
+    await galaxy.locator('#shelves .shelf h3:has-text("Потому что вы смотрели «Nosferatu»")').waitFor();
+    const rec = galaxy.locator('#shelves .shelf:has(h3:has-text("Потому что")) .tile b');
+    assert.deepStrictEqual(await rec.allTextContents(), ['Dracula', 'Vampyr']);
+
+    // Поиск на главной: плитки результатов, карточка по нажатию, очистка.
+    await galaxy.fill('#hq', 'vamp');
+    await galaxy.waitForSelector('#homeResults .tile b');
+    assert.deepStrictEqual(await galaxy.locator('#homeResults .tile b').allTextContents(), ['Dracula', 'Vampyr']);
+    await galaxy.locator('#homeResults .tile:has-text("Vampyr")').click();
+    assert.strictEqual(await galaxy.textContent('#sheetTitle'), 'Vampyr');
+    await galaxy.click('#sheetClose');
+    await galaxy.click('#hqClear');
+    assert.strictEqual(await galaxy.locator('#homeResults .tile').count(), 0);
+
+    // В комнате: субтитры включаются выбором, перемотка на 10 секунд.
+    await galaxy.locator('#shelves .tile:has-text("Nosferatu")').first().click();
+    await galaxy.click('#sheetPlay');
+    await galaxy.waitForSelector('#subBox:not([hidden])');
+    await galaxy.waitForSelector('#playerBar:not([hidden])');
+    assert.deepStrictEqual(await galaxy.locator('#sub option').allTextContents(), ['Выкл', 'English (авто)']);
+    await galaxy.selectOption('#sub', { label: 'English (авто)' });
+    await galaxy.waitForFunction(() => document.getElementById('v').textTracks[0]?.cues?.length === 1);
+    assert.strictEqual(await galaxy.evaluate(() => document.getElementById('v').textTracks[0].mode), 'showing');
+    await galaxy.selectOption('#sub', { label: 'Выкл' });
+    assert.strictEqual(await galaxy.locator('#v track').count(), 0);
+    await galaxy.click('#fwd10');
+    const t = await galaxy.evaluate(() => [document.getElementById('v').currentTime, document.getElementById('v').duration]);
+    near(t[0], Math.min(t[1], 10), 1);
+    await galaxy.click('#back10');
+    assert.ok((await galaxy.evaluate(() => document.getElementById('v').currentTime)) < t[0]);
   });
 });
