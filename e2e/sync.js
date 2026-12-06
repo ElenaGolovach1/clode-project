@@ -630,4 +630,42 @@ test('два телефона смотрят синхронно', async (t) => {
     await galaxy.click('#back10');
     assert.ok((await galaxy.evaluate(() => document.getElementById('v').currentTime)) < t[0]);
   });
+
+  await t.test('профили: добавить, переключить, у каждого свои список и оценки; удалить', async () => {
+    await galaxy.click('#back');
+    await tab(galaxy, 'me');
+    const mainName = await galaxy.textContent('#meName');
+    await galaxy.click('#profSwitch');
+    await galaxy.click('#profAdd');
+    await galaxy.fill('#profName', 'Миша');
+    await galaxy.click('#profColors button:nth-child(4)');
+    await galaxy.click('#profForm button:has-text("Сохранить")');
+    await galaxy.waitForSelector('#profList .profRow:nth-child(2) .profPick[aria-current]'); // новый профиль выбран сам
+    assert.strictEqual(await galaxy.locator('#profList .profRow').count(), 2);
+    await galaxy.click('#profClose');
+    assert.strictEqual(await galaxy.textContent('#meName'), 'Миша');
+    assert.strictEqual(await galaxy.textContent('#tabAva'), 'М');
+    assert.strictEqual(await galaxy.evaluate(() => document.getElementById('name').value), 'Миша');
+
+    // У Миши пустой список (у основного профиля он есть) и свой отзыв.
+    assert.strictEqual(await galaxy.evaluate(() => readList('mylist').length), 0);
+    assert.ok(await galaxy.evaluate(() => { profile = 0; const n = readList('mylist').length; profile = 1; return n > 0; }));
+    const mish = await galaxy.evaluate(async () => {
+      const d = await rate('film-1', 4, 'Отзыв Миши');
+      return [d.mine, d.list.find((x) => x.mine)?.name];
+    });
+    assert.deepStrictEqual(mish, [{ stars: 4, text: 'Отзыв Миши' }, 'Миша']);
+    await galaxy.click('#profSwitch');
+    await galaxy.locator('#profList .profPick').first().click(); // назад в основной профиль
+    assert.strictEqual(await galaxy.textContent('#meName'), mainName);
+    assert.strictEqual(await galaxy.evaluate(async () => (await filmApi('film-1', true)).mine), null); // у основного оценки нет
+
+    // Удаление: профиль и его отзыв пропадают, выбран основной.
+    await galaxy.click('#profSwitch');
+    await galaxy.locator('#profList .profRow:nth-child(2) .profEdit').click();
+    await galaxy.click('#profDel');
+    await galaxy.waitForFunction(() => document.querySelectorAll('#profList .profRow').length === 1);
+    assert.strictEqual(await galaxy.evaluate(async () => (await filmApi('film-1', true)).n), 0);
+    await galaxy.click('#profClose');
+  });
 });

@@ -137,6 +137,27 @@
   #loginState.ok { color: var(--ok); }
   #codeOut { margin: 14px 0; padding: 14px; border-radius: 14px; background: var(--field); text-align: center; font: 700 22px/1.3 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .06em; user-select: all; overflow-wrap: anywhere; }
   #codeView button { display: block; width: 100%; margin-top: 10px; }
+  #profSwitch { display: flex; align-items: center; gap: 6px; justify-self: start; padding: 0; background: none; font-size: 20px; }
+  #profSwitch svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  #profSheet { box-sizing: border-box; width: 100%; max-width: 560px; margin: auto auto 0; padding: 20px 20px 24px; border: 1px solid var(--line); border-radius: 22px 22px 0 0; background: var(--card); color: var(--text); box-shadow: 0 -10px 60px #000c; max-height: 92dvh; overflow: hidden auto; }
+  #profSheet::backdrop { background: #000b; }
+  #profSheet[open] { animation: sheetUp .32s cubic-bezier(.2, .8, .3, 1); }
+  #profSheet h2 { font-size: 20px; margin: 0 40px 6px 0; }
+  .profRow { display: flex; align-items: center; gap: 4px; margin-top: 8px; }
+  .profPick { flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; padding: 10px 12px; text-align: left; background: var(--field); border: 1px solid var(--line); font-weight: 600; }
+  .profPick span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .profPick .tick { color: var(--accent2); font-size: 20px; }
+  .profPick[aria-current] { border-color: var(--accent2); }
+  .profEdit { flex: none; min-width: 44px; min-height: 44px; padding: 0; background: none; color: var(--muted); font-size: 18px; }
+  #profAdd { width: 100%; margin-top: 12px; }
+  #profForm { margin-top: 12px; padding-top: 6px; border-top: 1px solid var(--line); }
+  #profForm input { width: 100%; margin-top: 6px; }
+  .swatches { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+  .swatches button { background-image: none; box-shadow: none; width: 38px; height: 38px; padding: 0; border-radius: 50%; border: 3px solid transparent; }
+  .swatches button[aria-pressed=true] { border-color: #fff; }
+  #profForm .row button { flex: 1; }
+  #profMsg { color: #fca5a5; margin: 8px 0 0; }
+  #profClose { position: absolute; top: 14px; right: 14px; min-width: 40px; min-height: 40px; padding: 0; background: var(--field); }
   #codeLink { justify-self: start; margin-top: 4px; font-size: 14px; }
   #authClose { position: absolute; top: 12px; right: 12px; min-width: 40px; min-height: 40px; padding: 0; background: var(--field); }
   #authMsg { color: #fca5a5; margin: 10px 0 0; }
@@ -414,7 +435,7 @@
   <div class="card" data-pane="me">
     <div id="meBox" hidden>
       <label id="meAvaBtn" title="Сменить фото"><span id="meAva" class="ava big" aria-hidden="true"></span><input id="avaInput" type="file" accept="image/*" aria-label="Сменить фото профиля"></label>
-      <div><b>@<span id="meLogin"></span></b><button type="button" id="codeLink" class="link"></button></div>
+      <div><button type="button" id="profSwitch" aria-haspopup="dialog"><b id="meName"></b><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><span class="note">@<span id="meLogin"></span></span><button type="button" id="codeLink" class="link"></button></div>
       <button type="button" id="logout" class="ghost">Выйти</button>
     </div>
     <div id="nameBox">
@@ -601,6 +622,20 @@
     <p id="sheetDesc"></p>
   </div>
 </dialog>
+<dialog id="profSheet" aria-labelledby="profTitle">
+  <button type="button" id="profClose" aria-label="Закрыть">✕</button>
+  <h2 id="profTitle">Профили</h2>
+  <p class="note" style="margin:0">У каждого профиля свои оценки, отзывы, список и «Продолжить просмотр».</p>
+  <div id="profList"></div>
+  <button type="button" id="profAdd" class="ghost">＋ Добавить профиль</button>
+  <form id="profForm" hidden>
+    <label for="profName" style="margin-top:6px">Имя профиля</label>
+    <input id="profName" maxlength="24" autocomplete="off" placeholder="Например: Миша">
+    <div id="profColorBox"><label style="margin-top:12px">Цвет</label><div id="profColors" class="swatches" role="group" aria-label="Цвет профиля"></div></div>
+    <p id="profMsg" role="alert"></p>
+    <div class="row"><button>Сохранить</button><button type="button" id="profDel" class="ghost">Удалить</button></div>
+  </form>
+</dialog>
 <dialog id="viewer" aria-label="Фото"><button type="button" id="viewerClose" aria-label="Закрыть фото">✕</button><img alt="Фото"></dialog>
 <p id="toast" role="alert" hidden></p>
 
@@ -660,30 +695,56 @@ $('name').value = store.get('name') || '';
 // Аккаунт необязателен. Вошёл — в комнате имя и фото берутся из аккаунта (сервер сам смотрит cookie).
 let account = null;
 let accountsOn = false;
+// Профили внутри аккаунта, как переключатель аккаунтов в Инстаграме: основной (id 0) — сам аккаунт, остальные — из account.profiles.
+// У каждого профиля свои оценки, отзывы, «Мой список», «Продолжить просмотр» и просмотренное.
+const HUES = [262, 330, 12, 38, 150, 190, 215, 285];
+const hue = (c) => `hsl(${HUES[c] ?? HUES[0]} 55% 30%)`; // 30%: белая буква читается на любом цвете
+let profile = 0; // id выбранного профиля
+const profiles = () => [{ id: 0, name: account?.name || '', color: 0, main: true }, ...(account?.profiles || []).map((q) => ({ id: q.id, name: q.n, color: q.c, main: false }))];
+const curProfile = () => profiles().find((q) => q.id === profile) || profiles()[0];
+const dk = (k) => (profile && account ? `${k}.${account.id}.${profile}` : k); // у основного профиля — прежние ключи
 let authMode = 'login';
 const PERSON = $('tabAva').innerHTML; // значок человечка во вкладке «Профиль», пока не вошли
 function showAccount(user) {
   account = user;
+  profile = user ? Number(store.get('profile.' + user.id)) || 0 : 0;
+  if (!profiles().some((q) => q.id === profile)) profile = 0; // профиль могли удалить на другом телефоне
   renderTalk(); // своя оценка у каждого аккаунта своя
   renderBrowse();
   $('meBox').hidden = !user;
   $('delBox').hidden = !user;
   $('authLinks').hidden = Boolean(user) || !accountsOn;
   paintInvite();
+  paintMe();
+}
+// Имя, цвет и фото выбранного профиля: наверху «Профиля», в нижней вкладке и в поле имени.
+function paintMe() {
   const t = $('tabAva');
-  if (!user) {
+  if (!account) {
     t.innerHTML = PERSON;
     t.style.backgroundColor = '';
     return setPhoto(t, '');
   }
-  $('meLogin').textContent = user.login;
-  $('name').value = user.name;
-  for (const a of [$('meAva'), t]) { // вкладка «Профиль» — с вашей аватаркой, как в Инстаграме
-    a.style.backgroundColor = `hsl(${parseInt(user.id.slice(0, 4), 16) % 360} 55% 30%)`;
-    a.textContent = ([...user.name][0] || '?').toUpperCase();
-    setPhoto(a, user.ava);
+  const cur = curProfile();
+  $('meLogin').textContent = account.login;
+  $('meName').textContent = cur.name;
+  $('name').value = cur.name;
+  $('avaInput').disabled = !cur.main; // фото общее у аккаунта: меняется только в основном профиле
+  $('meAvaBtn').title = cur.main ? 'Сменить фото' : '';
+  for (const a of [$('meAva'), t]) { // вкладка «Профиль» — с аватаркой профиля, как в Инстаграме
+    a.style.backgroundColor = cur.main ? `hsl(${parseInt(account.id.slice(0, 4), 16) % 360} 55% 30%)` : hue(cur.color);
+    a.textContent = ([...cur.name][0] || '?').toUpperCase();
+    setPhoto(a, cur.main ? account.ava : '');
   }
-  $('codeLink').textContent = user.has_code ? 'Новый код восстановления' : '⚠️ Создайте код восстановления пароля';
+  $('codeLink').textContent = account.has_code ? 'Новый код восстановления' : '⚠️ Создайте код восстановления пароля';
+}
+function setProfile(id) {
+  if (!account || !profiles().some((q) => q.id === id)) return;
+  profile = id;
+  store.set('profile.' + account.id, String(id));
+  paintMe();
+  renderTalk();
+  renderBrowse();
 }
 async function authApi(path, body, method = 'POST') {
   const r = await fetch('/api/' + path, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
@@ -809,7 +870,10 @@ $('delAccount').onclick = () => {
 };
 $('name').addEventListener('change', () => {
   const name = $('name').value.trim();
-  if (account && name && name !== account.name) authApi('profile', { name }).then((d) => showAccount(d.user), (e) => toast(e.message));
+  const cur = account && curProfile();
+  if (!cur || !name || name === cur.name) return paintMe();
+  const done = (d) => { account = d.user; paintMe(); };
+  (cur.main ? authApi('profile', { name }) : authApi('profiles', { id: cur.id, name, color: cur.color })).then(done, (e) => { toast(e.message); paintMe(); });
 });
 $('avaInput').onchange = async () => {
   const file = $('avaInput').files[0];
@@ -910,7 +974,7 @@ function join(code, mode = '', title = '') {
   status('Подключение…');
   $('status').focus(); // нажатая кнопка исчезла: фокус (и VoiceOver) — на строку статуса
   // сам переподключается при обрыве; mode и title нужны только при создании комнаты
-  es = new EventSource('/events?' + new URLSearchParams({ room, id: me, name: name || 'Гость', mode, title }));
+  es = new EventSource('/events?' + new URLSearchParams({ room, id: me, name: name || 'Гость', profile, mode, title }));
   es.onmessage = (e) => {
     try {
       onMessage(JSON.parse(e.data));
@@ -1828,12 +1892,12 @@ const findStatus = (text) => { $('findStatus').textContent = text; };
 // Обсуждения после фильма. «Мои фильмы» — что смотрели в этом браузере (только фильмы из поиска: у них есть id archive.org).
 // У каждого: оценка 1–5, обсуждение вдвоём (комната по приглашению) и публичное (отзывы всех, хранятся на сервере).
 const FILM_ID = /^\w[\w.-]{0,99}$/;
-const myFilms = () => { try { return JSON.parse(store.get('films')) || []; } catch { return []; } };
+const myFilms = () => { try { return JSON.parse(store.get(dk('films'))) || []; } catch { return []; } };
 function watched(id, title) {
   if (!FILM_ID.test(id || '')) return;
   const list = myFilms();
   const old = list.find((f) => f.id === id);
-  store.set('films', JSON.stringify([{ id, title: title || old?.title || '' }, ...list.filter((f) => f.id !== id)].slice(0, 20)));
+  store.set(dk('films'), JSON.stringify([{ id, title: title || old?.title || '' }, ...list.filter((f) => f.id !== id)].slice(0, 20)));
 }
 function filmOf(url) {
   try {
@@ -1843,7 +1907,7 @@ function filmOf(url) {
 }
 const plural = (n, one, few, many) => (n % 10 === 1 && n % 100 !== 11 ? one : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? few : many);
 const avgText = (f) => (f.n ? `★ ${String(f.avg).replace('.', ',')} · ${f.n} ${plural(f.n, 'оценка', 'оценки', 'оценок')}` : 'Оценок пока нет');
-const filmApi = (id, full) => fetch(`/api/film?${full ? 'full&' : ''}id=${encodeURIComponent(id)}`)
+const filmApi = (id, full) => fetch(`/api/film?${full ? 'full&' : ''}profile=${profile}&id=${encodeURIComponent(id)}`)
   .then(async (r) => (r.ok ? r.json() : Promise.reject(new Error((await r.json().catch(() => ({}))).error || 'Не удалось загрузить'))));
 
 function starsBox(value, label, pick) {
@@ -1863,7 +1927,7 @@ function starsBox(value, label, pick) {
   }
   return box;
 }
-const rate = (film, stars, text) => authApi('review', { film, stars, ...(text !== undefined && { text }) });
+const rate = (film, stars, text) => authApi('review', { film, profile, stars, ...(text !== undefined && { text }) });
 
 function filmRow(f) {
   const row = document.createElement('div');
@@ -2005,7 +2069,7 @@ function replyEl(x) {
     acts.append(linkBtn('Удалить', () => {
       if (!confirm('Удалить ответ?')) return;
       const film = talkFilm;
-      authApi('reply', { id: x.id }, 'DELETE').then(() => filmApi(film, true)).then((d) => talkFilm === film && paintFilm(d), (e) => toast(e.message));
+      authApi('reply', { id: x.id, profile }, 'DELETE').then(() => filmApi(film, true)).then((d) => talkFilm === film && paintFilm(d), (e) => toast(e.message));
     }));
     el.append(acts);
   }
@@ -2031,7 +2095,7 @@ function replyForm(box, acts, r) {
       const film = talkFilm;
       send.disabled = true;
       try {
-        const d = await authApi('reply', { film, to: r.by, text });
+        const d = await authApi('reply', { film, profile, to: r.by, text });
         if (talkFilm === film) paintFilm(d);
       } catch (err) {
         send.disabled = false;
@@ -2045,7 +2109,7 @@ function replyForm(box, acts, r) {
 function deleteReview() {
   if (!confirm('Удалить ваш отзыв? Оценка и ответы под ним тоже удалятся.')) return;
   const film = talkFilm;
-  authApi('review', { film }, 'DELETE').then((d) => { if (talkFilm === film) paintFilm(d); $('reviewMsg').textContent = 'Отзыв удалён'; }, (e) => toast(e.message));
+  authApi('review', { film, profile }, 'DELETE').then((d) => { if (talkFilm === film) paintFilm(d); $('reviewMsg').textContent = 'Отзыв удалён'; }, (e) => toast(e.message));
 }
 async function openFilm(id) {
   talkFilm = id;
@@ -2237,8 +2301,8 @@ $('viewerClose').onclick = (e) => {
 
 // ───── Каталог как в Netflix: баннер «фильм дня», ряды постеров, «Продолжить просмотр», «Мой список».
 // Ряды и описания сервер берёт у archive.org (свободные фильмы). «Мой список» и позиции просмотра — в этом браузере.
-const readList = (k) => { try { const l = JSON.parse(store.get(k)); return Array.isArray(l) ? l.filter((f) => f && FILM_ID.test(f.id || '')) : []; } catch { return []; } };
-const saveList = (k, list, max) => store.set(k, JSON.stringify(list.slice(0, max)));
+const readList = (k) => { try { const l = JSON.parse(store.get(dk(k))); return Array.isArray(l) ? l.filter((f) => f && FILM_ID.test(f.id || '')) : []; } catch { return []; } };
+const saveList = (k, list, max) => store.set(dk(k), JSON.stringify(list.slice(0, max)));
 const brief = (f) => ({ id: f.id, title: String(f.title || '').slice(0, 120), year: f.year || '' });
 const inList = (id) => readList('mylist').some((f) => f.id === id);
 function toggleList(f) {
@@ -2549,6 +2613,116 @@ $('sub').onchange = () => {
   v.append(t);
   t.track.mode = 'showing';
 };
+
+// ───── Переключатель профилей (как переключатель аккаунтов в Инстаграме): имя со стрелкой в «Профиле» или долгое нажатие на вкладку.
+const MAX_PROFILES = 5;
+let editing = null; // { id, color } — id: null (новый), 0 (основной) или номер профиля
+function profAva(q) {
+  const a = document.createElement('span');
+  a.className = 'ava';
+  a.setAttribute('aria-hidden', 'true');
+  a.style.backgroundColor = q.main ? `hsl(${parseInt(account.id.slice(0, 4), 16) % 360} 55% 30%)` : hue(q.color);
+  a.textContent = ([...q.name][0] || '?').toUpperCase();
+  if (q.main) setPhoto(a, account.ava);
+  return a;
+}
+function paintProfiles() {
+  $('profList').replaceChildren(...profiles().map((q) => {
+    const row = document.createElement('div');
+    row.className = 'profRow';
+    const pick = document.createElement('button');
+    pick.type = 'button';
+    pick.className = 'profPick';
+    if (q.id === profile) pick.setAttribute('aria-current', 'true');
+    const name = document.createElement('span');
+    name.textContent = q.name; // textContent: имя не выполняется как HTML
+    const tick = document.createElement('span');
+    tick.className = 'tick';
+    tick.setAttribute('aria-hidden', 'true');
+    tick.textContent = q.id === profile ? '✓' : '';
+    pick.append(profAva(q), name, tick);
+    pick.onclick = () => { setProfile(q.id); $('profSheet').close(); toast(`Профиль: ${q.name}`); };
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'profEdit';
+    edit.setAttribute('aria-label', `Изменить профиль «${q.name}»`);
+    edit.textContent = '✎';
+    edit.onclick = () => openForm(q);
+    row.append(pick, edit);
+    return row;
+  }));
+  $('profAdd').hidden = profiles().length >= MAX_PROFILES;
+}
+function paintColors() {
+  $('profColors').replaceChildren(...HUES.map((_, c) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.style.backgroundColor = hue(c);
+    b.setAttribute('aria-label', `Цвет ${c + 1}`);
+    b.setAttribute('aria-pressed', String(editing.color === c));
+    b.onclick = () => { editing.color = c; paintColors(); };
+    return b;
+  }));
+}
+function openForm(q) { // q — профиль для правки; без q — новый
+  editing = q ? { id: q.id, color: q.color } : { id: null, color: Math.floor(Math.random() * HUES.length) };
+  $('profName').value = q ? q.name : '';
+  $('profMsg').textContent = '';
+  $('profColorBox').hidden = Boolean(q?.main); // у основного профиля цвета нет: у него фото
+  $('profDel').hidden = !q || q.main;
+  $('profForm').hidden = false;
+  paintColors();
+  $('profName').focus();
+}
+function openProfiles() {
+  if (!account) return;
+  $('profForm').hidden = true;
+  paintProfiles();
+  if (!$('profSheet').open) $('profSheet').showModal();
+}
+$('profSwitch').onclick = openProfiles;
+$('profAdd').onclick = () => openForm(null);
+$('profClose').onclick = () => $('profSheet').close();
+$('profSheet').addEventListener('click', (e) => { if (e.target === $('profSheet')) $('profSheet').close(); });
+$('profForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const name = $('profName').value.trim();
+  if (!name) return ($('profMsg').textContent = 'Введите имя');
+  try {
+    const d = editing.id === 0 ? await authApi('profile', { name })
+      : await authApi('profiles', { ...(editing.id !== null && { id: editing.id }), name, color: editing.color });
+    account = d.user;
+    if (editing.id === null) setProfile(d.profile); // новый профиль сразу выбираем
+    paintMe();
+    paintProfiles();
+    $('profForm').hidden = true;
+  } catch (err) {
+    $('profMsg').textContent = err.message;
+  }
+};
+$('profDel').onclick = async () => {
+  const q = profiles().find((x) => x.id === editing.id);
+  if (!q || q.main || !confirm(`Удалить профиль «${q.name}»? Его оценки, отзывы и списки удалятся.`)) return;
+  try {
+    account = (await authApi('profiles', { id: q.id }, 'DELETE')).user;
+    for (const k of ['films', 'mylist', 'resume']) { try { localStorage.removeItem(`${k}.${account.id}.${q.id}`); } catch { /* не страшно */ } }
+    if (profile === q.id) setProfile(0);
+    paintMe();
+    paintProfiles();
+    $('profForm').hidden = true;
+  } catch (err) {
+    $('profMsg').textContent = err.message;
+  }
+};
+// Долгое нажатие на вкладку «Профиль» открывает переключатель, как в Инстаграме.
+{
+  let hold, held = false;
+  const meTab = document.querySelector('#tabs [data-go=me]');
+  meTab.addEventListener('pointerdown', () => { held = false; hold = setTimeout(() => { if (account) { held = true; openProfiles(); } }, 550); });
+  for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) meTab.addEventListener(ev, () => clearTimeout(hold));
+  meTab.addEventListener('contextmenu', (e) => { if (account) e.preventDefault(); });
+  $('tabs').addEventListener('click', (e) => { if (held) { held = false; e.stopPropagation(); } }, true);
+}
 $('browse').hidden = Boolean(params.get('room')); // пришли по приглашению: сначала комната, каталог — когда выйдут
 </script>
 </body>
