@@ -12,23 +12,23 @@ const enabled = remote || !process.env.RENDER;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const LOGIN = /^[a-z0-9_]{3,20}$/;
-const COLS = 'id,login,name,avatar_v,recovery,profiles';
+const COLS = 'id,login,name,avatar_v,recovery';
 const AVATAR_MAX = 150 * 1024;
 
 // Новые ключи Supabase (sb_secret_…) идут только в apikey, старый service_role (JWT) — ещё и в Authorization.
 const HEADERS = { apikey: KEY, 'content-type': 'application/json', ...(KEY && !KEY.startsWith('sb_') && { authorization: `Bearer ${KEY}` }) };
 
-// Колонки recovery и profiles добавляют руками (alter table): пока колонки нет, запрос повторяем без неё —
-// вход и регистрация работают, а возможность включится сама, как только колонка появится.
-async function rest(method, query, body, skip = []) {
+async function rest(method, query, body) {
   try {
-    return await call(method, query.replace(new RegExp(skip.map((c) => `,${c}`).join('|') || '$^', 'g'), ''), body && Object.fromEntries(Object.entries(body).filter(([k]) => !skip.includes(k))));
+    return await call(method, query, body);
   } catch (e) {
-    const col = ['recovery', 'profiles'].find((c) => !skip.includes(c) && new RegExp(c).test(e.message));
-    if (!col) throw e;
-    console.error(`в базе нет колонки ${col}: alter table public.users add column ${col} ${col === 'profiles' ? "jsonb not null default '[]'::jsonb" : 'text'};`);
-    if (body && !Object.keys(body).filter((k) => k !== col && !skip.includes(k)).length) throw e; // запрос был только про эту колонку
-    return rest(method, query, body, [...skip, col]);
+    // Колонку recovery добавляют руками (alter table): пока её нет, этот запрос повторяем без неё —
+    // вход и регистрация работают, а восстановление включится само, как только колонка появится.
+    if (!/recovery/.test(e.message)) throw e;
+    console.error('в базе нет колонки recovery: alter table public.users add column recovery text;');
+    const { recovery, ...others } = body || {};
+    if (body && !Object.keys(others).length) throw e; // запрос был только про код
+    return call(method, query.replace(',recovery', ''), body && others);
   }
 }
 async function call(method, query, body, table = 'users', prefer = 'return=representation') {
@@ -45,12 +45,7 @@ async function call(method, query, body, table = 'users', prefer = 'return=repre
 
 const mem = new Map(); // id -> пользователь, когда базы нет
 // Наружу — без хэшей; has_code: есть ли код восстановления.
-// Профили: основной — сам аккаунт (id 0), остальные хранятся списком в users.profiles: [{ id: 1..9, n: имя, c: цвет 0–7 }].
-const MAX_EXTRA = 4;
-const PROFILE_COLORS = 8;
-const cleanProfiles = (x) => (Array.isArray(x) ? x : []).filter((q) => q && Number.isInteger(q.id) && q.id >= 1 && q.id <= 9 && typeof q.n === 'string' && q.n)
-  .slice(0, MAX_EXTRA).map((q) => ({ id: q.id, n: q.n.slice(0, 24), c: Number.isInteger(q.c) && q.c >= 0 && q.c < PROFILE_COLORS ? q.c : 0 }));
-const pub = (u) => u && { id: u.id, login: u.login, name: u.name, avatar_v: u.avatar_v, has_code: Boolean(u.recovery), profiles: cleanProfiles(u.profiles) };
+const pub = (u) => u && { id: u.id, login: u.login, name: u.name, avatar_v: u.avatar_v, has_code: Boolean(u.recovery) };
 
 // id и логин в запросы попадают только после проверки UUID / LOGIN.
 const db = remote ? {
@@ -117,21 +112,10 @@ function setSession(req, res, id) {
 const cache = new Map(); // id -> { name, avatar_v } или null (аккаунт удалён)
 function remember(u) {
   if (cache.size > 5000) cache.clear();
-  if (u) cache.set(u.id, { name: u.name, avatar_v: u.avatar_v, profiles: cleanProfiles(u.profiles) });
+  if (u) cache.set(u.id, { name: u.name, avatar_v: u.avatar_v });
   return u;
 }
 const cached = (id) => cache.get(id);
-// Профиль, под которым человек сидит в комнате и пишет отзывы: проверяем по аккаунту, а не верим браузеру.
-// p — id профиля из запроса (пусто или 0 — основной); null, если такого профиля нет.
-function profileOf(uid, p) {
-  const u = cache.get(uid);
-  if (!u) return null;
-  const id = p === undefined || p === null || p === '' ? 0 : Number(p);
-  if (id === 0) return { id: 0, name: u.name, color: 0, main: true, avatar_v: u.avatar_v };
-  const q = Number.isInteger(id) && u.profiles.find((x) => x.id === id);
-  return q ? { id, name: q.n, color: q.c, main: false, avatar_v: 0 } : null;
-}
-const profileCleanup = []; // что убрать при удалении профиля (отзывы): подключает reviews.js
 async function load(id) {
   const u = await db.byId(id);
   if (!u) cache.set(id, null);
@@ -304,36 +288,6 @@ function route(req, res, u) {
         })
         .catch(oops);
     }
-    // Профили внутри аккаунта: добавить (или изменить, если есть id) и удалить. Основной профиль — сам аккаунт, его не удалить.
-    if (p === '/api/profiles') {
-      return db.byId(uid).then(async (cur) => {
-        if (!cur) return fail(res, 401, 'Аккаунт не найден');
-        const list = cleanProfiles(cur.profiles);
-        let next, made;
-        if (req.method === 'DELETE') {
-          if (!list.some((q) => q.id === b.id)) return fail(res, 404, 'Профиль не найден');
-          next = list.filter((q) => q.id !== b.id);
-          await Promise.all(profileCleanup.map((f) => f(uid, b.id)));
-        } else {
-          const name = cleanName(b.name);
-          if (!name) return fail(res, 400, 'Имя не может быть пустым');
-          if (!Number.isInteger(b.color) || b.color < 0 || b.color >= PROFILE_COLORS) return fail(res, 400, 'Выберите цвет');
-          if (b.id === undefined) { // новый
-            const id = [1, 2, 3, 4, 5, 6, 7, 8, 9].find((i) => !list.some((q) => q.id === i));
-            if (list.length >= MAX_EXTRA) return fail(res, 400, `Не больше ${MAX_EXTRA + 1} профилей`);
-            next = [...list, { id, n: name, c: b.color }];
-            made = id;
-          } else {
-            if (!list.some((q) => q.id === b.id)) return fail(res, 404, 'Профиль не найден');
-            next = list.map((q) => (q.id === b.id ? { id: q.id, n: name, c: b.color } : q));
-            made = b.id;
-          }
-        }
-        const saved = await db.update(uid, { profiles: next });
-        if (!saved) return fail(res, 401, 'Аккаунт не найден');
-        done(remember({ ...saved, profiles: next }), { profile: made });
-      }).catch((e) => (/profiles/.test(e.message) ? fail(res, 503, 'Профили пока не включены') : oops(e)));
-    }
     if (p === '/api/profile') {
       const name = cleanName(b.name);
       if (!name) return fail(res, 400, 'Имя не может быть пустым');
@@ -357,4 +311,4 @@ const ping = () => remote && rest('GET', '?select=id&limit=1').catch((e) => cons
 // Смотреть только с аккаунтом — когда аккаунты в настоящей базе. В памяти (локально, тесты) они пропадают при перезапуске, там не требуем.
 // Для отзывов (reviews.js): та же база, лимиты и разбор запросов.
 const table = remote ? (name, method, query, body, prefer) => call(method, query, body, name, prefer) : null;
-module.exports = { route, uidFrom, cached, profileOf, profileCleanup, load, avatarUrl, enabled, ping, ipOf, tooMany, readRaw, json, fail, table, required: remote };
+module.exports = { route, uidFrom, cached, load, avatarUrl, enabled, ping, ipOf, tooMany, readRaw, json, fail, table, required: remote };

@@ -642,10 +642,8 @@ function handle(req, res) {
     res.id = id;
     res.uid = uid;
     res.pid = pidOf(id);
-    // профиль выбирает человек, но имя и фото берём у аккаунта; неверный (удалён на другом телефоне) — основной
-    const pf = user && (accounts.profileOf(uid, u.searchParams.get('profile')) || accounts.profileOf(uid, 0));
-    res.name = pf?.name || cleanText(u.searchParams.get('name'), 24) || 'Гость';
-    res.ava = pf?.main ? accounts.avatarUrl(uid, user) : '';
+    res.name = user?.name || cleanText(u.searchParams.get('name'), 24) || 'Гость';
+    res.ava = accounts.avatarUrl(uid, user);
     room.clients.add(res);
     if (room.state) send(res, snapshot(room.state));
     announceViewers(room);

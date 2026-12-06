@@ -497,7 +497,7 @@ test('аккаунты: регистрация, вход, фото в комна
   assert.match(reg.headers.get('set-cookie'), /HttpOnly; SameSite=Lax/);
   const me = cookieOf(reg);
   const { user, code } = await reg.json();
-  assert.deepStrictEqual({ ...user, id: 'x' }, { id: 'x', login: 'anya', name: 'Аня', avatar_v: 0, has_code: true, profiles: [], ava: '' });
+  assert.deepStrictEqual({ ...user, id: 'x' }, { id: 'x', login: 'anya', name: 'Аня', avatar_v: 0, has_code: true, ava: '' });
   assert.match(code, /^[A-HJ-NP-Z2-9]{4}(-[A-HJ-NP-Z2-9]{4}){3}$/); // код восстановления показывается один раз
   const taken = await api('register', { login: 'anya', password: 'other-pass' });
   assert.strictEqual(taken.status, 409);
@@ -661,7 +661,7 @@ test('оценки и отзывы: от 1 до 5, одна запись на ч
   assert.strictEqual((await send('', '/api/reply', 'POST', { film: 'film-1', to: annId, text: 'Привет' })).status, 401);
   assert.strictEqual((await send(bob, '/api/reply', 'POST', { film: 'film-1', to: annId, text: '   ' })).status, 400);
   assert.strictEqual((await send(bob, '/api/reply', 'POST', { film: 'film-1', to: 'не-uuid', text: 'Привет' })).status, 400);
-  assert.strictEqual((await send(bob, '/api/reply', 'POST', { film: 'film-1', to: `${crypto.randomUUID()}:0`, text: 'Привет' })).status, 404); // такого отзыва нет
+  assert.strictEqual((await send(bob, '/api/reply', 'POST', { film: 'film-1', to: crypto.randomUUID(), text: 'Привет' })).status, 404); // такого отзыва нет
   d = await (await send(bob, '/api/reply', 'POST', { film: 'film-1', to: annId, text: ' Согласен\u202e <b>' })).json();
   assert.deepStrictEqual(d.list[0].replies.map((x) => [x.name, x.text, x.mine, x.canDelete]), [['Боря', 'Согласен <b>', true, true]]);
   const replyId = d.list[0].replies[0].id;
@@ -681,64 +681,6 @@ test('оценки и отзывы: от 1 до 5, одна запись на ч
   d = await (await send(ann, '/api/review', 'DELETE', { film: 'film-1' })).json(); // отзыв удалён вместе с ответами
   assert.deepStrictEqual([d.n, d.list, d.mine], [0, [], null]);
   assert.strictEqual((await send(bob, '/api/reply', 'POST', { film: 'film-1', to: annId, text: 'поздно' })).status, 404);
-});
-
-test('профили внутри аккаунта: добавить, изменить, удалить; у каждого свои отзывы и имя в комнате', async (t) => {
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = async (url, opts) => (/archive\.org\/metadata\/film-1\/metadata\/title$/.test(String(url)) ? Response.json({ result: 'Nosferatu' }) : realFetch(url, opts));
-  await new Promise((ok) => server.listen(0, ok));
-  t.after(() => {
-    globalThis.fetch = realFetch;
-    server.closeAllConnections();
-    server.close();
-  });
-  const base = `http://localhost:${server.address().port}`;
-  const send = (cookie, path, method, body) => fetch(`${base}${path}`, { method, headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body) });
-  const reg = await send('', '/api/register', 'POST', { login: 'prof_ann', password: 'long-password', name: 'Аня' });
-  const ann = /^hiki=[^;]*/.exec(reg.headers.get('set-cookie'))[0];
-  assert.deepStrictEqual((await reg.json()).user.profiles, []);
-
-  // Создание: имя и цвет обязательны, не больше пяти профилей (основной + 4).
-  assert.strictEqual((await send('', '/api/profiles', 'POST', { name: 'Миша', color: 2 })).status, 401);
-  assert.strictEqual((await send(ann, '/api/profiles', 'POST', { name: '  ', color: 2 })).status, 400);
-  assert.strictEqual((await send(ann, '/api/profiles', 'POST', { name: 'Миша', color: 8 })).status, 400);
-  let d = await (await send(ann, '/api/profiles', 'POST', { name: ' Миша\u202e ', color: 2 })).json();
-  assert.deepStrictEqual([d.user.profiles, d.profile], [[{ id: 1, n: 'Миша', c: 2 }], 1]);
-  for (const n of ['Папа', 'Мама', 'Дед']) await send(ann, '/api/profiles', 'POST', { name: n, color: 0 });
-  assert.strictEqual((await send(ann, '/api/profiles', 'POST', { name: 'Лишний', color: 0 })).status, 400);
-  assert.strictEqual((await send(ann, '/api/profiles', 'DELETE', { id: 4 })).status, 200);
-  d = await (await send(ann, '/api/profiles', 'POST', { id: 1, name: 'Миша2', color: 3 })).json();
-  assert.deepStrictEqual(d.user.profiles[0], { id: 1, n: 'Миша2', c: 3 });
-  assert.strictEqual((await send(ann, '/api/profiles', 'POST', { id: 9, name: 'Нет', color: 3 })).status, 404);
-  assert.strictEqual((await (await fetch(`${base}/api/me`, { headers: { cookie: ann } })).json()).user.profiles.length, 3);
-
-  // Отзывы: у основного профиля и у «Миша2» свои; чужого профиля нет.
-  const rev = (profile, body) => send(ann, '/api/review', 'POST', { film: 'film-1', profile, ...body });
-  assert.strictEqual((await rev(7, { stars: 3 })).status, 400);
-  await rev(0, { stars: 1, text: 'Скучно' });
-  d = await (await rev(1, { stars: 5, text: 'Супер' })).json();
-  assert.deepStrictEqual([d.n, d.avg, d.mine], [2, 3, { stars: 5, text: 'Супер' }]);
-  assert.deepStrictEqual(d.list.map((x) => [x.name, x.mine, x.by.endsWith(':1')]).sort(), [['Аня', false, false], ['Миша2', true, true]]);
-  const film = (profile) => fetch(`${base}/api/film?id=film-1&full&profile=${profile}`, { headers: { cookie: ann } }).then((r) => r.json());
-  assert.deepStrictEqual((await film(0)).mine, { stars: 1, text: 'Скучно' });
-  assert.deepStrictEqual((await film(99)).mine, { stars: 1, text: 'Скучно' }); // неверный профиль при чтении — основной
-
-  // Основной отвечает «Мише»; ответ виден от имени основного профиля.
-  const mishin = (await film(1)).list.find((x) => x.by.endsWith(':1')).by;
-  d = await (await send(ann, '/api/reply', 'POST', { film: 'film-1', profile: 0, to: mishin, text: 'Согласна' })).json();
-  assert.deepStrictEqual(d.list.find((x) => x.by === mishin).replies.map((x) => [x.name, x.mine]), [['Аня', true]]);
-
-  // В комнате имя берётся из профиля, а не из того, что прислал браузер.
-  const events = reader(await fetch(`${base}/events?room=prof&id=p1&name=Самозванец&profile=1`, { headers: { cookie: ann } }));
-  assert.deepStrictEqual((await events()).members.map((m) => m.name), ['Миша2']);
-  const main = reader(await fetch(`${base}/events?room=prof&id=p2&profile=9`, { headers: { cookie: ann } })); // неверный профиль — основной
-  assert.deepStrictEqual((await main()).members.map((m) => m.name).sort(), ['Аня', 'Миша2']);
-
-  // Удаление профиля убирает его отзывы и ответы; основной профиль остаётся.
-  assert.strictEqual((await send(ann, '/api/profiles', 'DELETE', { id: 1 })).status, 200);
-  d = await film(0);
-  assert.deepStrictEqual([d.n, d.list.map((x) => x.name), d.list[0].replies], [1, ['Аня'], []]);
-  assert.strictEqual((await rev(1, { stars: 5 })).status, 400); // профиля больше нет
 });
 
 test('каталог: ряды по жанрам из archive.org, описание без разметки и ссылок, вход обязателен', async (t) => {
