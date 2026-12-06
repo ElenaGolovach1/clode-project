@@ -48,26 +48,26 @@ npm start
 - Друзья и истории (необязательно: без этого блок в профиле отвечает «пока не включены»): в `users` колонка `nick` (**уникальная**, a-z, 0-9, `_`, 3–20 символов); `friends`: `a` и `b` (внешние ключи на `users`, каскад), `status` (`pending` / `ok`), `at`, первичный ключ `a, b`; `stories`: `id` (uuid), `user_id` (внешний ключ на `users`, каскад), `photo` (JPEG в base64), `text`, `at`. История живёт 24 часа, видна друзьям и автору.
 
 ```sql
-alter table public.users add column nick text;
-create unique index users_nick_key on public.users (nick);
+alter table public.users add column if not exists nick text;
+create unique index if not exists users_nick_key on public.users (nick);
 
-create table public.friends (
+create table if not exists public.friends (
   a uuid not null references public.users(id) on delete cascade,
   b uuid not null references public.users(id) on delete cascade,
   status text not null default 'pending',
   at timestamptz not null default now(),
   primary key (a, b)
 );
-create index friends_b on public.friends (b);
+create index if not exists friends_b on public.friends (b);
 
-create table public.stories (
+create table if not exists public.stories (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.users(id) on delete cascade,
   photo text not null,
   text text not null default '',
   at timestamptz not null default now()
 );
-create index stories_user_at on public.stories (user_id, at desc);
+create index if not exists stories_user_at on public.stories (user_id, at desc);
 
 -- закрыть таблицы для публичных ключей: политики не нужны, сервер ходит секретным ключом (он RLS обходит)
 alter table public.friends enable row level security;
