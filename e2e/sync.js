@@ -484,8 +484,9 @@ test('два телефона смотрят синхронно', async (t) => {
   await t.test('кнопка «Назад» и «назад» телефона выводят из комнаты на главную', async () => {
     const p = await phone('Galaxy S9+');
     await p.goto(app);
-    assert.ok(await p.isHidden('#newPrivate')); // гостю кнопки создания комнаты не показываем
+    assert.ok(await p.isHidden('#newPrivate')); // на главной кнопки создания комнаты нет
     await logIn(p, 'gosha'); // зарегистрирован в тесте выше
+    await tab(p, 'rooms'); // «Комната по приглашению» теперь на вкладке «Комнаты», а не на главной
     await p.click('#newPrivate');
     await p.waitForSelector('#watch:not([hidden])');
     await p.fill('#url', `${media}/video.webm`);
@@ -496,6 +497,7 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.strictEqual(new URL(p.url()).search, '');
     assert.strictEqual(await p.evaluate(() => document.getElementById('v').getAttribute('src')), null); // фильм не играет за кадром
     assert.ok(await p.isHidden('#toast')); // и ошибки видео не всплывает
+    await tab(p, 'rooms');
     await p.click('#newPrivate');
     await p.waitForSelector('#watch:not([hidden])');
     await p.goBack();
