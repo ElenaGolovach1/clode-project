@@ -1033,7 +1033,7 @@ test('друзья в Supabase: таблиц ещё нет — понятное 
     req.on('end', () => {
       const u = new URL(req.url, 'http://x');
       seen.push(`${req.method} ${u.pathname}${u.search}`);
-      if (/\/(friends|stories)$/.test(u.pathname)) return res.writeHead(404, { 'content-type': 'application/json' }).end('{"message":"Could not find the table \'public.friends\'"}');
+      if (/\/(friends|stories)$/.test(u.pathname)) return res.writeHead(404, { 'content-type': 'application/json' }).end('{"code":"PGRST205","message":"Could not find the table \'public.friends\'"}');
       if (req.method === 'PATCH') return res.writeHead(409).end('{}'); // ник занят (unique)
       res.writeHead(200, { 'content-type': 'application/json' }).end('[]');
     });
@@ -1057,7 +1057,7 @@ test('друзья в Supabase: таблиц ещё нет — понятное 
 
   const friends = await fetch(`${base}/api/friends`, { headers: { cookie } });
   assert.strictEqual(friends.status, 503);
-  assert.match((await friends.json()).error, /пока не включены: в базе нет таблицы? friends/);
+  assert.match((await friends.json()).error, /пока не включены: в базе нет таблицы? friends.*\(код PGRST205\)/);
   const nick = await fetch(`${base}/api/nick`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: '{"nick":"taken_nick"}' });
   assert.strictEqual(nick.status, 409);
   assert.ok(seen.some((s) => s.startsWith(`PATCH /rest/v1/users?id=eq.${id}`)));

@@ -77,6 +77,8 @@ alter table public.stories enable row level security;
 notify pgrst, 'reload schema';
 ```
 
+Если RLS включён, а в `SUPABASE_KEY` лежит публичный ключ (anon / publishable), запись в новые таблицы не пройдёт (ошибка с кодом 42501): нужен именно секретный `sb_secret_…`. Ошибка с кодом PGRST205 значит, что API Supabase ещё не обновил схему: выполните `notify pgrst, 'reload schema';`.
+
 Если Supabase предложит «Запустите и включите RLS», выбирайте его. То же стоит включить и на старых таблицах (там пароли и отзывы), если ещё не включено: `alter table public.users enable row level security;`, затем `reviews` и `replies`. Сайт от этого не пострадает, пока в `SUPABASE_KEY` секретный ключ `sb_secret_…`, а не публичный.
 
 Заголовок `cf-connecting-ip` считается настоящим адресом человека для лимитов: это верно на Render (перед ним Cloudflare). На другом хостинге без Cloudflare его можно подделать.

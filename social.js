@@ -117,7 +117,8 @@ function route(req, res, u) {
     if (res.headersSent) return;
     // колонки nick или таблиц friends/stories ещё нет в базе (или API Supabase не обновил схему) — пишем, чего именно
     const miss = /friends/.test(e.message) ? 'таблицы friends' : /stories/.test(e.message) ? 'таблицы stories' : /nick/.test(e.message) ? 'колонки nick' : '';
-    if (miss) return fail(res, 503, `Друзья и истории пока не включены: в базе нет ${miss}. Выполните SQL из README.`);
+    const code = /"code":"([A-Z0-9]+)"/.exec(e.message)?.[1]; // PGRST205 — кэш схемы, 42501 — RLS и несекретный ключ
+    if (miss) return fail(res, 503, `Друзья и истории пока не включены: в базе нет ${miss}. Выполните SQL из README.${code ? ` (код ${code})` : ''}`);
     fail(res, 502, 'Сервер не отвечает. Попробуйте через минуту.');
   };
   if (!uid) return fail(res, 401, 'Войдите в аккаунт');
