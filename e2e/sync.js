@@ -80,7 +80,7 @@ test('два телефона смотрят синхронно', async (t) => {
   const tel = (s) => '+7' + String([...s.toLowerCase()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 1e9, 7)).padStart(9, '0') + '0';
   const signUp = async (p, login, name = login) => {
     await p.evaluate((n) => { document.getElementById('name').value = n; }, name);
-    if (!(await p.isVisible('#auth'))) await p.click('[data-auth=register]:visible');
+    if (!(await p.isVisible('#auth'))) await p.locator('[data-auth=register]:visible, [data-open=register]').first().click();
     await tgShare(p, tel(login));
     await p.waitForSelector('#tgState.ok');
     await p.fill('#aPass', 'long-password');
@@ -88,7 +88,7 @@ test('два телефона смотрят синхронно', async (t) => {
     await p.click('#codeDone');
   };
   const logIn = async (p, login, pass = 'long-password') => {
-    if (!(await p.isVisible('#auth'))) await p.click('[data-auth=login]:visible');
+    if (!(await p.isVisible('#auth'))) await p.locator('[data-auth=login]:visible, [data-open=login]').first().click();
     else await p.click('#authSwitch'); // открылась регистрация — переключаемся на вход
     await p.fill('#aLogin', tel(login));
     await p.fill('#aPass', pass);
@@ -440,8 +440,9 @@ test('два телефона смотрят синхронно', async (t) => {
   await t.test('кнопка «Назад» и «назад» телефона выводят из комнаты на главную', async () => {
     const p = await phone('Galaxy S9+');
     await p.goto(app);
-    await p.click('#newPrivate');
+    assert.ok(await p.isHidden('#newPrivate')); // гостю кнопки создания комнаты не показываем
     await logIn(p, 'gosha'); // зарегистрирован в тесте выше
+    await p.click('#newPrivate');
     await p.waitForSelector('#watch:not([hidden])');
     await p.fill('#url', `${media}/video.webm`);
     await p.click('#load');

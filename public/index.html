@@ -337,7 +337,7 @@
   body[data-tab=talk] [data-pane]:not([data-pane=talk]) { display: none; }
   body:not([data-tab=room]) #tabs { display: flex; }
   @media (max-width: 899px) { body:not([data-tab=room]) { padding-bottom: calc(88px + env(safe-area-inset-bottom)); } }
-  body.guest #tabs, body.guest #homeFind { display: none !important; }
+  body.guest #tabs, body.guest #homeFind, body.guest #create > [data-pane=home] { display: none !important; }
   body.guest:not([data-tab=room]) { padding-bottom: 16px !important; }
   #tabs { display: none; position: fixed; z-index: 5; left: 0; right: 0; bottom: 0; padding: 6px max(8px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); background: #120f27f2; border-top: 1px solid var(--line); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
   #tabs button { flex: 1; display: grid; justify-items: center; gap: 4px; padding: 6px 0 4px; background: none; color: #8a86b8; font-size: 12px; font-weight: 500; }
