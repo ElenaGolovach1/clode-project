@@ -464,6 +464,91 @@ test('два телефона смотрят синхронно', async (t) => {
     await d.context().close();
   });
 
+  await t.test('друзья и истории: ник, заявка, подтверждение, история с текстом видна только другу', async () => {
+    const a = await phone('Galaxy S9+');
+    const b = await phone('iPhone 13');
+    const c = await phone('Galaxy S9+');
+    for (const [p, login, name] of [[a, 'fr_anna', 'Аня'], [b, 'fr_boris', 'Боря'], [c, 'fr_vera', 'Вера']]) {
+      await p.goto(app);
+      await signUp(p, login, name);
+      await tab(p, 'me');
+    }
+    const nick = async (p, value) => {
+      await p.fill('#nick', value);
+      await p.click('#nickSave');
+      await p.waitForFunction(() => /Ник сохранён/.test(document.getElementById('nickMsg').textContent));
+    };
+    await nick(a, 'anna_fr');
+    await nick(b, 'boris_fr');
+    await b.fill('#nick', 'anna_fr'); // ник занят
+    await b.click('#nickSave');
+    await b.waitForFunction(() => /занят/.test(document.getElementById('nickMsg').textContent));
+    await b.fill('#nick', 'boris_fr');
+
+    // Боря находит Аню по нику и отправляет заявку.
+    await b.click('#friendsBtn');
+    await b.fill('#findNick', 'anna_fr');
+    await b.click('#findGo');
+    await b.click('#findOut button:has-text("Добавить в друзья")');
+    await b.waitForSelector('#findOut button:has-text("Заявка отправлена")');
+    await b.keyboard.press('Escape');
+
+    // Аня видит красную точку и подтверждает.
+    await a.evaluate(() => loadSocial());
+    await a.waitForSelector('#reqDot:not([hidden])');
+    assert.ok(await a.locator('#tabAva.dot').count());
+    await a.click('#friendsBtn');
+    await a.click('#reqList button:has-text("Принять")');
+    await a.waitForFunction(() => /Боря/.test(document.getElementById('frList').textContent));
+    assert.ok(await a.isHidden('#reqH'));
+    await a.keyboard.press('Escape');
+
+    // Аня выкладывает историю: фото из галереи и свой текст.
+    await a.click('#storyBtn');
+    await a.click('#storyRow .stTile:has-text("Добавить")');
+    const png = await a.evaluate(() => {
+      const cv = document.createElement('canvas');
+      cv.width = 1600;
+      cv.height = 1000;
+      const g = cv.getContext('2d');
+      g.fillStyle = '#7c3aed';
+      g.fillRect(0, 0, 1600, 1000);
+      return cv.toDataURL('image/png').split(',')[1];
+    });
+    await a.setInputFiles('#storyFile', { name: 'film.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+    await a.waitForSelector('#addGo:not([disabled])');
+    await a.fill('#addText', 'Смотрю Носферату');
+    assert.strictEqual(await a.textContent('#addOverlay'), 'Смотрю Носферату'); // текст виден поверх фото
+    await a.click('#addGo');
+    await a.waitForSelector('#storyAdd:not([open])', { state: 'attached' });
+    await a.waitForSelector('#meAva.ring'); // у аватарки появилось кольцо истории
+
+    // Боря видит её и открывает; чужая Вера — нет.
+    await b.evaluate(() => loadSocial());
+    await b.click('#storyBtn');
+    await b.click('#storyRow .stTile:has-text("Аня")');
+    await b.waitForSelector('#storyView[open]');
+    assert.strictEqual(await b.textContent('#svName'), 'Аня');
+    assert.strictEqual(await b.textContent('#svText'), 'Смотрю Носферату');
+    await b.waitForFunction(() => { const i = document.getElementById('svImg'); return i.complete && i.naturalWidth > 0; });
+    await b.keyboard.press('Escape');
+    await c.evaluate(() => loadSocial());
+    await c.click('#storyBtn');
+    assert.strictEqual(await c.locator('#storyRow .stTile').count(), 1); // только «Добавить»
+    await c.keyboard.press('Escape');
+
+    // Аня удаляет историю — у Бори она пропадает.
+    await a.click('#storyBtn');
+    await a.click('#storyRow .stTile:has-text("Ваша")');
+    a.once('dialog', (d) => d.accept());
+    await a.click('#svDel');
+    await a.waitForSelector('#storyView:not([open])', { state: 'attached' });
+    await b.evaluate(() => loadSocial());
+    await b.click('#storyBtn');
+    await b.waitForFunction(() => /Историй пока нет/.test(document.getElementById('storyNote').textContent));
+    for (const p of [a, b, c]) await p.context().close();
+  });
+
   await t.test('по приглашению: сначала регистрация, потом сразу «Войти в комнату» с именем аккаунта', async () => {
     const p = await phone('Galaxy S9+');
     await p.goto(`${app}/?room=e2e-invite`);

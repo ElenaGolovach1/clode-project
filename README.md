@@ -45,6 +45,30 @@ npm start
 - `users`: `id` (uuid, по умолчанию генерируется), `login` (**уникальный**: именно он даёт «один номер — один аккаунт»), `pass`, `name`, `avatar`, `avatar_v` (по умолчанию 0), `recovery` (необязательно: без неё не работает восстановление пароля).
 - `reviews`: `user_id` (внешний ключ на `users`), `film`, `title`, `stars`, `text` (по умолчанию пустая), `at`; **уникальная пара** `user_id, film`.
 - `replies`: `id` (uuid), `film`, `review_user`, `user_id` (внешний ключ на `users`), `text`, `at`; удаляются вместе с отзывом (каскад по паре `review_user, film`).
+- Друзья и истории (необязательно: без этого блок в профиле отвечает «пока не включены»): в `users` колонка `nick` (**уникальная**, a-z, 0-9, `_`, 3–20 символов); `friends`: `a` и `b` (внешние ключи на `users`, каскад), `status` (`pending` / `ok`), `at`, первичный ключ `a, b`; `stories`: `id` (uuid), `user_id` (внешний ключ на `users`, каскад), `photo` (JPEG в base64), `text`, `at`. История живёт 24 часа, видна друзьям и автору.
+
+```sql
+alter table public.users add column nick text;
+create unique index users_nick_key on public.users (nick);
+
+create table public.friends (
+  a uuid not null references public.users(id) on delete cascade,
+  b uuid not null references public.users(id) on delete cascade,
+  status text not null default 'pending',
+  at timestamptz not null default now(),
+  primary key (a, b)
+);
+create index friends_b on public.friends (b);
+
+create table public.stories (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.users(id) on delete cascade,
+  photo text not null,
+  text text not null default '',
+  at timestamptz not null default now()
+);
+create index stories_user_at on public.stories (user_id, at desc);
+```
 
 Заголовок `cf-connecting-ip` считается настоящим адресом человека для лимитов: это верно на Render (перед ним Cloudflare). На другом хостинге без Cloudflare его можно подделать.
 

@@ -120,7 +120,8 @@ function route(req, res, u) {
     fail(res, 502, 'Сервер не отвечает. Попробуйте через минуту.');
   };
   if (!uid) return fail(res, 401, 'Войдите в аккаунт');
-  if (accounts.tooMany(`soc:${uid}`, 240)) return fail(res, 429, 'Слишком часто. Подождите 10 минут.');
+  // каждый кадр истории — отдельный запрос, поэтому запас большой
+  if (accounts.tooMany(`soc:${uid}`, 600)) return fail(res, 429, 'Слишком часто. Подождите 10 минут.');
   const body = (max, fn) => {
     if (!(req.headers['content-type'] || '').startsWith('application/json')) return fail(res, 415, 'Нужен JSON');
     accounts.readRaw(req, res, max, (raw) => {
