@@ -119,7 +119,7 @@ test('два телефона смотрят синхронно', async (t) => {
   await galaxy.click('#load');
   await iphone.waitForFunction(() => document.getElementById('v').readyState > 0);
 
-  await t.test('установка на телефон: на Android окно установки, на iPhone подсказка, без сети открывается сохранённая страница', async () => {
+  await t.test('установка на телефон: на Android окно установки, на iPhone кнопки нет, без сети открывается сохранённая страница', async () => {
     const android = await phone('Galaxy S9+');
     await android.goto(app);
     assert.ok(await android.isHidden('#installBox')); // пока браузер не разрешил установку, кнопки нет
@@ -141,8 +141,7 @@ test('два телефона смотрят синхронно', async (t) => {
 
     const ios = await phone('iPhone 13');
     await ios.goto(app);
-    await ios.click('#install');
-    assert.match(await ios.textContent('#installHelp'), /На экран „Домой“/);
+    assert.ok(await ios.isHidden('#installBox')); // на iPhone системного окна установки нет, а подсказок мы не показываем
     await ios.context().close();
   });
 
@@ -155,7 +154,6 @@ test('два телефона смотрят синхронно', async (t) => {
 
   await t.test('iPhone нажал ▶ позже: он догоняет, а не отматывает второго назад', async () => {
     await galaxy.evaluate(() => document.getElementById('v').play());
-    await iphone.waitForSelector('#hint:not([hidden])');
     await iphone.waitForTimeout(2500);
     const before = (await state(galaxy)).t;
     await iphone.evaluate(() => {

@@ -68,7 +68,6 @@
   #status.err { color: #fca5a5; }
   #status:focus { outline: none; }
   #toast { position: fixed; z-index: 10; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); margin: 0; padding: 12px 16px; border-radius: 14px; background: #2a1830; border: 1px solid #fca5a5; color: #fff; box-shadow: 0 10px 30px #000a; }
-  #hint { color: #fbbf24; text-align: center; }
   .pick { display: block; width: 100%; margin-top: 8px; text-align: left; background: var(--field); border: 1px solid var(--line); font-weight: 500; }
   .pick.movie { display: flex; align-items: center; gap: 12px; padding: 8px 12px 8px 8px; }
   .cover { position: relative; flex: none; width: 52px; height: 72px; border-radius: 8px; overflow: hidden; background: var(--line); display: grid; place-items: center; }
@@ -111,7 +110,6 @@
   .note { color: var(--muted); font-size: 14px; margin: 4px 0 8px; }
   .tagline { margin: -8px 0 14px; color: var(--muted); font-size: 15px; }
   #install { width: 100%; background: transparent; border: 1px solid var(--line); color: var(--text); }
-  #installHelp { margin: 8px 0 0; }
   footer { margin: 28px 0 0; text-align: center; color: var(--muted); font-size: 13px; }
   footer details { text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 0 16px; }
   footer summary { cursor: pointer; padding: 12px 0; min-height: 20px; font-weight: 600; color: var(--text); }
@@ -488,8 +486,7 @@
 <div class="hero">
   <p class="tagline" data-pane="home">Смотрите фильм вместе, даже когда вы далеко. Пауза, перемотка и чат — сразу у всех.</p>
   <div id="installBox" class="card" data-pane="home" hidden>
-    <button id="install" type="button" class="ghost" aria-describedby="installHelp"><span aria-hidden="true">📲</span> Установить на телефон</button>
-    <p id="installHelp" class="note" role="status" hidden></p>
+    <button id="install" type="button" class="ghost"><span aria-hidden="true">📲</span> Установить на телефон</button>
   </div>
 </div>
 <div class="side">
@@ -508,7 +505,7 @@
         <button type="button" id="friendsBtn" class="ghost"><span aria-hidden="true">👥</span> Друзья <b id="friendsN"></b><i id="reqDot" hidden aria-label="Есть новые заявки" role="img"></i></button>
         <button type="button" id="storyBtn" class="ghost"><span aria-hidden="true">⭕</span> История</button>
       </div>
-      <label for="nick" style="margin-top:14px">Ваш ник — по нему вас находят друзья</label>
+      <label for="nick" style="margin-top:14px">Ваш ник</label>
       <div class="row"><input id="nick" maxlength="20" placeholder="например: anna_1" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><button type="button" id="nickSave" class="ghost">Сохранить</button></div>
       <p id="nickMsg" class="note" role="status"></p>
       <p id="socNote" class="note" role="status"></p>
@@ -605,7 +602,6 @@
     <label id="qualityBox" hidden>Качество <select id="quality"></select></label>
     <label id="audioBox" hidden>Озвучка <select id="audio"></select></label>
   </div>
-  <p id="hint" role="status" hidden>Нажмите ▶, чтобы смотреть вместе</p>
 
   <div class="card">
   <h2><span aria-hidden="true">💬</span> Чат</h2>
@@ -666,13 +662,11 @@
       <input id="aCode" maxlength="24" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX">
     </div>
     <div id="nickBox" hidden>
-      <label for="aNick">Ник — по нему вас находят друзья</label>
+      <label for="aNick">Ник</label>
       <input id="aNick" maxlength="20" placeholder="например: anna_1" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false">
-      <p class="note">Латинские буквы, цифры и _, 3–20 знаков. У каждого свой.</p>
     </div>
     <label for="aPass" id="aPassLabel">Пароль</label>
     <input id="aPass" type="password" maxlength="128" autocomplete="current-password" required>
-    <p id="authRules" class="note" hidden>Номер подтверждается в Telegram. Пароль — от 8 символов. На один номер — один аккаунт.</p>
     <p id="authMsg" role="alert" hidden></p>
     <button id="authGo">Войти</button>
     <button type="button" id="authForgot" class="link">Забыли пароль?</button>
@@ -689,10 +683,8 @@
 <dialog id="nickGate" aria-labelledby="gateTitle">
   <form id="gateForm" novalidate>
     <h2 id="gateTitle">Выберите ник</h2>
-    <p class="note">Теперь у каждого свой уникальный ник: по нему вас находят друзья. Выберите его, чтобы продолжить.</p>
     <label for="gNick">Ник</label>
     <input id="gNick" maxlength="20" placeholder="например: anna_1" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false">
-    <p class="note">Латинские буквы, цифры и _, от 3 до 20 знаков.</p>
     <p id="gMsg" role="alert" hidden></p>
     <button id="gGo">Сохранить</button>
     <button type="button" id="gOut" class="link">Выйти из аккаунта</button>
@@ -729,7 +721,6 @@
 <dialog id="storiesSheet" class="sheet" aria-labelledby="stTitle">
   <button type="button" class="sheetX" aria-label="Закрыть">✕</button>
   <h2 id="stTitle">Истории</h2>
-  <p class="note">Истории видят только друзья, через 24 часа они исчезают.</p>
   <div id="storyRow" class="storyRow"></div>
   <p id="storyNote" class="note" role="status"></p>
 </dialog>
@@ -887,7 +878,6 @@ function openAuth(mode) {
   $('loginBox').hidden = noLogin;
   tgStop();
   if (mode === 'register') tgPrepare();
-  $('authRules').hidden = mode !== 'register' && mode !== 'reset';
   $('authForgot').hidden = mode !== 'login';
   $('authSwitch').hidden = !m.other;
   $('authSwitch').textContent = m.other || '';
@@ -1383,7 +1373,6 @@ function status(text, err = false) {
   $('status').textContent = text;
   $('status').classList.toggle('err', err);
 }
-function hint(show) { $('hint').hidden = !show; }
 
 function join(code, mode = '', title = '') {
   if (!/^[a-z0-9-]{1,32}$/.test(code || '')) return showJoinMsg('Ссылка-приглашение неверная. Попросите прислать её ещё раз.');
@@ -1549,15 +1538,14 @@ function sync() {
     syncSeek = true;
     v.currentTime = t;
   }
-  // iPhone не даёт запуск без нажатия (NotAllowedError) — просим нажать ▶; другие ошибки покажет обработчик error
-  if (shared.playing && v.paused) v.play().then(() => hint(false), (e) => hint(e.name === 'NotAllowedError'));
+  // iPhone не даёт запуск без нажатия (NotAllowedError): человек нажмёт ▶ сам; другие ошибки покажет обработчик error
+  if (shared.playing && v.paused) v.play().catch(() => {});
   if (!shared.playing && !v.paused) v.pause();
 }
 
 // Пользователь сам нажал play/pause/перемотку: сообщить второму.
 function report() {
   if (!room) return;
-  hint(false);
   const playing = !v.paused;
   // Совпадает с общим состоянием: это наш же sync(), второму слать нечего.
   if (shared && shared.playing === playing && Math.abs(expectedTime() - v.currentTime) < 1) return;
@@ -2292,10 +2280,8 @@ $('recCancel').onclick = () => stopRec(false);
 // iPhone: Safari такого окна не показывает, поэтому подсказываем, куда нажать.
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {}); // работает только на https и localhost
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-const installed = matchMedia('(display-mode: standalone)').matches || navigator.standalone; // уже открыто с экрана «Домой»
 let installPrompt = null;
 const showInstall = (on) => { $('installBox').hidden = !on; };
-if (isIOS && !installed) showInstall(true);
 addEventListener('beforeinstallprompt', (e) => {
   if (isIOS) return;
   e.preventDefault(); // своё окно браузер не покажет: ждём нажатия на нашу кнопку
@@ -2303,17 +2289,11 @@ addEventListener('beforeinstallprompt', (e) => {
   showInstall(true);
 });
 addEventListener('appinstalled', () => showInstall(false));
-$('install').onclick = async () => {
-  if (installPrompt) {
-    const p = installPrompt;
-    installPrompt = null; // окно установки браузер даёт показать только один раз
-    p.prompt();
-    if ((await p.userChoice).outcome === 'accepted') return showInstall(false);
-  }
-  $('installHelp').textContent = isIOS
-    ? 'В Safari нажмите «Поделиться» (квадрат со стрелкой внизу экрана), затем «На экран „Домой“». Иконка «HiKi» появится рядом с другими приложениями.'
-    : 'Откройте меню браузера (⋮) и выберите «Установить приложение» или «Добавить на главный экран».';
-  $('installHelp').hidden = false;
+$('install').onclick = () => {
+  const p = installPrompt;
+  installPrompt = null; // окно установки браузер даёт показать только один раз
+  showInstall(false);
+  if (p) p.prompt();
 };
 
 // Поиск видит только тот, кто искал; выбранный фильм открывается у обоих.
@@ -2398,7 +2378,7 @@ function filmRow(f) {
 function renderTalk() {
   const films = myFilms().slice(0, 10);
   if (films.length) $('myFilms').replaceChildren(...films.map(filmRow));
-  else $('myFilms').innerHTML = '<p class="note">Здесь появятся фильмы, которые вы посмотрели.</p>';
+  else $('myFilms').replaceChildren();
   fetch('/api/films').then(async (r) => (r.ok ? r.json() : Promise.reject(new Error((await r.json().catch(() => ({}))).error))))
     .then((list) => {
       if (!list.length) return ($('hotFilms').textContent = 'Пока никто не оставил отзыв.');
