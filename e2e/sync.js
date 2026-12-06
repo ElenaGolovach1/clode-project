@@ -73,7 +73,8 @@ test('два телефона смотрят синхронно', async (t) => {
     await hook({ text: `/start ${token}` });
     await hook({ contact: { phone_number: phoneNumber.slice(1), user_id: id } });
   };
-  const tab = (p, name) => p.click(`#tabs [data-go=${name}]`); // нижнее меню телефона
+  // Вкладки: у вошедшего — нажатием на значок; гостю вкладок не показывают, поэтому переключаем разделы напрямую.
+  const tab = async (p, name) => ((await p.isVisible('#tabs')) ? p.click(`#tabs [data-go=${name}]`) : p.evaluate((n) => window.tab(n), name));
   // Смотреть можно только с аккаунтом. Окно регистрации могло уже открыться само (нажали кнопку комнаты без входа).
   // Логины тестов превращаем в номера телефонов: один и тот же логин (в любом регистре) — всегда один номер.
   const tel = (s) => '+7' + String([...s.toLowerCase()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 1e9, 7)).padStart(9, '0') + '0';
@@ -334,8 +335,11 @@ test('два телефона смотрят синхронно', async (t) => {
   await t.test('аккаунт: регистрация, фото-аватарка видна второму, после перезагрузки вход сохраняется', async () => {
     const host = await phone('Galaxy S9+');
     await host.goto(app);
-    await tab(host, 'me');
-    await host.click('[data-auth="register"]');
+    // Без аккаунта нет ни поиска, ни вкладок со значками.
+    await host.waitForSelector('#browse');
+    assert.ok(await host.isHidden('#homeFind'));
+    assert.ok(await host.isHidden('#tabs'));
+    await host.click('[data-open=register]');
     await host.evaluate(() => { document.getElementById('name').value = 'mila'; });
     await host.fill('#aPass', 'long-password');
     await host.click('#authGo'); // номер ещё не подтверждён в Telegram
@@ -354,14 +358,16 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.ok(await host.isVisible('#codeView')); // случайно не закрыть
     await host.click('#codeDone');
     assert.ok(await host.isHidden('#auth'));
+    await host.waitForSelector('#tabs'); // после регистрации появились и вкладки, и поиск
+    assert.ok(await host.isVisible('#homeFind'));
+    await tab(host, 'me');
     await host.waitForSelector('#meBox:not([hidden])');
     assert.strictEqual(await host.inputValue('#name'), 'mila');
 
     // На один номер один аккаунт: занятый номер видно сразу, как только поделились им в Telegram; забытый пароль меняется по коду.
     const other = await phone('iPhone 13');
     await other.goto(app);
-    await tab(other, 'me');
-    await other.click('[data-auth="register"]');
+    await other.click('[data-open=register]');
     await tgShare(other, '+79991112233'); // тот же номер
     await other.waitForFunction(() => /уже зарегистрирован/.test(document.getElementById('tgState').textContent));
     await other.click('#authSwitch');
@@ -374,6 +380,7 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.match(await other.textContent('#codeTitle'), /Пароль изменён/);
     assert.notStrictEqual(await other.textContent('#codeOut'), code);
     await other.click('#codeDone');
+    await tab(other, 'me');
     assert.strictEqual(await other.textContent('#meLogin'), '+79991112233');
     await other.context().close();
 

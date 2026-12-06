@@ -337,6 +337,8 @@
   body[data-tab=talk] [data-pane]:not([data-pane=talk]) { display: none; }
   body:not([data-tab=room]) #tabs { display: flex; }
   @media (max-width: 899px) { body:not([data-tab=room]) { padding-bottom: calc(88px + env(safe-area-inset-bottom)); } }
+  body.guest #tabs, body.guest #homeFind { display: none !important; }
+  body.guest:not([data-tab=room]) { padding-bottom: 16px !important; }
   #tabs { display: none; position: fixed; z-index: 5; left: 0; right: 0; bottom: 0; padding: 6px max(8px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); background: #120f27f2; border-top: 1px solid var(--line); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
   #tabs button { flex: 1; display: grid; justify-items: center; gap: 4px; padding: 6px 0 4px; background: none; color: #8a86b8; font-size: 12px; font-weight: 500; }
   #tabs [aria-current] { color: #fff; }
@@ -710,6 +712,9 @@ fetch('/api/me').then((r) => r.json()).then((d) => { accountsOn = d.enabled; sho
 // Аккаунты выключены (на сервере нет базы) — пускаем как раньше, чтобы сайт не встал.
 const needAccount = () => accountsOn && !account;
 function paintInvite() {
+  // Без аккаунта нет ни поиска, ни вкладок со значками: только регистрация и вход (после входа появляются).
+  document.body.classList.toggle('guest', needAccount());
+  if (needAccount() && document.body.dataset.tab !== 'room') tab('home');
   $('inviteAuth').hidden = !needAccount();
   $('go').hidden = needAccount();
   $('nameBox').hidden = needAccount();
