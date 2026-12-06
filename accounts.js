@@ -36,6 +36,9 @@ const NICK = /^[a-z0-9_]{3,20}$/;
 const nickOf = (s) => String(s ?? '').trim().toLowerCase().replace(/^@/, '');
 const BAD_NICK = 'Ник — от 3 до 20 знаков: латинские буквы, цифры и _';
 const NICK_TAKEN = 'Этот ник занят';
+// Чтобы никто не назвался администрацией; у уже занявших такие ники ничего не меняется.
+const RESERVED = new Set(['admin', 'administrator', 'support', 'hiki', 'root', 'moderator', 'system', 'official']);
+const nickError = (nick) => (!NICK.test(nick) ? BAD_NICK : RESERVED.has(nick) ? 'Этот ник нельзя использовать' : '');
 const AVATAR_MAX = 150 * 1024;
 
 // Новые ключи Supabase (sb_secret_…) идут только в apikey, старый service_role (JWT) — ещё и в Authorization.
@@ -364,7 +367,7 @@ function route(req, res, u) {
       if (!t?.phone) return fail(res, 400, 'Номер ещё не подтверждён в Telegram');
       if (badPass) return fail(res, 400, 'Пароль — от 8 до 128 символов');
       const nick = nickOf(b.nick);
-      if (!NICK.test(nick)) return fail(res, 400, 'Придумайте ник: 3–20 знаков, латинские буквы, цифры и _');
+      if (nickError(nick)) return fail(res, 400, NICK.test(nick) ? nickError(nick) : 'Придумайте ник: 3–20 знаков, латинские буквы, цифры и _');
       if (tooMany(`reg:${ipOf(req)}`)) return fail(res, 429, 'Слишком много попыток. Подождите 10 минут.');
       if (t.busy) return fail(res, 429, 'Регистрация уже идёт');
       t.busy = true; // токен одноразовый: удаляем после записи, а если база не ответила или ник занят — оставляем, чтобы не гонять человека в Telegram заново
@@ -465,4 +468,4 @@ const ping = () => remote && rest('GET', '?select=id&limit=1').catch((e) => cons
 // Смотреть только с аккаунтом — когда аккаунты в настоящей базе. В памяти (локально, тесты) они пропадают при перезапуске, там не требуем.
 // Для отзывов (reviews.js): та же база, лимиты и разбор запросов.
 const table = remote ? (name, method, query, body, prefer) => call(method, query, body, name, prefer) : null;
-module.exports = { startBot, route, uidFrom, cached, load, setNick, byNick: (n) => db.byNick(n), NICK, nickOf, BAD_NICK, NICK_TAKEN, avatarUrl, enabled, ping, ipOf, tooMany, readRaw, json, fail, table, required: remote };
+module.exports = { startBot, route, uidFrom, cached, load, setNick, byNick: (n) => db.byNick(n), NICK, nickOf, nickError, BAD_NICK, NICK_TAKEN, avatarUrl, enabled, ping, ipOf, tooMany, readRaw, json, fail, table, required: remote };

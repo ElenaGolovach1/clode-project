@@ -28,6 +28,7 @@ const db = T ? {
   story: async (id) => (await T('stories', 'GET', `?id=eq.${id}&select=user_id,photo,at`))[0] || null,
   delStory: async (uid, id) => (await T('stories', 'DELETE', `?id=eq.${id}&user_id=eq.${uid}&select=id`)).length > 0,
   purge: (uid) => T('stories', 'DELETE', `?user_id=eq.${uid}&at=lt.${esc(since())}&select=id`),
+  purgeOld: () => T('stories', 'DELETE', `?at=lt.${esc(since())}&select=id`),
 } : {
   people: async (ids) => new Map((await Promise.all(ids.map(async (id) => {
     const u = accounts.cached(id) ?? await accounts.load(id).catch(() => null);
@@ -58,6 +59,7 @@ const db = T ? {
     if (i >= 0) memStories.splice(i, 1);
     return i >= 0;
   },
+  purgeOld: async () => { for (let i = memStories.length - 1; i >= 0; i--) if (memStories[i].at <= since()) memStories.splice(i, 1); },
   purge: async (uid) => { for (let i = memStories.length - 1; i >= 0; i--) if (memStories[i].user_id === uid && memStories[i].at <= since()) memStories.splice(i, 1); },
 };
 
@@ -81,7 +83,15 @@ async function overview(uid) {
 }
 
 // Истории: мои и друзей за последние 24 часа, без самих фото (их отдаёт /story/<id>.jpg только друзьям).
+// Истории старше суток удаляются у всех раз в час (раньше — только когда сам автор публиковал новую).
+let swept = 0;
+function sweep() {
+  if (Date.now() - swept < 36e5) return;
+  swept = Date.now();
+  db.purgeOld().catch((e) => console.error('друзья: очистка историй:', e.message));
+}
 async function feed(uid) {
+  sweep();
   const edges = await db.edges(uid);
   const ids = [uid, ...edges.filter((e) => e.status === 'ok').map((e) => other(e, uid))];
   const [people, rows] = await Promise.all([db.people(ids), db.stories(ids)]);
@@ -149,7 +159,7 @@ function route(req, res, u) {
   if (req.method === 'POST' && p === '/api/nick') {
     return body(1024, async (b) => {
       const nick = accounts.nickOf(b.nick);
-      if (!accounts.NICK.test(nick)) return fail(res, 400, accounts.BAD_NICK);
+      if (accounts.nickError(nick)) return fail(res, 400, accounts.nickError(nick));
       const r = await accounts.setNick(uid, nick);
       if (r === 'taken') return fail(res, 409, accounts.NICK_TAKEN);
       if (!r) return fail(res, 401, 'Аккаунт не найден');

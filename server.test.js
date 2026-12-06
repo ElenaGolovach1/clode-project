@@ -603,6 +603,9 @@ test('аккаунты: регистрация, вход, фото в комна
     assert.strictEqual(r.status, 400, String(bad));
     assert.match((await r.json()).error, /ник/i);
   }
+  const rsv = await api('register', { tg: nt, password: 'secret-pass', nick: 'Admin' });
+  assert.strictEqual(rsv.status, 400);
+  assert.match((await rsv.json()).error, /нельзя/);
   const dup = await api('register', { tg: nt, password: 'secret-pass', nick: '@ANYA_A' });
   assert.strictEqual(dup.status, 409);
   assert.strictEqual((await dup.json()).error, 'Этот ник занят');
@@ -961,6 +964,7 @@ test('друзья и истории: ник, заявки, фото тольк�
   // Ник: уникальный, латиницей; регистр не важен.
   assert.strictEqual((await send('/api/nick', { nick: 'ab' }, anna.cookie)).status, 400);
   assert.strictEqual((await send('/api/nick', { nick: 'Привет' }, anna.cookie)).status, 400);
+  assert.strictEqual((await send('/api/nick', { nick: 'support' }, anna.cookie)).status, 400); // запретный ник
   assert.deepStrictEqual(await (await send('/api/nick', { nick: '@Anna_1' }, anna.cookie)).json(), { nick: 'anna_1' });
   assert.strictEqual((await send('/api/nick', { nick: 'ANNA_1' }, boris.cookie)).status, 409);
   assert.strictEqual((await send('/api/nick', { nick: 'boris_b' }, boris.cookie)).status, 200);
@@ -1078,4 +1082,11 @@ test('друзья в Supabase: таблиц ещё нет — понятное 
   assert.strictEqual(nick.status, 409);
   assert.ok(seen.some((s) => s.startsWith(`PATCH /rest/v1/users?id=eq.${id}`)));
   assert.ok(seen.some((s) => /^GET \/rest\/v1\/friends\?or=\(a\.eq\./.test(s)));
+  // Чтение историй раз в час подчищает просроченные.
+  await fetch(`${base}/api/stories`, { headers: { cookie } });
+  await new Promise((ok) => setTimeout(ok, 50));
+  assert.strictEqual(seen.filter((s) => /^DELETE \/rest\/v1\/stories\?at=lt\./.test(s)).length, 1);
+  await fetch(`${base}/api/stories`, { headers: { cookie } });
+  await new Promise((ok) => setTimeout(ok, 50));
+  assert.strictEqual(seen.filter((s) => /^DELETE \/rest\/v1\/stories\?at=lt\./.test(s)).length, 1); // не чаще раза в час
 });
