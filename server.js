@@ -7,6 +7,7 @@ const crypto = require('node:crypto');
 const zlib = require('node:zlib');
 const accounts = require('./accounts');
 const reviews = require('./reviews');
+const social = require('./social');
 
 // Страницу читаем и сжимаем один раз при запуске: первый заход после «сна» Render и так долгий.
 // Встроенный скрипт страницы разрешаем по его хэшу, а не любой inline: внедрённый в страницу чужой <script> не запустится.
@@ -601,6 +602,7 @@ function handle(req, res) {
   }
 
   if (/^\/api\/(films?|review|reply)$/.test(u.pathname)) return reviews.route(req, res, u); // оценки и отзывы о фильмах
+  if (/^\/api\/(nick|find|friends?(\/(accept|decline))?|stor(y|ies))$|^\/story\//.test(u.pathname)) return social.route(req, res, u); // друзья и истории
   if (/^\/(api|avatar)\//.test(u.pathname)) return accounts.route(req, res, u);
 
   if (!ROOM_ROUTES.has(u.pathname)) {

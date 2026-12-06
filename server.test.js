@@ -924,3 +924,142 @@ test('Supabase: 409 в отзывах — ошибка, а не «логин з�
   assert.strictEqual(rows.length, 1);
   assert.strictEqual((await api('register', { tg: token, password: 'secret-pass' })).status, 400); // а теперь токен потрачен
 });
+
+test('друзья и истории: ник, заявки, фото только друзьям, 24 часа, лимит', async (t) => {
+  await new Promise((ok) => server.listen(0, ok));
+  t.after(() => { server.closeAllConnections(); server.close(); Date.now = realNow; });
+  const realNow = Date.now;
+  const base = `http://localhost:${server.address().port}`;
+  const ip = '10.7.7.7'; // свой адрес: лимиты регистрации считаются на адрес
+  const send = (path, body, cookie = '', method = 'POST') => fetch(`${base}${path}`, { method, headers: { 'content-type': 'application/json', cookie, 'cf-connecting-ip': ip }, body: body && JSON.stringify(body) });
+  const get = (path, cookie = '') => fetch(`${base}${path}`, { headers: { cookie, 'cf-connecting-ip': ip } });
+  const reg = async (name) => {
+    const r = await send('/api/register', { tg: await tgVerify(base, tel(name)), password: 'secret-pass', name });
+    return { cookie: /^hiki=[^;]*/.exec(r.headers.get('set-cookie'))[0], id: (await r.json()).user.id, phone: tel(name).slice(1) };
+  };
+  const [anna, boris, vera] = [await reg('soc_anna'), await reg('soc_boris'), await reg('soc_vera')];
+
+  assert.strictEqual((await get('/api/friends')).status, 401); // без входа ничего нет
+  assert.strictEqual((await get('/story/00000000-0000-4000-8000-000000000000.jpg')).status, 401);
+
+  // Ник: уникальный, латиницей; регистр не важен.
+  assert.strictEqual((await send('/api/nick', { nick: 'ab' }, anna.cookie)).status, 400);
+  assert.strictEqual((await send('/api/nick', { nick: 'Привет' }, anna.cookie)).status, 400);
+  assert.deepStrictEqual(await (await send('/api/nick', { nick: '@Anna_1' }, anna.cookie)).json(), { nick: 'anna_1' });
+  assert.strictEqual((await send('/api/nick', { nick: 'ANNA_1' }, boris.cookie)).status, 409);
+  assert.strictEqual((await send('/api/nick', { nick: 'boris_b' }, boris.cookie)).status, 200);
+  assert.strictEqual((await send('/api/nick', { nick: 'boris_b' }, boris.cookie)).status, 200); // свой же ник можно повторить
+
+  // Поиск — только по точному нику, телефон наружу не попадает.
+  assert.strictEqual((await get('/api/find?nick=nobody_x', anna.cookie)).status, 404);
+  assert.strictEqual((await get('/api/find?nick=boris', anna.cookie)).status, 404); // часть ника ничего не находит
+  assert.strictEqual((await get('/api/find?nick=anna_1', anna.cookie)).status, 400); // это вы
+  const found = await (await get('/api/find?nick=BORIS_B', anna.cookie)).json();
+  assert.deepStrictEqual({ ...found, id: 'x' }, { id: 'x', name: 'soc_boris', nick: 'boris_b', ava: '', state: 'none' });
+  assert.ok(!JSON.stringify(found).includes(boris.phone));
+
+  // Заявка: отправить, повторно нельзя, второй человек отклоняет или подтверждает.
+  assert.deepStrictEqual(await (await send('/api/friend', { to: boris.id }, anna.cookie)).json(), { state: 'sent' });
+  assert.strictEqual((await send('/api/friend', { to: boris.id }, anna.cookie)).status, 409);
+  assert.strictEqual((await send('/api/friend', { to: anna.id }, anna.cookie)).status, 400); // себе нельзя
+  assert.strictEqual((await send('/api/friend', { to: 'nope' }, anna.cookie)).status, 400);
+  const inBoris = await (await get('/api/friends', boris.cookie)).json();
+  assert.deepStrictEqual(inBoris.incoming.map((x) => x.id), [anna.id]);
+  assert.deepStrictEqual((await (await get('/api/friends', anna.cookie)).json()).outgoing.map((x) => x.id), [boris.id]);
+  assert.strictEqual((await send('/api/friend/accept', { from: anna.id }, vera.cookie)).status, 404); // чужую заявку принять нельзя
+  assert.strictEqual((await send('/api/friend/decline', { from: anna.id }, boris.cookie)).status, 200);
+  assert.strictEqual((await (await get('/api/find?nick=boris_b', anna.cookie)).json()).state, 'none');
+  await send('/api/friend', { to: boris.id }, anna.cookie);
+  assert.strictEqual((await (await get('/api/find?nick=anna_1', boris.cookie)).json()).state, 'received');
+  assert.strictEqual((await send('/api/friend/accept', { from: anna.id }, boris.cookie)).status, 200);
+  const fa = await (await get('/api/friends', anna.cookie)).json();
+  assert.deepStrictEqual(fa.friends.map((x) => x.id), [boris.id]);
+  assert.strictEqual(fa.me.nick, 'anna_1');
+  assert.deepStrictEqual((await (await get('/api/friends', boris.cookie)).json()).friends.map((x) => x.id), [anna.id]);
+  assert.strictEqual((await send('/api/friend', { to: boris.id }, anna.cookie)).status, 409); // уже друзья
+
+  // Встречные заявки сразу делают друзьями.
+  await send('/api/friend', { to: vera.id }, boris.cookie);
+  assert.deepStrictEqual(await (await send('/api/friend', { to: boris.id }, vera.cookie)).json(), { state: 'friends' });
+
+  // История: фото JPEG + текст; видят автор и друзья, чужой — нет.
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]);
+  const post = (body, who = anna) => send('/api/story', body, who.cookie);
+  assert.strictEqual((await post({ photo: Buffer.from('<svg/>').toString('base64'), text: 'x' })).status, 400);
+  assert.strictEqual((await post({ photo: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(201 * 1024)]).toString('base64') })).status, 413); // JPEG, но больше 200 КБ
+  const story = await (await post({ photo: jpeg.toString('base64'), text: ' Смотрю   Носферату\u0007 ' })).json();
+  assert.match(story.id, /^[0-9a-f-]{36}$/);
+  const feedB = await (await get('/api/stories', boris.cookie)).json();
+  assert.strictEqual(feedB.length, 1);
+  assert.strictEqual(feedB[0].user.id, anna.id);
+  assert.strictEqual(feedB[0].items[0].text, 'Смотрю   Носферату'); // управляющие символы убраны
+  assert.ok(!JSON.stringify(feedB).includes(anna.phone) && !JSON.stringify(feedB).includes('photo'));
+  assert.strictEqual((await (await get('/api/friends', boris.cookie)).json()).friends[0].story, true);
+  const pic = await get(`/story/${story.id}.jpg`, boris.cookie);
+  assert.strictEqual(pic.headers.get('content-type'), 'image/jpeg');
+  assert.match(pic.headers.get('cache-control'), /private/);
+  assert.deepStrictEqual(Buffer.from(await pic.arrayBuffer()), jpeg);
+  assert.strictEqual((await get(`/story/${story.id}.jpg`, anna.cookie)).status, 200); // автор видит свою
+  assert.strictEqual((await get(`/story/${story.id}.jpg`, vera.cookie)).status, 404); // Вера Анне не друг
+  assert.deepStrictEqual(await (await get('/api/stories', vera.cookie)).json().then((f) => f.map((x) => x.user.id)), []);
+
+  // Через 24 часа история исчезает.
+  Date.now = () => realNow() + 25 * 3600e3;
+  assert.deepStrictEqual(await (await get('/api/stories', boris.cookie)).json(), []);
+  assert.strictEqual((await get(`/story/${story.id}.jpg`, boris.cookie)).status, 404);
+  Date.now = realNow;
+
+  // Не больше 5 историй за сутки; удалить может только автор.
+  const ids = [];
+  for (let i = 0; i < 5; i++) ids.push((await (await post({ photo: jpeg.toString('base64') })).json()).id);
+  const sixth = await post({ photo: jpeg.toString('base64') });
+  assert.strictEqual(sixth.status, 400);
+  assert.strictEqual((await send('/api/story', { id: ids[0] }, boris.cookie, 'DELETE')).status, 404);
+  assert.strictEqual((await send('/api/story', { id: ids[0] }, anna.cookie, 'DELETE')).status, 204);
+  assert.strictEqual((await get(`/story/${ids[0]}.jpg`, boris.cookie)).status, 404);
+  assert.strictEqual((await post({ photo: jpeg.toString('base64') })).status, 200); // место освободилось
+
+  // Удалённый из друзей историю больше не видит.
+  assert.strictEqual((await send('/api/friend', { id: anna.id }, boris.cookie, 'DELETE')).status, 204);
+  assert.strictEqual((await get(`/story/${ids[1]}.jpg`, boris.cookie)).status, 404);
+  assert.deepStrictEqual((await (await get('/api/friends', anna.cookie)).json()).friends, []);
+  assert.strictEqual((await send('/api/friend', { id: anna.id }, boris.cookie, 'DELETE')).status, 404);
+});
+
+test('друзья в Supabase: таблиц ещё нет — понятное 503, занятый ник — 409', async (t) => {
+  const seen = [];
+  const fake = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      const u = new URL(req.url, 'http://x');
+      seen.push(`${req.method} ${u.pathname}${u.search}`);
+      if (/\/(friends|stories)$/.test(u.pathname)) return res.writeHead(404, { 'content-type': 'application/json' }).end('{"message":"Could not find the table \'public.friends\'"}');
+      if (req.method === 'PATCH') return res.writeHead(409).end('{}'); // ник занят (unique)
+      res.writeHead(200, { 'content-type': 'application/json' }).end('[]');
+    });
+  });
+  await new Promise((ok) => fake.listen(0, ok));
+  Object.assign(process.env, { SUPABASE_URL: `http://localhost:${fake.address().port}`, SUPABASE_KEY: 'sb_secret_test' });
+  const paths = ['./accounts', './social'].map((p) => require.resolve(p));
+  paths.forEach((p) => delete require.cache[p]);
+  const social = require('./social');
+  paths.forEach((p) => delete require.cache[p]);
+  delete process.env.SUPABASE_URL;
+  delete process.env.SUPABASE_KEY;
+  const app = http.createServer((req, res) => social.route(req, res, new URL(req.url, 'http://x')));
+  await new Promise((ok) => app.listen(0, ok));
+  t.after(() => { app.close(); fake.close(); });
+  const base = `http://localhost:${app.address().port}`;
+  // Вход — подписанная cookie; секрет выводится из ключа базы, как в accounts.js.
+  const id = crypto.randomUUID(), exp = Date.now() + 864e5;
+  const secret = crypto.createHmac('sha256', 'sb_secret_test').update('hiki-session').digest();
+  const cookie = `hiki=${id}.${exp}.${crypto.createHmac('sha256', secret).update(`${id}.${exp}`).digest('base64url')}`;
+
+  const friends = await fetch(`${base}/api/friends`, { headers: { cookie } });
+  assert.strictEqual(friends.status, 503);
+  assert.match((await friends.json()).error, /пока не включены/);
+  const nick = await fetch(`${base}/api/nick`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: '{"nick":"taken_nick"}' });
+  assert.strictEqual(nick.status, 409);
+  assert.ok(seen.some((s) => s.startsWith(`PATCH /rest/v1/users?id=eq.${id}`)));
+  assert.ok(seen.some((s) => /^GET \/rest\/v1\/friends\?or=\(a\.eq\./.test(s)));
+});
