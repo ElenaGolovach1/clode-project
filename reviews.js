@@ -1,5 +1,6 @@
 // Оценки (1–5) и отзывы о фильмах archive.org. В Supabase — таблица reviews (одна запись на человека и фильм),
 // без базы — в памяти (локальный запуск и тесты).
+const crypto = require('node:crypto');
 const accounts = require('./accounts');
 
 const FILM = /^\w[\w.-]{0,99}$/; // идентификатор archive.org, как в server.js

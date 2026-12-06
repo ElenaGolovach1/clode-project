@@ -13,6 +13,6 @@
     "playwright": "^1.63.0"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   }
 }

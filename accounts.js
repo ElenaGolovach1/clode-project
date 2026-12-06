@@ -9,6 +9,7 @@ const KEY = process.env.SUPABASE_KEY;
 const remote = Boolean(BASE && KEY);
 // На Render без базы аккаунты стирались бы при каждом обновлении сайта — там регистрацию не включаем.
 const enabled = remote || !process.env.RENDER;
+if (!enabled) console.error('ВНИМАНИЕ: нет SUPABASE_URL/SUPABASE_KEY — регистрация и вход выключены, фильмы открыты всем.');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const LOGIN = /^[a-z0-9_]{3,20}$/;
@@ -55,7 +56,8 @@ async function call(method, query, body, table = 'users', prefer = 'return=repre
     body: body && JSON.stringify(body),
     signal: AbortSignal.timeout(8000),
   });
-  if (r.status === 409) return null; // логин занят (unique)
+  // 409 = логин занят (unique) только при создании аккаунта; в остальных таблицах это настоящая ошибка (например, ответ на удалённый отзыв).
+  if (r.status === 409 && table === 'users' && method === 'POST') return null;
   if (!r.ok) throw new Error(`supabase ${r.status}: ${(await r.text()).slice(0, 200)}`);
   return r.json();
 }
@@ -111,17 +113,19 @@ const checkCode = (code, stored) => checkPass(String(code || '').toUpperCase().r
 const SECRET = process.env.SESSION_SECRET || (KEY ? crypto.createHmac('sha256', KEY).update('hiki-session').digest() : crypto.randomBytes(32));
 const DAYS = 90;
 const mac = (v) => crypto.createHmac('sha256', SECRET).update(v).digest('base64url');
+// Длину сравниваем у буферов, а не у строк: иначе не-ASCII символ в заголовке ронял timingSafeEqual.
+const same = (a, b) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 function uidFrom(req) {
   const m = /(?:^|;\s*)hiki=([^;]+)/.exec(req.headers.cookie || '');
   const [id, exp, sig] = m ? m[1].split('.') : [];
   if (!sig || !UUID.test(id) || !(+exp > Date.now())) return null;
   const want = mac(`${id}.${exp}`);
-  return sig.length === want.length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want)) ? id : null;
+  return same(sig, want) ? id : null;
 }
 function setSession(req, res, id) {
   const exp = Date.now() + DAYS * 864e5;
   const v = id ? `${id}.${exp}.${mac(`${id}.${exp}`)}` : '';
-  const secure = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+  const secure = req.headers['x-forwarded-proto'] === 'https' || process.env.RENDER ? '; Secure' : '';
   res.setHeader('set-cookie', `hiki=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${id ? DAYS * 86400 : 0}${secure}`);
 }
 
@@ -187,8 +191,10 @@ async function tgUpdate(update) {
   const start = /^\/start\s+([\w-]{10,40})$/.exec(String(m.text || '').trim());
   const t = start && live(start[1]);
   if (!t) return say('Ссылка устарела. Начните регистрацию на сайте HiKi заново.');
+  if (t.from && t.from !== from) return say('Эта ссылка уже использована. Начните регистрацию на сайте HiKi заново.');
   t.from = from;
-  return say('Нажмите кнопку ниже, чтобы подтвердить номер телефона.', { keyboard: [[{ text: 'Поделиться номером', request_contact: true }]], resize_keyboard: true, one_time_keyboard: true });
+  // Токен могла создать не эта же страница: ссылку мог прислать кто-то другой, чтобы получить ваш номер.
+  return say('Вы подтверждаете номер для регистрации на сайте HiKi. Если эту ссылку вам прислал кто-то другой — не жмите кнопку.', { keyboard: [[{ text: 'Поделиться номером', request_contact: true }]], resize_keyboard: true, one_time_keyboard: true });
 }
 
 // Комнатам имя и фото нужны сразу, без похода в базу.
@@ -275,12 +281,6 @@ function route(req, res, u) {
     }, (e) => { console.error('аккаунт:', e.message); json(res, 200, { enabled, user: null, down: true }); });
     return;
   }
-  // Страница спрашивает, поделился ли человек номером в боте.
-  if (req.method === 'GET' && p === '/api/tg/status') {
-    if (tooMany(`tgs:${ipOf(req)}`, 400)) return fail(res, 429, 'Слишком много запросов. Подождите 10 минут.');
-    const t = live(u.searchParams.get('token'));
-    return json(res, 200, !t ? { state: 'expired' } : t.phone ? { state: 'ok', phone: t.phone, taken: t.taken } : { state: 'wait' });
-  }
   if (req.method !== 'POST' && req.method !== 'DELETE') return res.writeHead(404).end();
   if (!enabled) return fail(res, 503, 'Регистрация пока выключена');
   // Чужой сайт не пришлёт сюда JSON или image/jpeg без разрешения браузера (CORS), а cookie у нас SameSite=Lax.
@@ -306,7 +306,7 @@ function route(req, res, u) {
   if (p === '/api/tg/hook') {
     const got = String(req.headers['x-telegram-bot-api-secret-token'] || '');
     const want = HOOK_SECRET();
-    if (!botToken() || got.length !== want.length || !crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want))) return res.writeHead(403).end();
+    if (!botToken() || !same(got, want)) return res.writeHead(403).end();
     return readRaw(req, res, 65536, (raw) => {
       res.writeHead(200).end(); // Telegram ждёт быстрый ответ, разбираем после
       try { tgUpdate(JSON.parse(raw.toString('utf8'))).catch((e) => console.error('бот Telegram:', e.message)); } catch { /* не JSON — игнорируем */ }
@@ -332,21 +332,29 @@ function route(req, res, u) {
           fail(res, 503, 'Регистрация через Telegram пока не настроена');
         });
     }
+    // Страница спрашивает (токен в теле, а не в адресе — адреса попадают в логи), поделился ли человек номером в боте.
+    if (p === '/api/tg/status') {
+      if (tooMany(`tgs:${ipOf(req)}`, 400)) return fail(res, 429, 'Слишком много запросов. Подождите 10 минут.');
+      const t = live(b.token);
+      return json(res, 200, !t ? { state: 'expired' } : t.phone ? { state: 'ok', phone: t.phone, taken: t.taken } : { state: 'wait' });
+    }
     // Шаг 2: токен с подтверждённым номером + пароль. Номер уникален, второй аккаунт на него не создать.
     if (p === '/api/register') {
       const t = live(b.tg);
       if (!t?.phone) return fail(res, 400, 'Номер ещё не подтверждён в Telegram');
       if (badPass) return fail(res, 400, 'Пароль — от 8 до 128 символов');
       if (tooMany(`reg:${ipOf(req)}`)) return fail(res, 429, 'Слишком много попыток. Подождите 10 минут.');
-      pending.delete(b.tg); // токен одноразовый
+      if (t.busy) return fail(res, 429, 'Регистрация уже идёт');
+      t.busy = true; // токен одноразовый: удаляем после записи, а если база не ответила — оставляем, чтобы не гонять человека в Telegram заново
       const code = newCode();
       return Promise.all([hashPass(pass), hashCode(code)])
         .then(([hash, recovery]) => db.create({ login: loginOf(t.phone), pass: hash, recovery, name: cleanName(b.name) || 'Гость' }))
         .then((user) => {
+          pending.delete(b.tg);
           if (!user) return fail(res, 409, TAKEN);
           setSession(req, res, user.id);
           done(remember(user), user.recovery ? { code } : {}); // код показываем один раз (и только если он сохранился)
-        }, oops);
+        }, (e) => { t.busy = false; oops(e); });
     }
     // Забыл пароль: логин + код восстановления → новый пароль. Код одноразовый: взамен выдаём новый.
     if (p === '/api/reset') {
@@ -401,13 +409,21 @@ function route(req, res, u) {
       if (!name) return fail(res, 400, 'Имя не может быть пустым');
       return db.update(uid, { name }).then((user) => (user ? done(remember(user)) : fail(res, 401, 'Аккаунт не найден')), oops);
     }
+    // Удаление — только с паролем, как новый код: украденная cookie не должна стирать аккаунт.
     if (p === '/api/account' && req.method === 'DELETE') {
-      return db.remove(uid).then(() => {
-        cache.set(uid, null);
-        avatars.delete(uid);
-        setSession(req, res, null);
-        res.writeHead(204).end();
-      }, oops);
+      if (tooMany(`code:${uid}`)) return fail(res, 429, 'Слишком много попыток. Подождите 10 минут.');
+      return db.byId(uid)
+        .then(async (cur) => {
+          if (!cur) return fail(res, 401, 'Аккаунт не найден');
+          const full = await db.byLogin(cur.login);
+          if (!full || !(await checkPass(pass, full.pass))) return fail(res, 401, 'Неверный пароль');
+          await db.remove(uid);
+          cache.set(uid, null);
+          avatars.delete(uid);
+          setSession(req, res, null);
+          res.writeHead(204).end();
+        })
+        .catch(oops);
     }
     fail(res, 404, 'Нет такого действия');
   });

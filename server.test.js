@@ -512,7 +512,8 @@ test('Telegram-бот: номер подтверждается только св
   t.after(() => { server.closeAllConnections(); server.close(); });
   const base = `http://localhost:${server.address().port}`;
   const post = (path, body, headers = {}) => fetch0(`${base}/api/${path}`, { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '10.5.5.5', ...headers }, body: JSON.stringify(body) });
-  const status = async (token) => (await fetch0(`${base}/api/tg/status?token=${token}`)).json();
+  const status = async (token) => (await post('tg/status', { token })).json();
+  assert.strictEqual((await fetch0(`${base}/api/tg/status?token=x`)).status, 404); // токен больше не ходит в адресе
 
   const start = await (await post('tg/start', {})).json();
   assert.match(start.link, /^https:\/\/t\.me\/hiki_test_bot\?start=[\w-]{20,}$/);
@@ -523,6 +524,9 @@ test('Telegram-бот: номер подтверждается только св
   // Без секрета Telegram вебхук не принимает.
   const fake = await post('tg/hook', { message: { from: { id: 1 }, chat: { id: 1 }, text: `/start ${start.token}` } });
   assert.strictEqual(fake.status, 403);
+  // Секрет той же длины, но с не-ASCII символом: раньше это роняло сравнение (500), теперь просто отказ.
+  const accent = await post('tg/hook', {}, { 'x-telegram-bot-api-secret-token': 'test-secrét' });
+  assert.strictEqual(accent.status, 403);
   const hook = (message, id = 7) => post('tg/hook', { message: { from: { id }, chat: { id }, ...message } }, { 'x-telegram-bot-api-secret-token': 'test-secret' });
   const wait = () => new Promise((ok) => setTimeout(ok, 30));
 
@@ -530,6 +534,14 @@ test('Telegram-бот: номер подтверждается только св
   assert.strictEqual((await hook({ text: `/start ${start.token}` })).status, 200);
   await wait();
   assert.strictEqual(tgSay[0].reply_markup.keyboard[0][0].request_contact, true); // просит поделиться номером
+  assert.match(tgSay[0].text, /HiKi.*кто-то другой/); // предупреждает, если ссылку прислали со стороны
+  // Тот же токен у второго человека: ссылка уже занята, номер второго к этому токену не привяжется.
+  await hook({ text: `/start ${start.token}` }, 8);
+  await wait();
+  assert.match(tgSay.at(-1).text, /уже использована/);
+  await hook({ contact: { phone_number: '79990001122', user_id: 8 } }, 8);
+  await wait();
+  assert.deepStrictEqual(await status(start.token), { state: 'wait' });
   // Чужой контакт (не свой номер) не принимается.
   await hook({ contact: { phone_number: '79995556677', user_id: 999 } });
   await wait();
@@ -640,7 +652,11 @@ test('аккаунты: регистрация, вход, фото в комна
   for (let i = 0; i < 9; i++) await api('login', { login: tel('anya'), password: 'wrong-pass' });
   assert.strictEqual((await api('login', { login: tel('anya'), password: 'secret-pass' })).status, 429); // подбор пароля
 
-  assert.strictEqual((await api('account', {}, me, 'DELETE')).status, 204);
+  // Удалить аккаунт можно только с паролем: одной украденной cookie мало.
+  assert.strictEqual((await api('account', {}, me, 'DELETE')).status, 401);
+  assert.strictEqual((await api('account', { password: 'wrong-pass' }, me, 'DELETE')).status, 401);
+  assert.strictEqual((await (await fetch(`${base}/api/me`, { headers: { cookie: me } })).json()).user.name, 'Анна');
+  assert.strictEqual((await api('account', { password: 'secret-pass' }, me, 'DELETE')).status, 204);
   assert.strictEqual((await (await fetch(`${base}/api/me`, { headers: { cookie: me } })).json()).user, null);
   assert.strictEqual((await fetch(base + up.user.ava)).status, 404);
 });
@@ -868,4 +884,43 @@ test('аккаунты в Supabase: правильные запросы к REST 
   assert.strictEqual((await up.json()).user.avatar_v, 1);
   assert.strictEqual(rows[0].avatar, Buffer.from([0xff, 0xd8, 0xff, 0]).toString('base64'));
   assert.ok(seen.every((s) => s.endsWith('sb_secret_test undefined'))); // новый ключ — только в apikey
+});
+
+test('Supabase: 409 в отзывах — ошибка, а не «логин занят»; база упала при регистрации — номер остаётся подтверждённым', async (t) => {
+  let down = true;
+  const rows = [];
+  const fake = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      const u = new URL(req.url, 'http://x');
+      if (u.pathname === '/rest/v1/replies') return res.writeHead(409).end('{"message":"foreign key"}'); // ответ на удалённый отзыв
+      if (req.method === 'GET') return res.writeHead(200, { 'content-type': 'application/json' }).end('[]');
+      if (down) return res.writeHead(500).end('{}');
+      const r = { id: crypto.randomUUID(), avatar_v: 0, name: 'Гость', login: 'p79990001111' };
+      rows.push(r);
+      res.writeHead(201, { 'content-type': 'application/json' }).end(JSON.stringify([r]));
+    });
+  });
+  await new Promise((ok) => fake.listen(0, ok));
+  Object.assign(process.env, { SUPABASE_URL: `http://localhost:${fake.address().port}`, SUPABASE_KEY: 'sb_secret_test' });
+  const path = require.resolve('./accounts');
+  delete require.cache[path];
+  const acc = require('./accounts');
+  delete require.cache[path];
+  delete process.env.SUPABASE_URL;
+  delete process.env.SUPABASE_KEY;
+  const app = http.createServer((req, res) => acc.route(req, res, new URL(req.url, 'http://x')));
+  await new Promise((ok) => app.listen(0, ok));
+  t.after(() => { app.close(); fake.close(); });
+  const base = `http://localhost:${app.address().port}`;
+  const api = (p, body) => fetch(`${base}/api/${p}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+  await assert.rejects(acc.table('replies', 'POST', '', { film: 'x' }), /supabase 409/);
+
+  const token = await tgVerify(base, '+79990001111');
+  assert.strictEqual((await api('register', { tg: token, password: 'secret-pass' })).status, 502);
+  down = false; // база ожила: тот же токен подходит, в Telegram заново идти не нужно
+  assert.strictEqual((await api('register', { tg: token, password: 'secret-pass' })).status, 200);
+  assert.strictEqual(rows.length, 1);
+  assert.strictEqual((await api('register', { tg: token, password: 'secret-pass' })).status, 400); // а теперь токен потрачен
 });

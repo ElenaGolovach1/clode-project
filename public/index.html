@@ -739,6 +739,7 @@ const MODES = {
   register: { title: 'Регистрация', go: 'Зарегистрироваться', pass: 'Пароль', ac: 'new-password', other: 'Уже есть аккаунт? Войти' },
   reset: { title: 'Восстановление пароля', go: 'Сменить пароль', pass: 'Новый пароль', ac: 'new-password', other: 'Вспомнили пароль? Войти' },
   code: { title: 'Новый код восстановления', go: 'Получить код', pass: 'Ваш пароль', ac: 'current-password' },
+  delete: { title: 'Удалить аккаунт и фото навсегда', go: 'Удалить навсегда', pass: 'Ваш пароль', ac: 'current-password' },
 };
 function openAuth(mode) {
   const m = MODES[mode];
@@ -753,7 +754,8 @@ function openAuth(mode) {
   $('aPass').value = '';
   $('codeBox').hidden = mode !== 'reset';
   $('tgBox').hidden = mode !== 'register';
-  $('loginBox').hidden = mode === 'code' || mode === 'register';
+  const noLogin = mode === 'code' || mode === 'register' || mode === 'delete'; // этим режимам номер не нужен
+  $('loginBox').hidden = noLogin;
   tgStop();
   if (mode === 'register') tgPrepare();
   $('authRules').hidden = mode !== 'register' && mode !== 'reset';
@@ -763,7 +765,7 @@ function openAuth(mode) {
   $('loginState').hidden = true;
   $('authMsg').hidden = true;
   if (!$('auth').open) $('auth').showModal();
-  (mode === 'code' || mode === 'register' ? $('aPass') : $('aLogin')).focus();
+  (noLogin ? $('aPass') : $('aLogin')).focus();
 }
 document.querySelectorAll('[data-auth]').forEach((b) => { b.onclick = () => openAuth(b.dataset.auth); });
 $('authSwitch').onclick = () => openAuth(authMode === 'login' ? 'register' : 'login');
@@ -804,7 +806,7 @@ async function tgCheck() {
   const token = tgToken;
   if (!token || authMode !== 'register') return tgStop();
   try {
-    const d = await (await fetch('/api/tg/status?token=' + encodeURIComponent(token))).json();
+    const d = await authApi('tg/status', { token });
     if (token !== tgToken) return;
     if (d.state === 'expired') { tgStop(); return tgPrepare(); }
     if (d.state !== 'ok') return;
@@ -826,8 +828,14 @@ $('authForm').onsubmit = async (e) => {
   e.preventDefault();
   $('authGo').disabled = true;
   try {
-    const body = authMode === 'code' ? { password: $('aPass').value }
+    const body = authMode === 'code' || authMode === 'delete' ? { password: $('aPass').value }
       : { login: $('aLogin').value, tg: tgToken, password: $('aPass').value, code: $('aCode').value, name: $('name').value.trim() };
+    if (authMode === 'delete') {
+      await authApi('account', body, 'DELETE');
+      $('aPass').value = '';
+      $('auth').close();
+      return showAccount(null);
+    }
     const { user, code } = await authApi(authMode, body);
     $('aPass').value = '';
     $('aCode').value = '';
@@ -849,10 +857,7 @@ $('authForm').onsubmit = async (e) => {
   }
 };
 $('logout').onclick = () => authApi('logout', {}).catch(() => {}).then(() => showAccount(null));
-$('delAccount').onclick = () => {
-  if (!confirm('Удалить аккаунт и фото навсегда?')) return;
-  authApi('account', {}, 'DELETE').then(() => showAccount(null), (e) => toast(e.message));
-};
+$('delAccount').onclick = () => openAuth('delete');
 $('name').addEventListener('change', () => {
   const name = $('name').value.trim();
   if (account && name && name !== account.name) authApi('profile', { name }).then((d) => showAccount(d.user), (e) => toast(e.message));
