@@ -28,7 +28,6 @@ const idOf = (s) => {
   const phone = phoneNorm(t);
   return phone ? loginOf(phone) : '';
 };
-const showLogin = (login) => (/^p\d{8,15}$/.test(login) ? '+' + login.slice(1) : login);
 
 const COLS = 'id,login,name,avatar_v,recovery,nick';
 // Ник — уникальное публичное имя (по нему находят друзей); телефон-логин никому не показывается.
@@ -72,11 +71,12 @@ async function call(method, query, body, table = 'users', prefer = 'return=repre
 
 const mem = new Map(); // id -> пользователь, когда базы нет
 // Наружу — без хэшей; has_code: есть ли код восстановления.
-const pub = (u) => u && { id: u.id, login: showLogin(u.login), name: u.name, avatar_v: u.avatar_v, nick: u.nick || null, has_code: Boolean(u.recovery) };
+const pub = (u) => u && { id: u.id, name: u.name, avatar_v: u.avatar_v, nick: u.nick || null, has_code: Boolean(u.recovery) };
 
 // id и логин в запросы попадают только после проверки UUID / LOGIN.
 const db = remote ? {
   byLogin: async (login) => (await rest('GET', `?login=eq.${login}&select=${COLS},pass`))[0] || null,
+  byNickFull: async (nick) => (await rest('GET', `?nick=eq.${nick}&select=${COLS},pass`))[0] || null,
   byId: async (id) => (await rest('GET', `?id=eq.${id}&select=${COLS}`))[0] || null,
   create: async (u) => (await rest('POST', `?select=${COLS}`, u))?.[0] || null,
   update: async (id, f) => (await rest('PATCH', `?id=eq.${id}&select=${COLS}`, f))[0] || null,
@@ -92,6 +92,10 @@ const db = remote ? {
 } : {
   byLogin: async (login) => {
     const u = [...mem.values()].find((x) => x.login === login);
+    return u ? { ...u } : null;
+  },
+  byNickFull: async (nick) => {
+    const u = [...mem.values()].find((x) => x.nick === nick);
     return u ? { ...u } : null;
   },
   byId: async (id) => (mem.has(id) ? { ...mem.get(id) } : null),
@@ -111,6 +115,14 @@ const db = remote ? {
   avatar: async (id) => mem.get(id)?.avatar || null,
   remove: async (id) => mem.delete(id),
 };
+
+// Вход и восстановление: логин человека — его ник. Номер в то же поле принимаем только для старых аккаунтов (до ников, и чтобы они выбрали себе ник).
+async function findForLogin(raw) {
+  const nick = nickOf(raw);
+  const user = NICK.test(nick) ? await db.byNickFull(nick) : null;
+  const login = idOf(raw);
+  return user || (LOGIN.test(login) ? db.byLogin(login) : null);
+}
 
 // Пароль: scrypt с солью, сравнение за постоянное время.
 async function hashPass(pw) {
@@ -393,10 +405,10 @@ function route(req, res, u) {
     if (p === '/api/reset') {
       if (badPass) return fail(res, 400, 'Новый пароль — от 8 до 128 символов');
       if (tooMany(`ip:${ipOf(req)}`) || tooMany(`login:${login}`)) return fail(res, 429, 'Слишком много попыток. Подождите 10 минут.');
-      return (LOGIN.test(login) ? db.byLogin(login) : Promise.resolve(null))
+      return findForLogin(b.login)
         .then(async (user) => {
           const good = await checkCode(b.code, user?.recovery || await DUMMY);
-          if (!user?.recovery || !good) return fail(res, 401, 'Неверный номер или код восстановления');
+          if (!user?.recovery || !good) return fail(res, 401, 'Неверный ник или код восстановления');
           const code = newCode();
           const [hash, recovery] = await Promise.all([hashPass(pass), hashCode(code)]);
           const saved = await db.update(user.id, { pass: hash, recovery });
@@ -408,10 +420,10 @@ function route(req, res, u) {
     }
     if (p === '/api/login') {
       if (tooMany(`ip:${ipOf(req)}`) || tooMany(`login:${login}`)) return fail(res, 429, 'Слишком много попыток. Подождите 10 минут.');
-      return (LOGIN.test(login) ? db.byLogin(login) : Promise.resolve(null))
+      return findForLogin(b.login)
         .then(async (user) => {
           const good = await checkPass(pass, user?.pass || await DUMMY);
-          if (!user || !good) return fail(res, 401, 'Неверный номер или пароль');
+          if (!user || !good) return fail(res, 401, 'Неверный ник или пароль');
           setSession(req, res, user.id);
           done(remember(user));
         })

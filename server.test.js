@@ -555,7 +555,7 @@ test('Telegram-бот: номер подтверждается только св
   assert.strictEqual((await post('register', { tg: start.token, password: 'short' })).status, 400);
   const ok = await post('register', { tg: start.token, password: 'long-password', name: 'Тест', nick: 'test_t' });
   assert.strictEqual(ok.status, 200);
-  assert.strictEqual((await ok.json()).user.login, '+79995556677');
+  assert.strictEqual('login' in (await ok.json()).user, false); // телефон наружу не отдаётся
   assert.deepStrictEqual(await status(start.token), { state: 'expired' }); // токен одноразовый
 
   // Тот же номер второй раз: сразу видно, что занят, и аккаунт не создаётся.
@@ -586,7 +586,7 @@ test('аккаунты: регистрация, вход, фото в комна
   assert.match(reg.headers.get('set-cookie'), /HttpOnly; SameSite=Lax/);
   const me = cookieOf(reg);
   const { user, code } = await reg.json();
-  assert.deepStrictEqual({ ...user, id: 'x' }, { id: 'x', login: tel('anya'), name: 'Аня', avatar_v: 0, nick: 'anya_a', has_code: true, ava: '' });
+  assert.deepStrictEqual({ ...user, id: 'x' }, { id: 'x', name: 'Аня', avatar_v: 0, nick: 'anya_a', has_code: true, ava: '' });
   assert.match(code, /^[A-HJ-NP-Z2-9]{4}(-[A-HJ-NP-Z2-9]{4}){3}$/); // код восстановления показывается один раз
   const taken = await api('register', { tg: await tgVerify(base, tel('anya')), password: 'other-pass', nick: 'anya_b' });
   assert.strictEqual(taken.status, 409);
@@ -637,6 +637,13 @@ test('аккаунты: регистрация, вход, фото в комна
   assert.strictEqual((await api('login', { login: tel('anya'), password: 'wrong-pass' })).status, 401);
   assert.strictEqual((await api('login', { login: tel('nobody'), password: 'wrong-pass' })).status, 401);
   assert.strictEqual((await api('login', { login: tel('ANYA'), password: 'secret-pass' })).status, 200);
+  // Логин — ник (любой регистр, можно с @); неверный ник — та же ошибка, что и неверный пароль.
+  const byNick = (login, password) => fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.9' }, body: JSON.stringify({ login, password }) }); // свой адрес: лимит по адресу общий с тестами выше
+  for (const nick of ['anya_a', 'ANYA_A', '@Anya_A']) assert.strictEqual((await byNick(nick, 'secret-pass')).status, 200, nick);
+  const badNick = await byNick('nobody_n', 'secret-pass');
+  assert.strictEqual(badNick.status, 401);
+  assert.strictEqual((await badNick.json()).error, 'Неверный ник или пароль');
+  assert.strictEqual((await byNick('anya_a', 'wrong-pass')).status, 401);
 
   const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]);
   const ava = (body, cookie = me, type = 'image/jpeg') => fetch(`${base}/api/avatar`, { method: 'POST', headers: { 'content-type': type, cookie }, body });

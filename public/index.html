@@ -120,12 +120,23 @@
   button.link { padding: 0; background: none; color: var(--accent2); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
   @media (pointer: coarse) { button.link { min-height: 44px; } }
   #meBox { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-bottom: 14px; }
-  #meBox > div { flex: 1; min-width: min-content; display: grid; }
-  #meBox > div b { font-size: 15px; white-space: nowrap; }
+  #meTop { flex: 1 0 100%; display: flex; align-items: center; gap: 12px; }
+  #meTop > div { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 2px; }
+  #meTop > div b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 15px; white-space: nowrap; }
+  #meBox .link { flex: 1; text-align: left; font-size: 13px; min-height: 0; }
   #meBox #logout { flex: none; }
-  #meAvaBtn { position: relative; margin: 0; cursor: pointer; border-radius: 50%; }
-  #meAvaBtn:focus-within { outline: 3px solid #fff; outline-offset: 2px; }
-  #avaInput { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+  #meAvaWrap { position: relative; flex: none; margin: 5px; }
+  #meAvaBtn, #meAdd { padding: 0; background: none; border-radius: 50%; }
+  #meAvaBtn { display: block; min-height: 0; }
+  #meAdd { position: absolute; right: -6px; bottom: -6px; display: grid; place-items: center; min-width: 26px; min-height: 26px; width: 26px; height: 26px; background: var(--accent); border: 2px solid var(--card); font-size: 17px; line-height: 1; }
+  @media (pointer: coarse) { #meAdd::after { content: ""; position: absolute; inset: -9px; } } /* область нажатия 44 px при значке 26 */
+  #editBtn { position: relative; flex: none; min-width: 32px; width: 32px; min-height: 32px; height: 32px; padding: 0; border-radius: 50%; font-size: 15px; line-height: 1; }
+  #editBtn::after { content: ""; position: absolute; inset: -6px; } /* область нажатия 44 px при значке 32 */
+  #meBox .who { display: flex; align-items: center; gap: 8px; max-width: 100%; }
+  .editPhoto { display: flex; align-items: center; gap: 14px; margin: 14px 0 6px; }
+  .editPhoto .pickFile { margin: 0; flex: 1; }
+  #editSheet label { display: block; margin-top: 14px; }
+  #editSheet input[type=text] { width: 100%; margin-top: 6px; }
   .ava.big { width: 56px; height: 56px; font-size: 22px; }
   .ava.photo { background-size: cover; background-position: center; color: transparent; }
   #auth, #nickGate { box-sizing: border-box; width: min(400px, calc(100vw - 32px)); padding: 22px; border: 1px solid var(--line); border-radius: 22px; background: var(--card); color: var(--text); box-shadow: 0 20px 60px #000c; }
@@ -396,7 +407,7 @@
   #reqDot { position: absolute; top: -5px; right: -5px; }
   #tabAva.dot::after { content: ""; position: absolute; top: -3px; right: -3px; }
   .ava.ring { isolation: isolate; }
-  .ava.ring::before { content: ""; position: absolute; inset: -5px; z-index: -1; border-radius: 50%; background: conic-gradient(#f9ce34, #ee2a7b, #6228d7, #f9ce34); }
+  .ava.ring::before { content: ""; position: absolute; inset: -6px; z-index: -1; border-radius: 50%; background: conic-gradient(#f9ce34, #ee2a7b, #6228d7, #f9ce34); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); } /* кольцо-«бублик»: аватарка внутри не закрыта */
   .sheet { box-sizing: border-box; width: 100%; max-width: 560px; margin: auto auto 0; padding: 20px 18px 24px; border: 1px solid var(--line); border-radius: 22px 22px 0 0; background: var(--card); color: var(--text); box-shadow: 0 -10px 60px #000c; overflow: hidden auto; max-height: 92dvh; }
   .sheet::backdrop { background: #000b; }
   .sheet[open] { animation: sheetUp .32s cubic-bezier(.2, .8, .3, 1); }
@@ -410,11 +421,6 @@
   .frRow small { color: var(--muted); }
   .frRow button:not(.frAva) { flex: none; min-height: 44px; padding: 8px 12px; }
   .frAva { flex: none; padding: 6px; background: none; border-radius: 50%; }
-  .storyRow { display: flex; gap: 10px; margin-top: 12px; padding: 8px 4px 4px; overflow-x: auto; }
-  .stTile { flex: none; display: flex; flex-direction: column; align-items: center; gap: 8px; width: 76px; padding: 6px 0; background: none; font-size: 12px; }
-  .stTile span.lbl { max-width: 76px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .stTile .plusWrap { position: relative; }
-  .stTile .plus { position: absolute; right: -4px; bottom: -4px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); border: 2px solid var(--card); font-size: 14px; line-height: 1; }
   .pickFile { position: relative; display: block; margin: 12px 0 0; padding: 12px 14px; border-radius: 14px; background: var(--field); font-weight: 600; text-align: center; cursor: pointer; }
   .pickFile:focus-within { outline: 3px solid #fff; outline-offset: 2px; }
   .pickFile input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
@@ -492,8 +498,14 @@
 <div class="side">
   <div class="card" data-pane="me">
     <div id="meBox" hidden>
-      <label id="meAvaBtn" title="Сменить фото"><span id="meAva" class="ava big" aria-hidden="true"></span><input id="avaInput" type="file" accept="image/*" aria-label="Сменить фото профиля"></label>
-      <div><b>@<span id="meLogin"></span></b><button type="button" id="codeLink" class="link"></button></div>
+      <div id="meTop">
+      <span id="meAvaWrap">
+        <button type="button" id="meAvaBtn" aria-label="Моя история"><span id="meAva" class="ava big" aria-hidden="true"></span></button>
+        <button type="button" id="meAdd" aria-label="Добавить историю">+</button>
+      </span>
+      <div><span class="who"><b>@<span id="meLogin"></span></b><button type="button" id="editBtn" class="ghost" aria-label="Редактировать профиль" title="Редактировать профиль">✏️</button></span></div>
+      </div>
+      <button type="button" id="codeLink" class="link"></button>
       <button type="button" id="logout" class="ghost">Выйти</button>
     </div>
     <div id="nameBox">
@@ -503,11 +515,7 @@
     <div id="socialBox" hidden>
       <div class="socRow">
         <button type="button" id="friendsBtn" class="ghost"><span aria-hidden="true">👥</span> Друзья <b id="friendsN"></b><i id="reqDot" hidden aria-label="Есть новые заявки" role="img"></i></button>
-        <button type="button" id="storyBtn" class="ghost"><span aria-hidden="true">⭕</span> История</button>
       </div>
-      <label for="nick" style="margin-top:14px">Ваш ник</label>
-      <div class="row"><input id="nick" maxlength="20" placeholder="например: anna_1" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><button type="button" id="nickSave" class="ghost">Сохранить</button></div>
-      <p id="nickMsg" class="note" role="status"></p>
       <p id="socNote" class="note" role="status"></p>
     </div>
     <div id="authLinks" hidden>
@@ -637,7 +645,7 @@
 <footer data-pane="me">
   <details>
     <summary>Правила и конфиденциальность</summary>
-    <p>Смотреть можно только с аккаунтом: на сервере хранятся номер телефона, имя, фото и пароль в виде необратимого хэша — чтобы входить с любого устройства. Оценки и отзывы о фильмах хранятся на сервере и видны всем вместе с вашим именем; при удалении аккаунта удаляются и они. Сообщения, фото и голосовые лежат в памяти сервера, пока комната открыта, и пропадают через 10 минут после того, как все вышли, или при перезапуске сервера. Видео по ссылке загружается с сайта, где оно лежит. Рекламы и сторонних счётчиков нет.</p>
+    <p>Смотреть можно только с аккаунтом: на сервере хранятся ник, имя, фото и пароль в виде необратимого хэша — чтобы входить с любого устройства. Оценки и отзывы о фильмах хранятся на сервере и видны всем вместе с вашим именем; при удалении аккаунта удаляются и они. Сообщения, фото и голосовые лежат в памяти сервера, пока комната открыта, и пропадают через 10 минут после того, как все вышли, или при перезапуске сервера. Видео по ссылке загружается с сайта, где оно лежит. Рекламы и сторонних счётчиков нет.</p>
     <p id="delBox" hidden><button type="button" class="link" id="delAccount">Удалить мой аккаунт и фото</button></p>
     <p>Смотрите только то, на что у вас есть права: свои видео, бесплатные фильмы, ссылки, которыми правообладатель разрешил делиться. Не отправляйте в чат незаконное и оскорбительное.</p>
     <p>Анимированные эмодзи: <a href="https://googlefonts.github.io/noto-emoji-animation/" target="_blank" rel="noopener noreferrer">Noto Emoji</a> © Google, лицензия CC BY 4.0.</p><!-- лицензия требует указать автора: не удалять -->
@@ -650,8 +658,8 @@
   <form id="authForm" novalidate>
     <h2 id="authTitle">Вход</h2>
     <div id="loginBox">
-      <label for="aLogin">Номер телефона</label>
-      <input id="aLogin" type="tel" inputmode="tel" maxlength="24" placeholder="+7 999 123-45-67" autocomplete="tel" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+      <label for="aLogin">Ник</label>
+      <input id="aLogin" maxlength="24" placeholder="ваш ник" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required>
     </div>
     <div id="tgBox" hidden>
       <a id="tgLink" target="_blank" rel="noopener" aria-disabled="true">Подтвердить номер в Telegram</a>
@@ -718,11 +726,15 @@
   <h3>Мои друзья <span id="frCount"></span></h3><div id="frList"></div>
   <h3 id="outH" hidden>Отправленные заявки</h3><div id="outList"></div>
 </dialog>
-<dialog id="storiesSheet" class="sheet" aria-labelledby="stTitle">
+<dialog id="editSheet" class="sheet" aria-labelledby="edTitle">
   <button type="button" class="sheetX" aria-label="Закрыть">✕</button>
-  <h2 id="stTitle">Истории</h2>
-  <div id="storyRow" class="storyRow"></div>
-  <p id="storyNote" class="note" role="status"></p>
+  <h2 id="edTitle">Профиль</h2>
+  <div class="editPhoto"><span id="edAva" class="ava big" aria-hidden="true"></span><label id="avaPick" class="pickFile">Сменить фото<input id="avaInput" type="file" accept="image/*" aria-label="Сменить фото профиля"></label></div>
+  <label for="editName">Ваше имя в чате</label>
+  <input id="editName" type="text" maxlength="24" autocomplete="nickname" placeholder="Например: Аня">
+  <label for="nick">Ник (это ваш логин для входа)</label>
+  <div class="row"><input id="nick" type="text" maxlength="20" placeholder="например: anna_1" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><button type="button" id="nickSave" class="ghost">Сохранить</button></div>
+  <p id="nickMsg" class="note" role="status"></p>
 </dialog>
 <dialog id="storyAdd" class="sheet" aria-labelledby="addTitle">
   <button type="button" class="sheetX" aria-label="Закрыть">✕</button>
@@ -804,9 +816,9 @@ function showAccount(user) {
     t.style.backgroundColor = '';
     return setPhoto(t, '');
   }
-  $('meLogin').textContent = user.login;
-  $('name').value = user.name;
-  for (const a of [$('meAva'), t]) { // вкладка «Профиль» — с вашей аватаркой, как в Инстаграме
+  $('meLogin').textContent = user.nick || '';
+  $('name').value = $('editName').value = user.name;
+  for (const a of [$('meAva'), $('edAva'), t]) { // вкладка «Профиль» — с вашей аватаркой, как в Инстаграме
     a.style.backgroundColor = `hsl(${parseInt(user.id.slice(0, 4), 16) % 360} 55% 30%)`;
     a.textContent = ([...user.name][0] || '?').toUpperCase();
     setPhoto(a, user.ava);
@@ -835,7 +847,7 @@ function paintInvite() {
   if (needAccount() && document.body.dataset.tab !== 'room') tab('home');
   $('inviteAuth').hidden = !needAccount();
   $('go').hidden = needAccount();
-  $('nameBox').hidden = needAccount();
+  $('nameBox').hidden = needAccount() || Boolean(account); // у вошедшего имя меняется в окне профиля
 }
 let afterAuth = null;
 function withAccount(action) {
@@ -998,6 +1010,7 @@ $('gateForm').onsubmit = async (e) => {
   try {
     const d = await authApi('nick', { nick: $('gNick').value });
     account.nick = d.nick;
+    $('meLogin').textContent = d.nick;
     $('gNick').value = '';
     $('nickGate').close();
     loadSocial();
@@ -1050,9 +1063,9 @@ function paintSocial() {
   $('reqDot').hidden = !inc;
   $('tabAva').classList.toggle('dot', inc > 0);
   $('meAva').classList.toggle('ring', Boolean(soc?.me.story));
+  $('meLogin').textContent = account?.nick || '';
   if (soc && document.activeElement !== $('nick')) $('nick').value = soc.me.nick || '';
   if ($('friendsSheet').open) paintFriends();
-  if ($('storiesSheet').open) paintStoryRow();
 }
 setInterval(() => { if (account && !document.hidden) loadSocial(); }, 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) loadSocial(); });
@@ -1068,6 +1081,7 @@ $('nickSave').onclick = async () => {
     const d = await authApi('nick', { nick: $('nick').value });
     $('nick').value = d.nick;
     account.nick = d.nick;
+    $('meLogin').textContent = d.nick;
     $('nickMsg').textContent = 'Ник сохранён ✓ Друзья найдут вас по нему.';
     loadSocial();
   } catch (e) { $('nickMsg').textContent = e.message; }
@@ -1146,38 +1160,22 @@ $('findForm').onsubmit = async (e) => {
   } catch (err) { $('findMsg').textContent = err.message; }
 };
 
-// Истории: кружки друзей, добавление, просмотр на весь экран.
-function paintStoryRow() {
-  const row = $('storyRow');
-  row.replaceChildren();
-  const tile = (label, ava, onclick, plus) => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'stTile';
-    const wrap = document.createElement('span');
-    wrap.className = 'plusWrap';
-    wrap.append(ava);
-    if (plus) { const p = document.createElement('span'); p.className = 'plus'; p.setAttribute('aria-hidden', 'true'); p.textContent = '+'; wrap.append(p); }
-    const l = document.createElement('span');
-    l.className = 'lbl';
-    l.textContent = label;
-    b.append(wrap, l);
-    b.onclick = onclick;
-    return b;
-  };
-  row.append(tile('Добавить', personAva({ id: account.id, name: account.name, ava: account.ava }, true), openAdd, true));
-  for (const g of feed) row.append(tile(g.user.me ? 'Ваша' : g.user.name, personAva({ ...g.user, story: true }, true), () => openStories(g.user.id)));
-  $('storyNote').textContent = feed.length ? '' : 'Историй пока нет: добавьте свою или подождите друзей.';
-}
-$('storyBtn').onclick = async () => {
-  $('storiesSheet').showModal();
-  paintStoryRow();
-  await loadSocial();
+// Истории: своя — в кружке аватарки (тап смотрит, «+» добавляет), чужие — в окне «Друзья». Просмотр на весь экран.
+$('meAvaBtn').onclick = () => { if (soc?.me.story && feed.some((g) => g.user.id === account.id)) openStories(account.id); else openAdd(); };
+$('meAdd').onclick = () => openAdd();
+$('editBtn').onclick = () => {
+  $('editName').value = account.name;
+  $('nick').value = account.nick || '';
+  $('nickMsg').textContent = '';
+  $('editSheet').showModal();
 };
+$('editName').addEventListener('change', () => {
+  const name = $('editName').value.trim();
+  if (account && name && name !== account.name) authApi('profile', { name }).then((d) => { showAccount(d.user); store.set('name', d.user.name); }, (e) => toast(e.message));
+});
 
 let addBlob = null, addUrl = null;
 function openAdd() {
-  $('storiesSheet').close();
   $('addText').value = '';
   $('addOverlay').textContent = '';
   $('addMsg').textContent = '';
@@ -1239,7 +1237,7 @@ function openStories(userId) {
   const g = feed.findIndex((x) => x.user.id === userId);
   if (g < 0) return;
   $('friendsSheet').close();
-  $('storiesSheet').close();
+  $('editSheet').close();
   sv = { g, i: 0, timer: null };
   svFrame();
   if (!$('storyView').open) $('storyView').showModal();
@@ -1290,15 +1288,11 @@ $('svDel').onclick = async () => {
   } catch (e) { toast(e.message); }
 };
 
-$('name').addEventListener('change', () => {
-  const name = $('name').value.trim();
-  if (account && name && name !== account.name) authApi('profile', { name }).then((d) => showAccount(d.user), (e) => toast(e.message));
-});
 $('avaInput').onchange = async () => {
   const file = $('avaInput').files[0];
   $('avaInput').value = '';
   if (!file) return;
-  $('meAvaBtn').style.opacity = .5; // фото грузится
+  $('avaPick').style.opacity = .5; // фото грузится
   try {
     const blob = await toJpeg(file, 256, true).catch(() => { throw new Error(PHOTO_FAIL); });
     const r = await fetch('/api/avatar', { method: 'POST', headers: { 'content-type': 'image/jpeg' }, body: blob })
@@ -1310,7 +1304,7 @@ $('avaInput').onchange = async () => {
     showAccount(account);
     toast(e.message);
   } finally {
-    $('meAvaBtn').style.opacity = '';
+    $('avaPick').style.opacity = '';
   }
 };
 $('go').onclick = withAccount(() => join(params.get('room')));

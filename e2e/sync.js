@@ -88,10 +88,10 @@ test('два телефона смотрят синхронно', async (t) => {
     await p.click('#authGo');
     await p.click('#codeDone');
   };
-  const logIn = async (p, login, pass = 'long-password') => {
+  const logIn = async (p, login, pass = 'long-password', nick = `n_${login}`) => {
     if (!(await p.isVisible('#auth'))) await p.locator('[data-auth=login]:visible, [data-open=login]').first().click();
     else await p.click('#authSwitch'); // открылась регистрация — переключаемся на вход
-    await p.fill('#aLogin', tel(login));
+    await p.fill('#aLogin', nick); // вход по нику
     await p.fill('#aPass', pass);
     await p.click('#authGo');
   };
@@ -364,7 +364,12 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.ok(await host.isVisible('#homeFind'));
     await tab(host, 'me');
     await host.waitForSelector('#meBox:not([hidden])');
-    assert.strictEqual(await host.inputValue('#name'), 'mila');
+    assert.strictEqual(await host.textContent('#meLogin'), 'mila_m'); // шапка профиля показывает ник, а не телефон
+    assert.ok(!(await host.textContent('#meBox')).includes('+7'));
+    await host.click('#editBtn'); // карандаш: имя, ник и фото
+    assert.strictEqual(await host.inputValue('#editName'), 'mila');
+    assert.strictEqual(await host.inputValue('#nick'), 'mila_m');
+    await host.keyboard.press('Escape');
 
     // На один номер один аккаунт: занятый номер видно сразу, как только поделились им в Telegram; забытый пароль меняется по коду.
     const other = await phone('iPhone 13');
@@ -374,7 +379,7 @@ test('два телефона смотрят синхронно', async (t) => {
     await other.waitForFunction(() => /уже зарегистрирован/.test(document.getElementById('tgState').textContent));
     await other.click('#authSwitch');
     await other.click('#authForgot');
-    await other.fill('#aLogin', '+7 999 111 22 33');
+    await other.fill('#aLogin', 'Mila_M'); // логин — ник, регистр не важен
     await other.fill('#aCode', code.toLowerCase());
     await other.fill('#aPass', 'brand-new-pass');
     await other.click('#authGo');
@@ -383,7 +388,7 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.notStrictEqual(await other.textContent('#codeOut'), code);
     await other.click('#codeDone');
     await tab(other, 'me');
-    assert.strictEqual(await other.textContent('#meLogin'), '+79991112233');
+    assert.strictEqual(await other.textContent('#meLogin'), 'mila_m');
     await other.context().close();
 
     // Фото 1200×800 обрезается в квадрат 256 px из середины.
@@ -506,7 +511,7 @@ test('два телефона смотрят синхронно', async (t) => {
     await d.waitForFunction(() => document.body.classList.contains('guest'));
     assert.ok(await d.isHidden('#auth'));
     await logIn(d, 'zoya'); // аккаунта больше нет
-    await d.waitForFunction(() => /Неверный номер или пароль/.test(document.getElementById('authMsg').textContent));
+    await d.waitForFunction(() => /Неверный ник или пароль/.test(document.getElementById('authMsg').textContent));
     await d.context().close();
   });
 
@@ -519,17 +524,21 @@ test('два телефона смотрят синхронно', async (t) => {
       await signUp(p, login, name);
       await tab(p, 'me');
     }
-    const nick = async (p, value) => {
+    const nick = async (p, value) => { // ник меняется в окне карандаша
+      await p.click('#editBtn');
       await p.fill('#nick', value);
       await p.click('#nickSave');
-      await p.waitForFunction(() => /Ник сохранён/.test(document.getElementById('nickMsg').textContent));
     };
     await nick(a, 'anna_fr');
-    await nick(b, 'boris_fr');
-    await b.fill('#nick', 'anna_fr'); // ник занят
-    await b.click('#nickSave');
+    await a.waitForFunction(() => /Ник сохранён/.test(document.getElementById('nickMsg').textContent));
+    await a.keyboard.press('Escape');
+    await nick(b, 'anna_fr'); // ник занят
     await b.waitForFunction(() => /занят/.test(document.getElementById('nickMsg').textContent));
     await b.fill('#nick', 'boris_fr');
+    await b.click('#nickSave');
+    await b.waitForFunction(() => /Ник сохранён/.test(document.getElementById('nickMsg').textContent));
+    assert.strictEqual(await b.textContent('#meLogin'), 'boris_fr');
+    await b.keyboard.press('Escape');
 
     // Боря находит Аню по нику и отправляет заявку.
     await b.click('#friendsBtn');
@@ -550,8 +559,8 @@ test('два телефона смотрят синхронно', async (t) => {
     await a.keyboard.press('Escape');
 
     // Аня выкладывает историю: фото из галереи и свой текст.
-    await a.click('#storyBtn');
-    await a.click('#storyRow .stTile:has-text("Добавить")');
+    assert.ok(await a.isHidden('#storyBtn')); // отдельной кнопки «История» нет: добавление в кружке аватарки
+    await a.click('#meAdd');
     const png = await a.evaluate(() => {
       const cv = document.createElement('canvas');
       cv.width = 1600;
@@ -571,27 +580,30 @@ test('два телефона смотрят синхронно', async (t) => {
 
     // Боря видит её и открывает; чужая Вера — нет.
     await b.evaluate(() => loadSocial());
-    await b.click('#storyBtn');
-    await b.click('#storyRow .stTile:has-text("Аня")');
+    await b.click('#friendsBtn');
+    await b.click('#frList .frAva');
     await b.waitForSelector('#storyView[open]');
     assert.strictEqual(await b.textContent('#svName'), 'Аня');
     assert.strictEqual(await b.textContent('#svText'), 'Смотрю Носферату');
     await b.waitForFunction(() => { const i = document.getElementById('svImg'); return i.complete && i.naturalWidth > 0; });
     await b.keyboard.press('Escape');
     await c.evaluate(() => loadSocial());
-    await c.click('#storyBtn');
-    assert.strictEqual(await c.locator('#storyRow .stTile').count(), 1); // только «Добавить»
+    await c.click('#meAvaBtn'); // своей истории нет — тап по кружку открывает добавление
+    await c.waitForSelector('#storyAdd[open]');
+    await c.keyboard.press('Escape');
+    await c.click('#friendsBtn');
+    await c.waitForFunction(() => !document.querySelector('#frList .frAva') && /Пока никого/.test(document.getElementById('frList').textContent)); // чужую историю Вера не видит
     await c.keyboard.press('Escape');
 
     // Аня удаляет историю — у Бори она пропадает.
-    await a.click('#storyBtn');
-    await a.click('#storyRow .stTile:has-text("Ваша")');
+    await a.click('#meAvaBtn'); // своя история: тап по кружку смотрит её
+    await a.waitForSelector('#storyView[open]');
     a.once('dialog', (d) => d.accept());
     await a.click('#svDel');
     await a.waitForSelector('#storyView:not([open])', { state: 'attached' });
     await b.evaluate(() => loadSocial());
-    await b.click('#storyBtn');
-    await b.waitForFunction(() => /Историй пока нет/.test(document.getElementById('storyNote').textContent));
+    await b.click('#friendsBtn');
+    await b.waitForFunction(() => /Аня/.test(document.getElementById('frList').textContent) && !document.querySelector('#frList .frAva')); // Аня в друзьях, но кружка истории уже нет
     for (const p of [a, b, c]) await p.context().close();
   });
 
@@ -617,7 +629,7 @@ test('два телефона смотрят синхронно', async (t) => {
     const p = await phone('Galaxy S9+');
     await p.goto(app);
     assert.ok(await p.isHidden('#newPrivate')); // на главной кнопки создания комнаты нет
-    await logIn(p, 'gosha'); // зарегистрирован в тесте выше
+    await logIn(p, 'gosha', undefined, 'gosha_g'); // зарегистрирован в тесте выше
     await tab(p, 'rooms'); // «Комната по приглашению» теперь на вкладке «Комнаты», а не на главной
     await p.click('#newPrivate');
     await p.waitForSelector('#watch:not([hidden])');
