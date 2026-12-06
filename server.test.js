@@ -4,6 +4,8 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 const server = require('./server');
 
+// Логины тестов превращаем в номера: один логин (в любом регистре) — всегда один номер.
+const tel = (s) => '+7' + String([...s.toLowerCase()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 1e9, 7)).padStart(9, '0') + '0';
 const pid = (id) => crypto.createHash('sha256').update(id).digest('hex').slice(0, 32);
 const guest = (id) => ({ pid: pid(id), name: 'Гость' });
 
@@ -478,6 +480,40 @@ test('анимированные эмодзи Noto через сервер и «
   void a;
 });
 
+test('SMS через Twilio Verify: код уходит на номер, регистрация только с подтверждённым кодом', async (t) => {
+  await new Promise((ok) => server.listen(0, ok));
+  const realFetch = globalThis.fetch;
+  const env = { TWILIO_ACCOUNT_SID: 'ACtest', TWILIO_AUTH_TOKEN: 'tok', TWILIO_VERIFY_SID: 'VAtest' };
+  Object.assign(process.env, env);
+  const calls = [];
+  globalThis.fetch = (url, opts) => {
+    if (!String(url).startsWith('https://verify.twilio.com/')) return realFetch(url, opts);
+    const form = Object.fromEntries(new URLSearchParams(String(opts.body)));
+    calls.push({ url: String(url), auth: opts.headers.authorization, form });
+    if (String(url).endsWith('/Verifications')) return Promise.resolve(Response.json(form.To === '+70000000000' ? {} : { status: 'pending' }, { status: form.To === '+70000000000' ? 400 : 201 }));
+    return Promise.resolve(Response.json({ status: form.Code === '424242' ? 'approved' : 'pending' }));
+  };
+  t.after(() => {
+    globalThis.fetch = realFetch;
+    for (const k of Object.keys(env)) delete process.env[k];
+    server.closeAllConnections();
+    server.close();
+  });
+  const api = (path, body) => realFetch(`http://localhost:${server.address().port}/api/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+  assert.strictEqual((await api('phone', { phone: '+7 999 555 66 77' })).status, 200);
+  assert.strictEqual(calls[0].form.To, '+79995556677');
+  assert.strictEqual(calls[0].form.Channel, 'sms');
+  assert.strictEqual(calls[0].auth, 'Basic ' + Buffer.from('ACtest:tok').toString('base64'));
+  assert.strictEqual((await api('phone', { phone: '+70000000000' })).status, 400); // Twilio: такого номера нет
+  // Тестовый код 000000 здесь не работает: решает только Twilio.
+  assert.strictEqual((await api('register', { phone: '+79995556677', sms: '000000', password: 'long-password' })).status, 400);
+  const ok = await api('register', { phone: '+79995556677', sms: '424242', password: 'long-password', name: 'Тест' });
+  assert.strictEqual(ok.status, 200);
+  assert.strictEqual((await ok.json()).user.login, '+79995556677');
+  assert.strictEqual((await api('register', { phone: '+7 (999) 555-66-77', sms: '424242', password: 'long-password' })).status, 409);
+});
+
 test('аккаунты: регистрация, вход, фото в комнате и в чате', async (t) => {
   await new Promise((ok) => server.listen(0, ok));
   t.after(() => {
@@ -490,46 +526,51 @@ test('аккаунты: регистрация, вход, фото в комна
   });
   const cookieOf = (r) => /^hiki=[^;]*/.exec(r.headers.get('set-cookie'))[0];
 
-  assert.strictEqual((await api('register', { login: 'a b', password: '12345678' })).status, 400);
-  assert.strictEqual((await api('register', { login: 'anya', password: 'short' })).status, 400);
-  const reg = await api('register', { login: 'Anya', password: 'secret-pass', name: 'Аня' });
+  assert.strictEqual((await api('register', { phone: 'a b', sms: '000000', password: '12345678' })).status, 400);
+  assert.strictEqual((await api('register', { phone: tel('anya'), sms: '000000', password: 'short' })).status, 400);
+  const reg = await api('register', { phone: tel('Anya'), sms: '000000', password: 'secret-pass', name: 'Аня' });
   assert.strictEqual(reg.status, 200);
   assert.match(reg.headers.get('set-cookie'), /HttpOnly; SameSite=Lax/);
   const me = cookieOf(reg);
   const { user, code } = await reg.json();
-  assert.deepStrictEqual({ ...user, id: 'x' }, { id: 'x', login: 'anya', name: 'Аня', avatar_v: 0, has_code: true, ava: '' });
+  assert.deepStrictEqual({ ...user, id: 'x' }, { id: 'x', login: tel('anya'), name: 'Аня', avatar_v: 0, has_code: true, ava: '' });
   assert.match(code, /^[A-HJ-NP-Z2-9]{4}(-[A-HJ-NP-Z2-9]{4}){3}$/); // код восстановления показывается один раз
-  const taken = await api('register', { login: 'anya', password: 'other-pass' });
+  const taken = await api('register', { phone: tel('anya'), sms: '000000', password: 'other-pass' });
   assert.strictEqual(taken.status, 409);
-  assert.strictEqual((await taken.json()).error, 'Аккаунт с таким именем уже занят');
-  const check = async (login) => (await fetch(`${base}/api/check?login=${login}`)).json();
-  assert.deepStrictEqual(await check('ANYA'), { free: false, error: 'Аккаунт с таким именем уже занят' });
-  assert.deepStrictEqual(await check('anya2'), { free: true });
-  assert.strictEqual((await check('a!')).free, false);
+  assert.strictEqual((await taken.json()).error, 'Этот номер уже зарегистрирован. Войдите.');
+  // Один номер — один аккаунт, как бы номер ни был записан; код из SMS обязателен.
+  const again = await api('register', { phone: tel('anya').replace('+7', '7 (').replace(/(\d{3})(\d{3})(\d{4})$/, '$1) $2-$3'), sms: '000000', password: 'other-pass' });
+  assert.strictEqual(again.status, 409);
+  assert.strictEqual((await api('phone', { phone: tel('anya') })).status, 409); // код на занятый номер не шлём
+  assert.strictEqual((await api('phone', { phone: '123' })).status, 400);
+  assert.strictEqual((await api('phone', { phone: '89991234567' }).then((r) => r.status)), 200); // без ключей Twilio — тестовый режим
+  assert.strictEqual((await api('register', { phone: tel('newbie'), sms: '111111', password: 'long-password' })).status, 400); // неверный код
+  assert.strictEqual((await api('register', { phone: 'abc', sms: '000000', password: 'long-password' })).status, 400);
+  assert.strictEqual((await api('register', { login: 'letters', password: 'long-password' })).status, 400); // по логину больше не регистрируют
 
   // Забыл пароль: код + новый пароль; код одноразовый, взамен новый.
-  assert.strictEqual((await api('reset', { login: 'anya', code: 'AAAA-BBBB-CCCC-DDDD', password: 'new-secret' })).status, 401);
-  assert.strictEqual((await api('reset', { login: 'anya', code, password: 'short' })).status, 400);
-  const reset = await api('reset', { login: 'anya', code: code.toLowerCase().replaceAll('-', ' '), password: 'new-secret' });
+  assert.strictEqual((await api('reset', { login: tel('anya'), code: 'AAAA-BBBB-CCCC-DDDD', password: 'new-secret' })).status, 401);
+  assert.strictEqual((await api('reset', { login: tel('anya'), code, password: 'short' })).status, 400);
+  const reset = await api('reset', { login: tel('anya'), code: code.toLowerCase().replaceAll('-', ' '), password: 'new-secret' });
   assert.strictEqual(reset.status, 200);
   const code2 = (await reset.json()).code;
   assert.notStrictEqual(code2, code);
-  assert.strictEqual((await api('reset', { login: 'anya', code, password: 'new-secret-2' })).status, 401); // старый код сгорел
-  assert.strictEqual((await api('login', { login: 'anya', password: 'secret-pass' })).status, 401); // старый пароль тоже
-  assert.strictEqual((await api('login', { login: 'anya', password: 'new-secret' })).status, 200);
+  assert.strictEqual((await api('reset', { login: tel('anya'), code, password: 'new-secret-2' })).status, 401); // старый код сгорел
+  assert.strictEqual((await api('login', { login: tel('anya'), password: 'secret-pass' })).status, 401); // старый пароль тоже
+  assert.strictEqual((await api('login', { login: tel('anya'), password: 'new-secret' })).status, 200);
   assert.strictEqual((await api('code', { password: 'wrong-pass' }, me)).status, 401); // новый код — только с паролем
   const code3 = (await (await api('code', { password: 'new-secret' }, me)).json()).code;
-  assert.strictEqual((await api('reset', { login: 'anya', code: code2, password: 'secret-pass' })).status, 401);
-  assert.strictEqual((await api('reset', { login: 'anya', code: code3, password: 'secret-pass' })).status, 200);
+  assert.strictEqual((await api('reset', { login: tel('anya'), code: code2, password: 'secret-pass' })).status, 401);
+  assert.strictEqual((await api('reset', { login: tel('anya'), code: code3, password: 'secret-pass' })).status, 200);
   assert.strictEqual((await fetch(`${base}/api/register`, { method: 'POST', body: '{}' })).status, 415); // не JSON — не принимаем
 
   assert.strictEqual((await (await fetch(`${base}/api/me`, { headers: { cookie: me } })).json()).user.name, 'Аня');
   const forged = me.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A'));
   assert.strictEqual((await (await fetch(`${base}/api/me`, { headers: { cookie: forged } })).json()).user, null);
 
-  assert.strictEqual((await api('login', { login: 'anya', password: 'wrong-pass' })).status, 401);
-  assert.strictEqual((await api('login', { login: 'nobody', password: 'wrong-pass' })).status, 401);
-  assert.strictEqual((await api('login', { login: 'ANYA', password: 'secret-pass' })).status, 200);
+  assert.strictEqual((await api('login', { login: tel('anya'), password: 'wrong-pass' })).status, 401);
+  assert.strictEqual((await api('login', { login: tel('nobody'), password: 'wrong-pass' })).status, 401);
+  assert.strictEqual((await api('login', { login: tel('ANYA'), password: 'secret-pass' })).status, 200);
 
   const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]);
   const ava = (body, cookie = me, type = 'image/jpeg') => fetch(`${base}/api/avatar`, { method: 'POST', headers: { 'content-type': type, cookie }, body });
@@ -560,8 +601,8 @@ test('аккаунты: регистрация, вход, фото в комна
   assert.strictEqual((await api('profile', { name: 'x' })).status, 401);
   assert.match((await api('logout', {}, me)).headers.get('set-cookie'), /^hiki=; .*Max-Age=0/);
 
-  for (let i = 0; i < 9; i++) await api('login', { login: 'anya', password: 'wrong-pass' });
-  assert.strictEqual((await api('login', { login: 'anya', password: 'secret-pass' })).status, 429); // подбор пароля
+  for (let i = 0; i < 9; i++) await api('login', { login: tel('anya'), password: 'wrong-pass' });
+  assert.strictEqual((await api('login', { login: tel('anya'), password: 'secret-pass' })).status, 429); // подбор пароля
 
   assert.strictEqual((await api('account', {}, me, 'DELETE')).status, 204);
   assert.strictEqual((await (await fetch(`${base}/api/me`, { headers: { cookie: me } })).json()).user, null);
@@ -627,7 +668,7 @@ test('оценки и отзывы: от 1 до 5, одна запись на ч
   });
   const base = `http://localhost:${server.address().port}`;
   const signUp = async (login, name) => {
-    const r = await fetch(`${base}/api/register`, { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '10.7.7.7' }, body: JSON.stringify({ login, password: 'long-password', name }) });
+    const r = await fetch(`${base}/api/register`, { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '10.7.7.7' }, body: JSON.stringify({ phone: tel(login), sms: '000000', password: 'long-password', name }) });
     return /^hiki=[^;]*/.exec(r.headers.get('set-cookie'))[0];
   };
   const ann = await signUp('rev_ann', 'Аня');
@@ -766,27 +807,38 @@ test('аккаунты в Supabase: правильные запросы к REST 
   delete process.env.SUPABASE_KEY;
   const app = http.createServer((req, res) => acc.route(req, res, new URL(req.url, 'http://x')));
   await new Promise((ok) => app.listen(0, ok));
-  t.after(() => { app.close(); fake.close(); });
+  // В настоящей базе регистрация идёт только с SMS: подменяем Twilio, код 000000 он «подтверждает».
+  const realFetch = globalThis.fetch;
+  Object.assign(process.env, { TWILIO_ACCOUNT_SID: 'ACtest', TWILIO_AUTH_TOKEN: 'tok', TWILIO_VERIFY_SID: 'VAtest' });
+  globalThis.fetch = (url, opts) => (String(url).startsWith('https://verify.twilio.com/')
+    ? Promise.resolve(Response.json({ status: new URLSearchParams(String(opts.body)).get('Code') === '000000' ? 'approved' : 'pending' }))
+    : realFetch(url, opts));
+  t.after(() => {
+    globalThis.fetch = realFetch;
+    for (const k of ['TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_VERIFY_SID']) delete process.env[k];
+    app.close();
+    fake.close();
+  });
   const base = `http://localhost:${app.address().port}`;
   const api = (p, body, cookie = '') => fetch(`${base}/api/${p}`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body) });
 
   // Колонки ещё нет: регистрация и вход работают, кода не показываем.
-  const old = await api('register', { login: 'olga', password: 'secret-pass' });
+  const old = await api('register', { phone: tel('olga'), sms: '000000', password: 'secret-pass' });
   assert.strictEqual(old.status, 200);
   assert.deepStrictEqual(Object.keys(await old.json()), ['user']);
-  assert.strictEqual((await api('login', { login: 'olga', password: 'secret-pass' })).status, 200);
+  assert.strictEqual((await api('login', { login: tel('olga'), password: 'secret-pass' })).status, 200);
   noRecovery = false; // колонку добавили — без перезапуска сервера
   rows.length = 0;
 
-  const reg = await api('register', { login: 'boris', password: 'secret-pass' });
+  const reg = await api('register', { phone: tel('boris'), sms: '000000', password: 'secret-pass' });
   assert.strictEqual(reg.status, 200);
-  assert.strictEqual(rows[0].login, 'boris');
+  assert.strictEqual(rows[0].login, 'p' + tel('boris').slice(1));
   assert.match(rows[0].pass, /^s1\$/); // в базе только хэш
   assert.match(rows[0].recovery, /^s1\$/);
   assert.ok((await reg.clone().json()).code);
-  assert.strictEqual((await api('register', { login: 'boris', password: 'secret-pass' })).status, 409);
+  assert.strictEqual((await api('register', { phone: tel('boris'), sms: '000000', password: 'secret-pass' })).status, 409);
   const me = /^hiki=[^;]*/.exec(reg.headers.get('set-cookie'))[0];
-  assert.strictEqual((await api('login', { login: 'boris', password: 'secret-pass' })).status, 200);
+  assert.strictEqual((await api('login', { login: tel('boris'), password: 'secret-pass' })).status, 200);
   const up = await fetch(`${base}/api/avatar`, { method: 'POST', headers: { 'content-type': 'image/jpeg', cookie: me }, body: Buffer.from([0xff, 0xd8, 0xff, 0]) });
   assert.strictEqual((await up.json()).user.avatar_v, 1);
   assert.strictEqual(rows[0].avatar, Buffer.from([0xff, 0xd8, 0xff, 0]).toString('base64'));

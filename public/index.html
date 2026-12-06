@@ -549,7 +549,7 @@
 <footer data-pane="me">
   <details>
     <summary>Правила и конфиденциальность</summary>
-    <p>Смотреть можно только с аккаунтом: на сервере хранятся логин, имя, фото и пароль в виде необратимого хэша — чтобы входить с любого устройства. Оценки и отзывы о фильмах хранятся на сервере и видны всем вместе с вашим именем; при удалении аккаунта удаляются и они. Сообщения, фото и голосовые лежат в памяти сервера, пока комната открыта, и пропадают через 10 минут после того, как все вышли, или при перезапуске сервера. Видео по ссылке загружается с сайта, где оно лежит. Рекламы и сторонних счётчиков нет.</p>
+    <p>Смотреть можно только с аккаунтом: на сервере хранятся номер телефона, имя, фото и пароль в виде необратимого хэша — чтобы входить с любого устройства. Оценки и отзывы о фильмах хранятся на сервере и видны всем вместе с вашим именем; при удалении аккаунта удаляются и они. Сообщения, фото и голосовые лежат в памяти сервера, пока комната открыта, и пропадают через 10 минут после того, как все вышли, или при перезапуске сервера. Видео по ссылке загружается с сайта, где оно лежит. Рекламы и сторонних счётчиков нет.</p>
     <p id="delBox" hidden><button type="button" class="link" id="delAccount">Удалить мой аккаунт и фото</button></p>
     <p>Смотрите только то, на что у вас есть права: свои видео, бесплатные фильмы, ссылки, которыми правообладатель разрешил делиться. Не отправляйте в чат незаконное и оскорбительное.</p>
     <p>Анимированные эмодзи: <a href="https://googlefonts.github.io/noto-emoji-animation/" target="_blank" rel="noopener noreferrer">Noto Emoji</a> © Google, лицензия CC BY 4.0.</p><!-- лицензия требует указать автора: не удалять -->
@@ -562,9 +562,14 @@
   <form id="authForm" novalidate>
     <h2 id="authTitle">Вход</h2>
     <div id="loginBox">
-      <label for="aLogin">Логин (имя аккаунта)</label>
-      <input id="aLogin" maxlength="20" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required aria-describedby="loginState">
+      <label for="aLogin">Номер телефона</label>
+      <input id="aLogin" type="tel" inputmode="tel" maxlength="24" placeholder="+7 999 123-45-67" autocomplete="tel" autocapitalize="off" autocorrect="off" spellcheck="false" required aria-describedby="loginState">
       <p id="loginState" class="note" role="status" hidden></p>
+    </div>
+    <div id="smsBox" hidden>
+      <button type="button" id="smsSend" class="ghost">Получить код по SMS</button>
+      <label for="aSms">Код из SMS</label>
+      <input id="aSms" inputmode="numeric" maxlength="10" autocomplete="one-time-code" autocorrect="off" spellcheck="false">
     </div>
     <div id="codeBox" hidden>
       <label for="aCode">Код восстановления</label>
@@ -572,7 +577,7 @@
     </div>
     <label for="aPass" id="aPassLabel">Пароль</label>
     <input id="aPass" type="password" maxlength="128" autocomplete="current-password" required>
-    <p id="authRules" class="note" hidden>Логин — латинские буквы, цифры и _, от 3 до 20. Пароль — от 8 символов.</p>
+    <p id="authRules" class="note" hidden>Номер — в международном формате, например +7 999 123-45-67. Пароль — от 8 символов. На один номер — один аккаунт.</p>
     <p id="authMsg" role="alert" hidden></p>
     <button id="authGo">Войти</button>
     <button type="button" id="authForgot" class="link">Забыли пароль?</button>
@@ -738,6 +743,8 @@ function openAuth(mode) {
   $('aPass').value = '';
   $('loginBox').hidden = mode === 'code';
   $('codeBox').hidden = mode !== 'reset';
+  $('smsBox').hidden = mode !== 'register';
+  $('aSms').value = '';
   $('authRules').hidden = mode !== 'register' && mode !== 'reset';
   $('authForgot').hidden = mode !== 'login';
   $('authSwitch').hidden = !m.other;
@@ -758,33 +765,33 @@ $('codeDone').onclick = () => $('auth').close();
 $('codeCopy').onclick = () => navigator.clipboard.writeText($('codeOut').textContent)
   .then(() => { $('codeCopy').textContent = 'Скопировано ✓'; }, () => toast('Не удалось скопировать — запишите код или сделайте скриншот'));
 
-// Свободен ли логин — сразу, пока человек печатает (не дожидаясь «Зарегистрироваться»).
-let checkTimer;
-$('aLogin').addEventListener('input', () => {
-  clearTimeout(checkTimer);
-  $('loginState').hidden = true;
-  const login = $('aLogin').value.trim();
-  if (authMode !== 'register' || login.length < 3) return;
-  checkTimer = setTimeout(async () => {
-    try {
-      const d = await (await fetch('/api/check?login=' + encodeURIComponent(login))).json();
-      if ($('aLogin').value.trim() !== login || authMode !== 'register') return; // пока ждали ответ, логин уже другой
-      $('loginState').textContent = d.free ? 'Имя свободно ✓' : d.error || 'Это имя не подходит';
-      $('loginState').classList.toggle('ok', Boolean(d.free));
-      $('loginState').hidden = false;
-    } catch { /* не проверили — сервер скажет при регистрации */ }
-  }, 400);
-});
+// Шаг 1 регистрации: SMS с кодом на номер. Занятый номер сервер отклоняет сразу.
+$('smsSend').onclick = async () => {
+  $('smsSend').disabled = true;
+  $('loginState').hidden = false;
+  try {
+    await authApi('phone', { phone: $('aLogin').value });
+    $('loginState').textContent = 'Код отправлен. Введите его ниже.';
+    $('loginState').classList.add('ok');
+    $('aSms').focus();
+  } catch (err) {
+    $('loginState').textContent = err.message;
+    $('loginState').classList.remove('ok');
+  } finally {
+    $('smsSend').disabled = false;
+  }
+};
 
 $('authForm').onsubmit = async (e) => {
   e.preventDefault();
   $('authGo').disabled = true;
   try {
     const body = authMode === 'code' ? { password: $('aPass').value }
-      : { login: $('aLogin').value, password: $('aPass').value, code: $('aCode').value, name: $('name').value.trim() };
+      : { login: $('aLogin').value, phone: $('aLogin').value, sms: $('aSms').value, password: $('aPass').value, code: $('aCode').value, name: $('name').value.trim() };
     const { user, code } = await authApi(authMode, body);
     $('aPass').value = '';
     $('aCode').value = '';
+    $('aSms').value = '';
     showAccount(user);
     store.set('name', user.name);
     if (!code) return $('auth').close();

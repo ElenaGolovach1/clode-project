@@ -52,10 +52,18 @@ test('два телефона смотрят синхронно', async (t) => {
   const phone = async (name) => (await browser.newContext(devices[name])).newPage();
   const tab = (p, name) => p.click(`#tabs [data-go=${name}]`); // нижнее меню телефона
   // Смотреть можно только с аккаунтом. Окно регистрации могло уже открыться само (нажали кнопку комнаты без входа).
+  // Логины тестов превращаем в номера телефонов: один и тот же логин (в любом регистре) — всегда один номер.
+  let ipN = 0;
+  const tel = (s) => '+7' + String([...s.toLowerCase()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 1e9, 7)).padStart(9, '0') + '0';
   const signUp = async (p, login, name = login) => {
     await p.evaluate((n) => { document.getElementById('name').value = n; }, name);
     if (!(await p.isVisible('#auth'))) await p.click('[data-auth=register]:visible');
-    await p.fill('#aLogin', login);
+    await p.fill('#aLogin', tel(login));
+    // Лимит SMS — на адрес; у каждого «телефона» теста свой адрес, как у разных людей.
+    await p.route('**/api/phone', (r) => r.continue({ headers: { ...r.request().headers(), 'cf-connecting-ip': `10.9.${++ipN >> 8}.${ipN & 255}` } }));
+    await p.click('#smsSend');
+    await p.waitForSelector('#loginState.ok');
+    await p.fill('#aSms', '000000'); // без ключей Twilio сервер принимает этот код
     await p.fill('#aPass', 'long-password');
     await p.click('#authGo');
     await p.click('#codeDone');
@@ -63,7 +71,7 @@ test('два телефона смотрят синхронно', async (t) => {
   const logIn = async (p, login, pass = 'long-password') => {
     if (!(await p.isVisible('#auth'))) await p.click('[data-auth=login]:visible');
     else await p.click('#authSwitch'); // открылась регистрация — переключаемся на вход
-    await p.fill('#aLogin', login);
+    await p.fill('#aLogin', tel(login));
     await p.fill('#aPass', pass);
     await p.click('#authGo');
   };
@@ -310,12 +318,20 @@ test('два телефона смотрят синхронно', async (t) => {
     await host.goto(app);
     await tab(host, 'me');
     await host.click('[data-auth="register"]');
-    await host.fill('#aLogin', 'mila');
+    await host.evaluate(() => { document.getElementById('name').value = 'mila'; });
+    await host.fill('#aLogin', '+7 (999) 111-22-33');
+    await host.fill('#aSms', '000000');
     await host.fill('#aPass', '123');
     await host.click('#authGo');
     await host.waitForSelector('#authMsg:not([hidden])');
     assert.match(await host.textContent('#authMsg'), /от 8/);
     await host.fill('#aPass', 'long-password');
+    await host.fill('#aSms', '111111'); // неверный код из SMS
+    await host.click('#authGo');
+    await host.waitForFunction(() => /код из SMS/.test(document.getElementById('authMsg').textContent));
+    await host.click('#smsSend');
+    await host.waitForSelector('#loginState.ok');
+    await host.fill('#aSms', '000000');
     await host.click('#authGo');
     await host.waitForSelector('#codeView:not([hidden])'); // код восстановления показывается один раз
     const code = await host.textContent('#codeOut');
@@ -327,19 +343,17 @@ test('два телефона смотрят синхронно', async (t) => {
     await host.waitForSelector('#meBox:not([hidden])');
     assert.strictEqual(await host.inputValue('#name'), 'mila');
 
-    // Занятое имя видно сразу, пока печатаешь; забытый пароль меняется по коду.
+    // На один номер один аккаунт: занятый номер видно сразу при отправке кода; забытый пароль меняется по коду.
     const other = await phone('iPhone 13');
     await other.goto(app);
     await tab(other, 'me');
     await other.click('[data-auth="register"]');
-    await other.fill('#aLogin', 'MILA');
-    await other.waitForSelector('#loginState:not([hidden])');
-    assert.strictEqual(await other.textContent('#loginState'), 'Аккаунт с таким именем уже занят');
-    await other.fill('#aLogin', 'mila_new');
-    await other.waitForSelector('#loginState.ok');
+    await other.fill('#aLogin', '79991112233'); // тот же номер, записанный иначе
+    await other.click('#smsSend');
+    await other.waitForFunction(() => /уже зарегистрирован/.test(document.getElementById('loginState').textContent));
     await other.click('#authSwitch');
     await other.click('#authForgot');
-    await other.fill('#aLogin', 'mila');
+    await other.fill('#aLogin', '+7 999 111 22 33');
     await other.fill('#aCode', code.toLowerCase());
     await other.fill('#aPass', 'brand-new-pass');
     await other.click('#authGo');
@@ -347,7 +361,7 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.match(await other.textContent('#codeTitle'), /Пароль изменён/);
     assert.notStrictEqual(await other.textContent('#codeOut'), code);
     await other.click('#codeDone');
-    assert.strictEqual(await other.textContent('#meLogin'), 'mila');
+    assert.strictEqual(await other.textContent('#meLogin'), '+79991112233');
     await other.context().close();
 
     // Фото 1200×800 обрезается в квадрат 256 px из середины.
@@ -390,7 +404,11 @@ test('два телефона смотрят синхронно', async (t) => {
     const p = await phone('Galaxy S9+');
     await p.goto(`${app}/?room=e2e-invite`);
     await p.click('#inviteAuth [data-auth=register]');
-    await p.fill('#aLogin', 'gosha');
+    await p.evaluate(() => { document.getElementById('name').value = 'gosha'; });
+    await p.fill('#aLogin', tel('gosha'));
+    await p.click('#smsSend');
+    await p.waitForSelector('#loginState.ok');
+    await p.fill('#aSms', '000000');
     await p.fill('#aPass', 'long-password');
     await p.click('#authGo');
     await p.click('#codeDone');

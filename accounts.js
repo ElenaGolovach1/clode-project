@@ -1,4 +1,4 @@
-// Аккаунты: логин, пароль, имя в чате и фото. Хранятся в Supabase (Postgres через его REST API, без зависимостей),
+// Аккаунты: номер телефона (с SMS-кодом), пароль, имя в чате и фото. Хранятся в Supabase (Postgres через его REST API, без зависимостей),
 // а без SUPABASE_URL/SUPABASE_KEY — в памяти (локальный запуск и тесты).
 const crypto = require('node:crypto');
 const { promisify } = require('node:util');
@@ -12,6 +12,54 @@ const enabled = remote || !process.env.RENDER;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const LOGIN = /^[a-z0-9_]{3,20}$/;
+// Номер телефона — это и есть логин: 'p' + цифры номера. Уникальность логина в базе даёт «один номер — один аккаунт», таблицу менять не нужно.
+const PHONE = /^\+[1-9]\d{7,14}$/;
+const PHONE_HINT = 'Номер — в международном формате, например +7 999 123-45-67';
+const phoneNorm = (s) => {
+  const t = String(s || '').replace(/[\s().-]/g, '');
+  const n = /^\d/.test(t) ? '+' + t : t;
+  return PHONE.test(n) ? n : null;
+};
+const loginOf = (phone) => 'p' + phone.slice(1);
+// Что человек ввёл в поле «номер или логин»: номер превращаем в логин, старый логин оставляем как есть (аккаунты до перехода на телефоны).
+const idOf = (s) => {
+  const t = String(s || '').trim().toLowerCase();
+  if (!/^[+\d][\d\s().-]*$/.test(t)) return t;
+  const phone = phoneNorm(t);
+  return phone ? loginOf(phone) : '';
+};
+const showLogin = (login) => (/^p\d{8,15}$/.test(login) ? '+' + login.slice(1) : login);
+
+// SMS-код: Twilio Verify сам делает код, шлёт его и считает попытки. Без ключей локально (не на Render с базой) принимается код 000000.
+const twilio = () => {
+  const { TWILIO_ACCOUNT_SID: sid, TWILIO_AUTH_TOKEN: tok, TWILIO_VERIFY_SID: svc } = process.env;
+  return sid && tok && svc ? { sid, tok, svc } : null;
+};
+async function verify(path, form) {
+  const t = twilio();
+  const r = await fetch(`https://verify.twilio.com/v2/Services/${t.svc}/${path}`, {
+    method: 'POST',
+    headers: { authorization: 'Basic ' + Buffer.from(`${t.sid}:${t.tok}`).toString('base64'), 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(form),
+    signal: AbortSignal.timeout(8000),
+  });
+  return { status: r.status, body: await r.json().catch(() => ({})) };
+}
+const sms = {
+  ready: () => Boolean(twilio()) || !remote,
+  start: async (phone) => {
+    if (!twilio()) return 'ok';
+    const r = await verify('Verifications', { To: phone, Channel: 'sms' });
+    if (r.status === 429) return 'limit';
+    if (r.status === 400) return 'bad'; // Twilio: такого номера не бывает
+    if (r.status >= 300) throw new Error(`twilio ${r.status}: ${r.body.code || ''}`);
+    return 'ok';
+  },
+  check: async (phone, code) => {
+    if (!twilio()) return String(code) === '000000';
+    return (await verify('VerificationCheck', { To: phone, Code: String(code || '').replace(/\D/g, '').slice(0, 10) })).body.status === 'approved';
+  },
+};
 const COLS = 'id,login,name,avatar_v,recovery';
 const AVATAR_MAX = 150 * 1024;
 
@@ -45,7 +93,7 @@ async function call(method, query, body, table = 'users', prefer = 'return=repre
 
 const mem = new Map(); // id -> пользователь, когда базы нет
 // Наружу — без хэшей; has_code: есть ли код восстановления.
-const pub = (u) => u && { id: u.id, login: u.login, name: u.name, avatar_v: u.avatar_v, has_code: Boolean(u.recovery) };
+const pub = (u) => u && { id: u.id, login: showLogin(u.login), name: u.name, avatar_v: u.avatar_v, has_code: Boolean(u.recovery) };
 
 // id и логин в запросы попадают только после проверки UUID / LOGIN.
 const db = remote ? {
@@ -141,7 +189,7 @@ const ipOf = (req) => req.headers['cf-connecting-ip'] || req.socket.remoteAddres
 const avatars = new Map(); // id -> Buffer: аватарки в чате не ходят каждый раз в базу
 const json = (res, code, obj) => res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(obj));
 const fail = (res, code, error) => json(res, code, { error });
-const TAKEN = 'Аккаунт с таким именем уже занят';
+const TAKEN = 'Этот номер уже зарегистрирован. Войдите.';
 const cleanName = (s) => String(s || '').replace(/\p{C}/gu, '').trim().slice(0, 24);
 
 function readRaw(req, res, max, done) {
@@ -192,13 +240,6 @@ function route(req, res, u) {
     }, (e) => { console.error('аккаунт:', e.message); json(res, 200, { enabled, user: null, down: true }); });
     return;
   }
-  // Пока человек печатает логин при регистрации: свободен ли он.
-  if (req.method === 'GET' && p === '/api/check') {
-    const login = String(u.searchParams.get('login') || '').trim().toLowerCase();
-    if (!LOGIN.test(login)) return json(res, 200, { free: false, error: 'Логин: латинские буквы, цифры и _, от 3 до 20 символов' });
-    if (tooMany(`chk:${ipOf(req)}`, 120)) return fail(res, 429, 'Слишком много проверок. Подождите 10 минут.');
-    return db.byLogin(login).then((user) => json(res, 200, user ? { free: false, error: TAKEN } : { free: true }), oops);
-  }
   if (req.method !== 'POST' && req.method !== 'DELETE') return res.writeHead(404).end();
   if (!enabled) return fail(res, 503, 'Регистрация пока выключена');
   // Чужой сайт не пришлёт сюда JSON или image/jpeg без разрешения браузера (CORS), а cookie у нас SameSite=Lax.
@@ -223,19 +264,40 @@ function route(req, res, u) {
   readRaw(req, res, 4096, (raw) => {
     let b;
     try { b = JSON.parse(raw.toString('utf8') || '{}'); } catch { return fail(res, 400, 'Неверный запрос'); }
-    const login = String(b.login || '').trim().toLowerCase();
+    const login = idOf(b.login);
     const pass = String(b.password || '');
 
     const badPass = pass.length < 8 || pass.length > 128;
+    // Шаг 1 регистрации: отправить SMS-код на номер (если номер уже занят — сразу говорим об этом).
+    if (p === '/api/phone') {
+      const phone = phoneNorm(b.phone);
+      if (!phone) return fail(res, 400, PHONE_HINT);
+      if (!sms.ready()) return fail(res, 503, 'Регистрация по SMS пока не настроена');
+      if (tooMany(`sms:${ipOf(req)}`, 10) || tooMany(`smsn:${phone}`, 3)) return fail(res, 429, 'Слишком много кодов. Подождите 10 минут.');
+      return db.byLogin(loginOf(phone))
+        .then(async (user) => {
+          if (user) return fail(res, 409, TAKEN);
+          const r = await sms.start(phone);
+          if (r === 'bad') return fail(res, 400, PHONE_HINT);
+          if (r === 'limit') return fail(res, 429, 'Слишком много кодов. Подождите 10 минут.');
+          json(res, 200, { sent: true });
+        })
+        .catch(oops);
+    }
+    // Шаг 2: код из SMS + пароль. Номер уникален, второй аккаунт на него не создать.
     if (p === '/api/register') {
-      if (!LOGIN.test(login)) return fail(res, 400, 'Логин: латинские буквы, цифры и _, от 3 до 20 символов');
+      const phone = phoneNorm(b.phone);
+      if (!phone) return fail(res, 400, PHONE_HINT);
       if (badPass) return fail(res, 400, 'Пароль — от 8 до 128 символов');
-      if (tooMany(`reg:${ipOf(req)}`)) return fail(res, 429, 'Слишком много попыток. Подождите 10 минут.');
+      if (!sms.ready()) return fail(res, 503, 'Регистрация по SMS пока не настроена');
+      if (tooMany(`reg:${ipOf(req)}`) || tooMany(`regn:${phone}`)) return fail(res, 429, 'Слишком много попыток. Подождите 10 минут.');
       const code = newCode();
-      return Promise.all([hashPass(pass), hashCode(code)])
-        .then(([hash, recovery]) => db.create({ login, pass: hash, recovery, name: cleanName(b.name) || login }))
+      return sms.check(phone, b.sms)
+        .then((ok) => (ok ? Promise.all([hashPass(pass), hashCode(code)]) : null))
+        .then((hashes) => hashes && db.create({ login: loginOf(phone), pass: hashes[0], recovery: hashes[1], name: cleanName(b.name) || 'Гость' }).then((user) => user || 'taken'))
         .then((user) => {
-          if (!user) return fail(res, 409, TAKEN);
+          if (!user) return fail(res, 400, 'Неверный или просроченный код из SMS');
+          if (user === 'taken') return fail(res, 409, TAKEN);
           setSession(req, res, user.id);
           done(remember(user), user.recovery ? { code } : {}); // код показываем один раз (и только если он сохранился)
         }, oops);
@@ -247,7 +309,7 @@ function route(req, res, u) {
       return (LOGIN.test(login) ? db.byLogin(login) : Promise.resolve(null))
         .then(async (user) => {
           const good = await checkCode(b.code, user?.recovery || await DUMMY);
-          if (!user?.recovery || !good) return fail(res, 401, 'Неверный логин или код восстановления');
+          if (!user?.recovery || !good) return fail(res, 401, 'Неверный номер или код восстановления');
           const code = newCode();
           const [hash, recovery] = await Promise.all([hashPass(pass), hashCode(code)]);
           const saved = await db.update(user.id, { pass: hash, recovery });
@@ -262,7 +324,7 @@ function route(req, res, u) {
       return (LOGIN.test(login) ? db.byLogin(login) : Promise.resolve(null))
         .then(async (user) => {
           const good = await checkPass(pass, user?.pass || await DUMMY);
-          if (!user || !good) return fail(res, 401, 'Неверный логин или пароль');
+          if (!user || !good) return fail(res, 401, 'Неверный номер или пароль');
           setSession(req, res, user.id);
           done(remember(user));
         })
