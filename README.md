@@ -68,7 +68,13 @@ create table public.stories (
   at timestamptz not null default now()
 );
 create index stories_user_at on public.stories (user_id, at desc);
+
+-- закрыть таблицы для публичных ключей: политики не нужны, сервер ходит секретным ключом (он RLS обходит)
+alter table public.friends enable row level security;
+alter table public.stories enable row level security;
 ```
+
+Если Supabase предложит «Запустите и включите RLS», выбирайте его. То же стоит включить и на старых таблицах (там пароли и отзывы), если ещё не включено: `alter table public.users enable row level security;`, затем `reviews` и `replies`. Сайт от этого не пострадает, пока в `SUPABASE_KEY` секретный ключ `sb_secret_…`, а не публичный.
 
 Заголовок `cf-connecting-ip` считается настоящим адресом человека для лимитов: это верно на Render (перед ним Cloudflare). На другом хостинге без Cloudflare его можно подделать.
 
