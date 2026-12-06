@@ -2627,7 +2627,7 @@ async function openMovie(m, from = 0) {
     // сервер даёт путь /video?..., второму телефону нужен полный адрес
     $('quality').replaceChildren(...options.map((o, i) => new Option(o.label, new URL(o.url, location.href).href, false, i === pick)));
     $('qualityBox').hidden = false;
-    findStatus(`«${m.title}» открыт у всех. Нажмите ▶`);
+    findStatus(`«${m.title}» открыт у всех`);
     watched(m.id, m.title);
     nowFilm = brief(m);
     shareUrl($('quality').value, from);
