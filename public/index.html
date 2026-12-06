@@ -399,6 +399,39 @@
     #chat { max-height: calc(100dvh - 260px); min-height: 300px; }
     footer { max-width: 560px; margin-inline: auto; }
   }
+  /* Сцена: фильм + чат слева + видеозвонок; на весь экран */
+  #stage { position: relative; margin-top: 12px; }
+  #stage > video { margin: 0; }
+  #stageBar { position: absolute; top: 8px; right: 8px; z-index: 4; display: none; gap: 8px; }
+  #stage.on #stageBar { display: flex; }
+  #stageBar button { position: relative; min-width: 44px; min-height: 44px; width: 44px; height: 44px; padding: 0; border-radius: 50%; background: #000a; border: 1px solid #fff3; font-size: 18px; line-height: 1; color: #fff; }
+  #stageBar button.off { background: #7f1d1d; }
+  #hangBtn { background: #dc2626 !important; }
+  #chatDot { position: absolute; top: 2px; right: 2px; width: 10px; height: 10px; border-radius: 50%; background: #ef4444; }
+  #stage:not(.on) #fsBtn, #stage:not(.on) #stageBar .callGo { display: none; }
+  #chatCard h2 .callGo { float: right; min-height: 36px; padding: 4px 12px; font-size: 16px; }
+  #callTiles { position: absolute; top: 64px; right: 8px; z-index: 3; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+  .cTile { position: relative; width: 112px; aspect-ratio: 4 / 3; overflow: hidden; border-radius: 12px; background: #111; border: 1px solid #fff3; box-shadow: 0 6px 18px #000a; }
+  .cTile video { position: absolute; inset: 0; width: 100%; height: 100%; max-height: none; margin: 0; border-radius: 0; object-fit: cover; box-shadow: none; }
+  .cTile.me video { transform: scaleX(-1); }
+  .cTile span { position: absolute; left: 4px; bottom: 3px; right: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; text-shadow: 0 1px 3px #000; }
+  #stage.fs .cTile { width: 140px; }
+  #stage.calling:not(.film) { min-height: 190px; border-radius: 16px; background: #000; }
+  #stage.calling:not(.film) #callTiles { position: static; flex-direction: row; flex-wrap: wrap; justify-content: center; padding: 64px 8px 12px; }
+  #ring { position: absolute; top: 60px; left: 50%; z-index: 6; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; width: max-content; max-width: 94%; padding: 10px 12px; border-radius: 16px; background: #1b1840f2; border: 1px solid var(--line); box-shadow: 0 10px 30px #000b; }
+  #ring[hidden], #callNote[hidden] { display: none; }
+  #ring b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #ring button { flex: none; min-height: 44px; padding: 8px 14px; }
+  #callNote { position: absolute; left: 50%; bottom: 64px; z-index: 6; transform: translateX(-50%); width: max-content; max-width: 90%; margin: 0; padding: 8px 14px; border-radius: 12px; background: #000c; font-size: 14px; text-align: center; }
+  body.fsOn { overflow: hidden; }
+  #stage.fs { position: fixed; inset: 0; z-index: 60; width: 100%; height: 100dvh; margin: 0; background: #000; }
+  #stage.fs > video { position: absolute; inset: 0; width: 100%; height: 100%; max-height: none; border-radius: 0; object-fit: contain; box-shadow: none; }
+  #stage.fs #chatCard { position: absolute; left: 0; top: 0; bottom: 0; z-index: 3; box-sizing: border-box; display: flex; flex-direction: column; width: min(320px, 40vw); margin: 0; padding: 10px; border: 0; border-radius: 0; background: #0b0a1de8; backdrop-filter: blur(8px); overflow: hidden; }
+  #stage.fs:not(.chat) #chatCard { display: none; }
+  #stage.fs #chatCard .callGo { display: none; }
+  #stage.fs #chatCard h2 { margin: 0 0 4px; font-size: 15px; }
+  #stage.fs #chat { flex: 1; min-height: 0; max-height: none; }
+  #stage.fs.chat #ring { left: calc(50% + min(160px, 20vw)); }
   /* Друзья и истории в профиле */
   .socRow { display: flex; gap: 8px; margin: 14px 0 0; }
   .socRow button { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; }
@@ -600,7 +633,20 @@
   <input id="file" type="file" accept="video/*,.mp4,.m4v,.mov,.webm">
   </div>
 
-  <video id="v" controls playsinline aria-label="Фильм"></video>
+  <div id="stage">
+    <video id="v" controls controlsList="nofullscreen" playsinline aria-label="Фильм"></video>
+    <div id="stageBar">
+      <button type="button" id="micBtn" hidden aria-label="Выключить микрофон">🎤</button>
+      <button type="button" id="camBtn" hidden aria-label="Выключить камеру">📷</button>
+      <button type="button" id="hangBtn" hidden aria-label="Завершить видеозвонок">📞</button>
+      <button type="button" class="callGo" aria-label="Видеозвонок">📹</button>
+      <button type="button" id="chatBtn" hidden aria-label="Показать чат" aria-pressed="false">💬<i id="chatDot" hidden></i></button>
+      <button type="button" id="fsBtn" aria-label="На весь экран">⛶</button>
+    </div>
+    <div id="callTiles"></div>
+    <div id="ring" role="alert" hidden><b id="ringWho"></b><button type="button" id="ringYes">Принять</button><button type="button" id="ringNo" class="ghost">Отклонить</button></div>
+    <p id="callNote" role="status" hidden></p>
+  </div>
   <div id="playerBar" hidden>
     <button type="button" id="back10" class="ghost" aria-label="Назад на 10 секунд">⟲ 10 с</button>
     <button type="button" id="fwd10" class="ghost" aria-label="Вперёд на 10 секунд">10 с ⟳</button>
@@ -611,8 +657,8 @@
     <label id="audioBox" hidden>Озвучка <select id="audio"></select></label>
   </div>
 
-  <div class="card">
-  <h2><span aria-hidden="true">💬</span> Чат</h2>
+  <div class="card" id="chatCard">
+  <h2><span aria-hidden="true">💬</span> Чат <button type="button" class="callGo ghost" aria-label="Видеозвонок">📹</button></h2>
   <div id="people" role="group" aria-label="Кто в комнате"></div>
   <div id="chat" role="log" aria-live="off" aria-label="Сообщения" tabindex="0"></div>
   <p id="announce" class="sr-only" role="status"></p>
@@ -1425,9 +1471,239 @@ function showJoinMsg(text) {
   $('joinMsg').hidden = false;
 }
 
+// Сцена: фильм, чат слева (в том числе на весь экран) и видеозвонок. Всё, что должно быть видно на весь экран, лежит внутри #stage.
+const stage = $('stage');
+const chatCard = $('chatCard');
+const chatHome = document.createComment('чат'); // где чат живёт, пока не на весь экран
+chatCard.before(chatHome);
+let fsOn = false;
+let chatShown = store.get('fsChat') !== '0';
+let callNoteTimer;
+function callSay(text) {
+  $('callNote').textContent = text;
+  $('callNote').hidden = false;
+  clearTimeout(callNoteTimer);
+  callNoteTimer = setTimeout(() => { $('callNote').hidden = true; }, 5000);
+}
+function paintStage() {
+  const film = Boolean(v.getAttribute('src'));
+  stage.classList.toggle('film', film);
+  stage.classList.toggle('on', film || inCall);
+  stage.classList.toggle('calling', inCall);
+}
+new MutationObserver(paintStage).observe(v, { attributes: true, attributeFilter: ['src'] });
+function paintChat() {
+  stage.classList.toggle('chat', fsOn && chatShown);
+  $('chatBtn').hidden = !fsOn;
+  $('chatBtn').setAttribute('aria-pressed', String(chatShown));
+  $('chatBtn').setAttribute('aria-label', chatShown ? 'Скрыть чат' : 'Показать чат');
+  if (chatShown) $('chatDot').hidden = true;
+}
+function setFs(on) {
+  if (on === fsOn) return;
+  fsOn = on;
+  stage.classList.toggle('fs', on);
+  document.body.classList.toggle('fsOn', on);
+  if (on) stage.append(chatCard); else chatHome.after(chatCard); // чат переезжает на сцену: только её содержимое видно на весь экран
+  $('fsBtn').setAttribute('aria-label', on ? 'Выйти из полного экрана' : 'На весь экран');
+  paintChat();
+}
+// На компьютере и Android — настоящий полный экран; на iPhone Safari его для не-видео нет, поэтому сцена просто закрывает весь экран.
+async function enterFs() {
+  setFs(true);
+  try { await (stage.requestFullscreen ? stage.requestFullscreen() : stage.webkitRequestFullscreen?.()); } catch { /* остаётся «почти полный» экран */ }
+  try { await screen.orientation?.lock?.('landscape'); } catch { /* компьютеру и iPhone это не нужно */ }
+}
+function exitFs() {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  try { screen.orientation?.unlock?.(); } catch { /* нечего снимать */ }
+  setFs(false);
+}
+$('fsBtn').onclick = () => (fsOn ? exitFs() : enterFs());
+$('chatBtn').onclick = () => {
+  chatShown = !chatShown;
+  store.set('fsChat', chatShown ? '1' : '0');
+  paintChat();
+  if (chatShown) $('text').focus({ preventScroll: true });
+};
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && fsOn) exitFs(); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && fsOn && !document.fullscreenElement) exitFs(); });
+
+// Видеозвонок: картинка и звук идут напрямую между телефонами (WebRTC), сервер передаёт только приглашения и описания соединений.
+// shortcut: только публичный STUN, без TURN-сервера: за очень строгими мобильными сетями звонок может не соединиться; до 4 человек.
+const RTC = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] };
+const MAX_PEERS = 3;
+let inCall = false;
+let localStream = null;
+let micOn = true;
+let camOn = true;
+let ringFrom = null;
+let ringTimer;
+const peers = new Map(); // pid -> { pc, name, tile, offering }
+const sig = (to, data) => post('signal', { ...(to && { to }), data });
+function addTile(key, name, stream, mine) {
+  const tile = el('div', 'cTile' + (mine ? ' me' : ''));
+  const vid = document.createElement('video');
+  vid.autoplay = true;
+  vid.playsInline = true;
+  vid.muted = Boolean(mine); // себя не слышим
+  vid.srcObject = stream;
+  vid.setAttribute('aria-label', name);
+  tile.dataset.key = key;
+  tile.append(vid, el('span', '', name));
+  $('callTiles').append(tile);
+  vid.play().catch(() => {});
+  return { tile, vid };
+}
+function paintCall() {
+  $('micBtn').hidden = $('camBtn').hidden = $('hangBtn').hidden = !inCall;
+  $('micBtn').classList.toggle('off', !micOn);
+  $('camBtn').classList.toggle('off', !camOn);
+  $('micBtn').setAttribute('aria-label', micOn ? 'Выключить микрофон' : 'Включить микрофон');
+  $('camBtn').setAttribute('aria-label', camOn ? 'Выключить камеру' : 'Включить камеру');
+  document.querySelectorAll('.callGo').forEach((b) => { b.hidden = inCall; });
+  paintStage();
+}
+async function startMedia() {
+  if (inCall) return true;
+  if (!navigator.mediaDevices?.getUserMedia) { callSay('Звонок здесь не поддерживается: нужен браузер с камерой и https'); return false; }
+  const audio = { echoCancellation: true, noiseSuppression: true };
+  try {
+    localStream = await navigator.mediaDevices.getUserMedia({ audio, video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { max: 24 } } });
+    camOn = true;
+  } catch {
+    try { // камеры нет или не разрешили: звоним только голосом
+      localStream = await navigator.mediaDevices.getUserMedia({ audio });
+      camOn = false;
+      callSay('Камера недоступна: звоним только голосом');
+    } catch {
+      callSay('Нет доступа к камере и микрофону. Разрешите его в настройках браузера.');
+      return false;
+    }
+  }
+  micOn = true;
+  inCall = true;
+  addTile('me', 'Вы', localStream, true);
+  paintCall();
+  return true;
+}
+function gathered(pc) { // ждём все сетевые адреса и шлём описание целиком (без «капающих» кандидатов: меньше сообщений)
+  return new Promise((ok) => {
+    const done = () => { clearTimeout(t); pc.removeEventListener('icegatheringstatechange', chk); ok(); };
+    const chk = () => { if (pc.iceGatheringState === 'complete') done(); };
+    const t = setTimeout(done, 3000);
+    if (pc.iceGatheringState === 'complete') return done();
+    pc.addEventListener('icegatheringstatechange', chk);
+  });
+}
+function closePeer(pid) {
+  const p = peers.get(pid);
+  if (!p) return;
+  peers.delete(pid);
+  p.pc.close();
+  p.tile?.tile.remove();
+}
+function makePeer(pid, name) {
+  const pc = new RTCPeerConnection(RTC);
+  const p = { pc, name, tile: null, offering: false };
+  for (const t of localStream.getTracks()) pc.addTrack(t, localStream);
+  pc.ontrack = (e) => {
+    if (!p.tile) p.tile = addTile(pid, name, e.streams[0]);
+    else if (p.tile.vid.srcObject !== e.streams[0]) p.tile.vid.srcObject = e.streams[0];
+  };
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'failed') { closePeer(pid); callSay(`Не удалось соединиться с ${name}`); }
+    else if (pc.connectionState === 'disconnected') setTimeout(() => { if (peers.get(pid)?.pc === pc && pc.connectionState === 'disconnected') closePeer(pid); }, 8000);
+  };
+  peers.set(pid, p);
+  return p;
+}
+async function offerTo(pid, name) {
+  if (peers.has(pid) || peers.size >= MAX_PEERS) return;
+  const p = makePeer(pid, name);
+  p.offering = true;
+  await p.pc.setLocalDescription(await p.pc.createOffer());
+  await gathered(p.pc);
+  if (peers.get(pid) === p) sig(pid, { kind: 'offer', sdp: p.pc.localDescription.sdp });
+}
+async function answerTo(pid, name, sdp) {
+  const old = peers.get(pid);
+  if (old) closePeer(pid); // наш старый заход заменяем новым описанием
+  if (peers.size >= MAX_PEERS) return;
+  const p = makePeer(pid, name);
+  await p.pc.setRemoteDescription({ type: 'offer', sdp });
+  await p.pc.setLocalDescription(await p.pc.createAnswer());
+  await gathered(p.pc);
+  if (peers.get(pid) === p) sig(pid, { kind: 'answer', sdp: p.pc.localDescription.sdp });
+}
+function hideRing() {
+  clearTimeout(ringTimer);
+  ringFrom = null;
+  $('ring').hidden = true;
+}
+async function startCall() {
+  if (!(await startMedia())) return;
+  sig('', { kind: 'ring' }); // всем в комнате: «звонит…»
+  callSay('Звоним… Остальные увидят приглашение');
+}
+function hangUp() {
+  if (inCall) sig('', { kind: 'bye' });
+  for (const pid of [...peers.keys()]) closePeer(pid);
+  localStream?.getTracks().forEach((t) => t.stop());
+  localStream = null;
+  $('callTiles').replaceChildren();
+  inCall = false;
+  paintCall();
+}
+document.querySelectorAll('.callGo').forEach((b) => { b.onclick = () => startCall(); });
+$('hangBtn').onclick = hangUp;
+$('micBtn').onclick = () => { micOn = !micOn; localStream?.getAudioTracks().forEach((t) => { t.enabled = micOn; }); paintCall(); };
+$('camBtn').onclick = () => {
+  if (!localStream?.getVideoTracks().length) return callSay('Камеры нет');
+  camOn = !camOn;
+  localStream.getVideoTracks().forEach((t) => { t.enabled = camOn; });
+  paintCall();
+};
+$('ringNo').onclick = hideRing;
+$('ringYes').onclick = async () => {
+  hideRing();
+  if (await startMedia()) sig('', { kind: 'join' }); // все, кто уже в звонке, соединятся с нами
+};
+function onSignal(m) {
+  const d = m.data;
+  const name = m.name || 'Гость';
+  if (d.kind === 'ring') {
+    if (inCall) { if (!peers.has(m.from)) sig(m.from, { kind: 'join' }); return; } // уже в звонке: сразу присоединяем звонящего
+    ringFrom = m.from;
+    $('ringWho').textContent = `${name} звонит`;
+    $('ring').hidden = false;
+    clearTimeout(ringTimer);
+    ringTimer = setTimeout(hideRing, 30000);
+    return;
+  }
+  if (d.kind === 'bye') {
+    if (ringFrom === m.from) hideRing();
+    return closePeer(m.from);
+  }
+  if (!inCall) return;
+  if (d.kind === 'join') return offerTo(m.from, name).catch(() => closePeer(m.from));
+  if (d.kind === 'offer') {
+    const mine = peers.get(m.from);
+    if (mine?.offering && m.me < m.from) return; // оба позвонили друг другу сразу: побеждает меньший id, его предложение остаётся
+    return answerTo(m.from, name, d.sdp).catch(() => closePeer(m.from));
+  }
+  if (d.kind === 'answer') {
+    const p = peers.get(m.from);
+    if (p?.offering && p.pc.signalingState === 'have-local-offer') p.pc.setRemoteDescription({ type: 'answer', sdp: d.sdp }).catch(() => closePeer(m.from));
+  }
+}
+
 // Выход из комнаты на стартовый экран: кнопка «Назад», «назад» телефона, комната переполнена.
 let pushed = false;
 function leave() {
+  hangUp();
+  hideRing();
+  exitFs();
   es?.close(); // сервер увидит обрыв и покажет второму, что мы вышли
   room = undefined;
   pushed = false;
@@ -1472,6 +1748,7 @@ function onMessage(m) {
     epoch = m.epoch;
     return showPeople(m);
   }
+  if (m.type === 'signal') return onSignal(m);
   if (m.type === 'typing') return showTyping(m.from, m.name, true);
   if (m.type === 'burst') {
     const span = lines.get(m.msg)?.querySelector('.msg.big .text');
@@ -1607,6 +1884,7 @@ function showPeople(m) {
     return row;
   }));
   for (const pid of typers.keys()) if (!online.has(pid)) showTyping(pid, '', false); // ушёл — уже не печатает
+  for (const pid of [...peers.keys()]) if (!online.has(pid)) closePeer(pid); // ушёл из комнаты — звонок с ним закончен
   paintOnline();
 }
 
@@ -1785,6 +2063,7 @@ function addChat(m) {
   $('chat').append(line);
   if (stick) $('chat').scrollTop = $('chat').scrollHeight; // прокручиваем только чат, не страницу с видео
   if (!m.mine) {
+    if (fsOn && !chatShown) $('chatDot').hidden = false; // чат скрыт: подсказываем, что пришло новое
     markSeen(m.id);
     // Озвучиваем только новое (не историю при входе): у #chat нет aria-live, иначе читалось бы всё подряд.
     if (Date.now() - m.at < 15000) $('announce').textContent = `${m.name}: ${m.deleted ? 'сообщение удалено' : m.media ? mediaLabel(m) : m.text}`;

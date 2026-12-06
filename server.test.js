@@ -1149,3 +1149,33 @@ test('неактивные аккаунты: 90 дней — заморожен,
   const again = await call('/api/register', { tg: await tgVerify(base, tel('idle_carl')), password: 'secret-pass', name: 'Карл', nick: carl.nick });
   assert.strictEqual(again.status, 200); // можно зарегистрироваться заново с тем же номером и ником
 });
+
+test('видеозвонок: сервер только передаёт приглашения и описания соединений', async (t) => {
+  await new Promise((ok) => server.listen(0, ok));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://localhost:${server.address().port}`;
+  const conns = [];
+  const ev = async (id) => { const r = await fetch(`${base}/events?room=call&id=${id}`); conns.push(r); return reader(r); };
+  const a = await ev('a');
+  const b = await ev('b');
+  const c = await ev('c');
+  const send = (id, body) => fetch(`${base}/signal?room=call&id=${id}`, { method: 'POST', body: JSON.stringify(body) });
+  const sig = async (next) => { for (let m = await next(); ; m = await next()) if (m.type === 'signal') return m; };
+
+  assert.strictEqual((await send('a', { data: { kind: 'ring' } })).status, 204); // всем, кроме звонящего
+  assert.deepStrictEqual(await sig(b), { type: 'signal', from: pid('a'), name: 'Гость', me: pid('b'), data: { kind: 'ring' } });
+  assert.strictEqual((await sig(c)).data.kind, 'ring');
+
+  assert.strictEqual((await send('b', { to: pid('a'), data: { kind: 'offer', sdp: 'v=0' } })).status, 204); // одному адресату
+  assert.deepStrictEqual(await sig(a), { type: 'signal', from: pid('b'), name: 'Гость', me: pid('a'), data: { kind: 'offer', sdp: 'v=0' } });
+
+  // Ничего лишнего: чужие поля отбрасываются, плохой вид, длинное описание и не-JSON — 400.
+  await send('a', { to: pid('c'), data: { kind: 'bye', evil: '<img>' } });
+  assert.deepStrictEqual((await sig(c)).data, { kind: 'bye' });
+  assert.strictEqual((await send('a', { data: { kind: 'hack' } })).status, 400);
+  assert.strictEqual((await send('a', { data: { kind: 'offer', sdp: 'x'.repeat(20001) } })).status, 400);
+  assert.strictEqual((await send('a', { data: { kind: 'offer', sdp: 'x'.repeat(15000) } })).status, 204);
+  assert.strictEqual((await fetch(`${base}/signal?room=call&id=a`, { method: 'POST', body: 'не json' })).status, 400);
+  assert.strictEqual((await fetch(`${base}/signal?room=call&id=zz`, { method: 'POST', body: '{}' })).status, 400); // не в комнате/не тот id
+  void conns;
+});

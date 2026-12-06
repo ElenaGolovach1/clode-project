@@ -857,4 +857,68 @@ test('два телефона смотрят синхронно', async (t) => {
     await galaxy.click('#back10');
     assert.ok((await galaxy.evaluate(() => document.getElementById('v').currentTime)) < t[0]);
   });
+  await t.test('на весь экран: чат слева, пишется и скрывается одной кнопкой; видеозвонок двух телефонов', async () => {
+    const a = await phone('Galaxy S9+ landscape');
+    const b = await phone('Pixel 7');
+    for (const [p, name, login] of [[a, 'Ляля', 'lyalya'], [b, 'Миша', 'misha']]) {
+      await p.goto(`${app}/?room=fscall`);
+      await p.waitForSelector('#inviteAuth [data-auth=register]');
+      await signUp(p, login, name);
+      await p.click('#go');
+    }
+    await a.fill('#url', `${media}/video.webm`);
+    await a.click('#load');
+    await b.waitForFunction(() => document.getElementById('v').readyState > 0);
+    await a.waitForSelector('#fsBtn');
+
+    // Чат на весь экран: слева над фильмом, писать можно, одна кнопка прячет и возвращает.
+    await a.click('#fsBtn');
+    await a.waitForSelector('#stage.fs.chat');
+    assert.ok(await a.evaluate(() => document.getElementById('chatCard').parentElement.id === 'stage'));
+    const box = await a.evaluate(() => { const r = document.getElementById('chatCard').getBoundingClientRect(); return [r.left, r.width, innerWidth]; });
+    assert.strictEqual(box[0], 0);
+    assert.ok(box[1] < box[2] * 0.5, 'чат занимает меньше половины экрана');
+    await a.fill('#text', 'пишу из полного экрана');
+    await a.click('#send');
+    await b.waitForSelector('#chat .line:has-text("пишу из полного экрана")');
+    await a.click('#chatBtn');
+    assert.ok(await a.isHidden('#chatCard'));
+    await b.fill('#text', 'видно?');
+    await b.click('#send');
+    await a.waitForSelector('#chatDot:not([hidden])'); // чат скрыт, пришло новое
+    await a.click('#chatBtn');
+    await a.waitForSelector('#chatCard', { state: 'visible' });
+    assert.ok(await a.isHidden('#chatDot'));
+    await a.click('#fsBtn');
+    await a.waitForSelector('#stage:not(.fs)');
+    assert.ok(await a.evaluate(() => document.getElementById('chatCard').closest('#stage') === null)); // чат вернулся на своё место
+
+    // iPhone: настоящего полного экрана у элемента нет — сцена просто закрывает весь экран, Esc выходит.
+    await a.evaluate(() => { delete Element.prototype.requestFullscreen; delete Element.prototype.webkitRequestFullscreen; });
+    await a.click('#fsBtn');
+    await a.waitForSelector('#stage.fs.chat');
+    assert.ok(await a.evaluate(() => !document.fullscreenElement));
+    await a.keyboard.press('Escape');
+    await a.waitForSelector('#stage:not(.fs)');
+
+    // Видеозвонок: звонит Ляля (кнопка на сцене, в том числе из полного экрана), Миша принимает.
+    await a.click('#fsBtn');
+    await a.waitForSelector('#stage.fs');
+    await a.click('#stageBar .callGo');
+    await b.waitForSelector('#ring:not([hidden])');
+    assert.match(await b.textContent('#ringWho'), /Ляля/);
+    await b.click('#ringYes');
+    for (const p of [a, b]) {
+      await p.waitForFunction(() => document.querySelectorAll('#callTiles .cTile').length === 2);
+      await p.waitForFunction(() => [...document.querySelectorAll('#callTiles .cTile:not(.me) video')].every((v) => v.videoWidth > 0), null, { timeout: 15000 });
+    }
+    await a.click('#micBtn');
+    assert.ok(await a.evaluate(() => document.getElementById('micBtn').classList.contains('off')));
+    await a.click('#hangBtn');
+    await b.waitForFunction(() => document.querySelectorAll('#callTiles .cTile').length === 1); // у Миши осталось только своё окошко
+    await b.click('#hangBtn');
+    assert.strictEqual(await b.locator('#callTiles .cTile').count(), 0);
+    await a.context().close();
+    await b.context().close();
+  });
 });

@@ -493,15 +493,15 @@ function chatAction(r, from, action, body) {
 
 const CHAT_ACTIONS = ['/chat', '/react', '/seen', '/edit', '/delete'];
 
-const ROOM_ROUTES = new Set(['/events', '/media', '/upload', '/state', '/typing', '/burst', ...CHAT_ACTIONS]);
+const ROOM_ROUTES = new Set(['/events', '/media', '/upload', '/state', '/typing', '/burst', '/signal', ...CHAT_ACTIONS]);
 
 // Тело небольшого POST-запроса; больше 4 КБ — 413.
-function readBody(req, res, done) {
+function readBody(req, res, done, max = 4096) {
   let body = '';
   req.setEncoding('utf8'); // иначе буква, разрезанная между кусками, портится
   req.on('data', (c) => {
     body += c;
-    if (body.length > 4096) tooBig(req, res);
+    if (body.length > max) tooBig(req, res);
   });
   req.on('end', () => { if (!res.headersSent) done(body); });
 }
@@ -718,6 +718,17 @@ function handle(req, res) {
       for (const c of r.clients) if (c.id !== id) send(c, { type: 'typing', from: from.pid, name: from.name });
       return res.writeHead(204).end();
     }
+    if (u.pathname === '/signal') { // видеозвонок: сервер только передаёт служебные сообщения (приглашение, описание соединения WebRTC), картинка и звук идут напрямую
+      let b;
+      try { b = JSON.parse(body); } catch { return res.writeHead(400).end(); }
+      const d = b?.data;
+      const kinds = ['ring', 'join', 'offer', 'answer', 'bye'];
+      if (!kinds.includes(d?.kind) || (d.sdp !== undefined && (typeof d.sdp !== 'string' || d.sdp.length > 20000))) return res.writeHead(400).end();
+      const data = { kind: d.kind, ...(d.sdp && { sdp: d.sdp }) };
+      const to = typeof b.to === 'string' ? b.to : '';
+      for (const c of r.clients) if (c.pid !== from.pid && (!to || c.pid === to)) send(c, { type: 'signal', from: from.pid, name: from.name, me: c.pid, data });
+      return res.writeHead(204).end();
+    }
     if (u.pathname === '/burst') { // нажали на крупный смайлик: второй тоже видит «взрыв», как в Telegram
       let m;
       try { m = r.msgs.get(Number(JSON.parse(body).msg)); } catch {}
@@ -734,7 +745,7 @@ function handle(req, res) {
     const msg = snapshot(s);
     for (const c of r.clients) if (c.id !== id) send(c, msg); // отправителю эхо не шлём
     res.writeHead(204).end();
-  });
+  }, u.pathname === '/signal' ? 24576 : 4096);
 }
 
 const server = http.createServer((req, res) => {
