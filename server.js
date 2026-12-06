@@ -297,7 +297,7 @@ function subtitles(id, file) {
       const text = (await r.text()).replace(/^\uFEFF/, '');
       if (text.length > SUB_MAX) return null;
       if (/^WEBVTT/.test(text)) return text;
-      return 'WEBVTT\n\n' + text.replace(/\r\n?/g, '\n').replace(/(\d\d:\d\d:\d\d),(\d{3})/g, '$1.$2');
+      return 'WEBVTT\n\n' + text.replace(/\r\n?/g, '\n').replace(/(\d\d:\d\d:\d\d)[,.](\d{1,3})(?!\d)/g, (_, t, ms) => `${t}.${ms.padEnd(3, '0')}`) // у archive.org бывает «45,77»: WebVTT требует ровно три цифры;
     });
     job.catch(() => subCache.delete(key));
     subCache.set(key, job);

@@ -216,7 +216,7 @@ test('поиск фильмов идёт через сервер к archive.org'
     if (archiveDown) return new Response('', { status: 503 });
     if (String(url).includes('/download/slow/')) return new Response(new ReadableStream({ start(c) { c.enqueue(new Uint8Array([0])); } }), { status: 200 }); // фильм, который качается вечно
     if (String(url).includes('/download/end/')) return new Response('', { status: 416, headers: { 'content-range': 'bytes */10' } });
-    if (String(url).includes('/download/film-1/film-1.asr.srt')) return new Response('\uFEFF1\r\n00:00:01,000 --> 00:00:02,500\r\nПривет\r\n');
+    if (String(url).includes('/download/film-1/film-1.asr.srt')) return new Response('\uFEFF1\r\n00:00:01,000 --> 00:00:02,5\r\nПривет\r\n\r\n2\r\n00:00:45,77 --> 00:00:52,18\r\nЕщё\r\n');
     if (String(url).includes('/download/')) {
       return new Response('abc', { status: 206, headers: { 'content-range': 'bytes 0-2/10', 'content-length': '3', 'content-type': 'text/html' } });
     }
@@ -288,7 +288,7 @@ test('поиск фильмов идёт через сервер к archive.org'
   const sub = await get('/sub?id=film-1&file=film-1.asr.srt');
   assert.strictEqual(sub.status, 200);
   assert.match(sub.headers.get('content-type'), /^text\/vtt/);
-  assert.strictEqual(await sub.text(), 'WEBVTT\n\n1\n00:00:01.000 --> 00:00:02.500\nПривет\n');
+  assert.strictEqual(await sub.text(), 'WEBVTT\n\n1\n00:00:01.000 --> 00:00:02.500\nПривет\n\n2\n00:00:45.770 --> 00:00:52.180\nЕщё\n');
   assert.strictEqual((await get('/sub?id=film-1&file=clip.mov')).status, 400);
   assert.strictEqual((await get('/sub?id=film-1&file=..%2Fx.srt')).status, 400);
   assert.strictEqual((await get('/sub?id=..%2Fx&file=a.srt')).status, 400);
