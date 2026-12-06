@@ -1057,7 +1057,7 @@ test('друзья в Supabase: таблиц ещё нет — понятное 
 
   const friends = await fetch(`${base}/api/friends`, { headers: { cookie } });
   assert.strictEqual(friends.status, 503);
-  assert.match((await friends.json()).error, /пока не включены/);
+  assert.match((await friends.json()).error, /пока не включены: в базе нет таблицы? friends/);
   const nick = await fetch(`${base}/api/nick`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: '{"nick":"taken_nick"}' });
   assert.strictEqual(nick.status, 409);
   assert.ok(seen.some((s) => s.startsWith(`PATCH /rest/v1/users?id=eq.${id}`)));
