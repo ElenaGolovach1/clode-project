@@ -399,10 +399,10 @@
     #chat { max-height: calc(100dvh - 260px); min-height: 300px; }
     footer { max-width: 560px; margin-inline: auto; }
   }
-  /* Сцена: фильм + чат слева + видеозвонок; на весь экран */
+  /* Сцена: фильм + чат-шторка справа + видеозвонок; на весь экран */
   #stage { position: relative; margin-top: 12px; }
   #stage > video { margin: 0; }
-  #stageBar { position: absolute; top: 8px; right: 8px; z-index: 4; display: none; gap: 8px; }
+  #stageBar { position: absolute; top: 8px; right: 8px; z-index: 4; display: none; gap: 8px; transition: right .25s; }
   #stage.on #stageBar { display: flex; }
   #stageBar button { position: relative; min-width: 44px; min-height: 44px; width: 44px; height: 44px; padding: 0; border-radius: 50%; background: #000a; border: 1px solid #fff3; font-size: 18px; line-height: 1; color: #fff; }
   #stageBar button.off { background: #7f1d1d; }
@@ -410,7 +410,7 @@
   #chatDot { position: absolute; top: 2px; right: 2px; width: 10px; height: 10px; border-radius: 50%; background: #ef4444; }
   #stage:not(.on) #fsBtn, #stage:not(.on) #stageBar .callGo { display: none; }
   #chatCard h2 .callGo { float: right; min-height: 36px; padding: 4px 12px; font-size: 16px; }
-  #callTiles { position: absolute; top: 64px; right: 8px; z-index: 3; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+  #callTiles { position: absolute; top: 64px; right: 8px; z-index: 3; display: flex; flex-direction: column; gap: 8px; pointer-events: none; transition: right .25s; }
   .cTile { position: relative; width: 112px; aspect-ratio: 4 / 3; overflow: hidden; border-radius: 12px; background: #111; border: 1px solid #fff3; box-shadow: 0 6px 18px #000a; }
   .cTile video { position: absolute; inset: 0; width: 100%; height: 100%; max-height: none; margin: 0; border-radius: 0; object-fit: cover; box-shadow: none; }
   .cTile.me video { transform: scaleX(-1); }
@@ -426,12 +426,21 @@
   body.fsOn { overflow: hidden; }
   #stage.fs { position: fixed; inset: 0; z-index: 60; width: 100%; height: 100dvh; margin: 0; background: #000; }
   #stage.fs > video { position: absolute; inset: 0; width: 100%; height: 100%; max-height: none; border-radius: 0; object-fit: contain; box-shadow: none; }
-  #stage.fs #chatCard { position: absolute; left: 0; top: 0; bottom: 0; z-index: 3; box-sizing: border-box; display: flex; flex-direction: column; width: min(320px, 40vw); margin: 0; padding: 10px; border: 0; border-radius: 0; background: #0b0a1de8; backdrop-filter: blur(8px); overflow: hidden; }
-  #stage.fs:not(.chat) #chatCard { display: none; }
+  #stage.fs { --chatW: 320px; }
+  #stage.fs #chatCard { position: absolute; right: 0; top: 0; bottom: 0; z-index: 3; box-sizing: border-box; display: flex; flex-direction: column; width: var(--chatW); margin: 0; padding: 10px 10px 10px 26px; border: 0; border-radius: 0; background: #0b0a1de8; backdrop-filter: blur(8px); overflow: hidden; visibility: hidden; transform: translateX(100%); transition: transform .25s, visibility 0s .25s; }
+  #stage.fs.chat #chatCard { visibility: visible; transform: none; transition-delay: 0s; }
+  #stage.fs.chat #stageBar, #stage.fs.chat #callTiles { right: calc(var(--chatW) + 8px); }
   #stage.fs #chatCard .callGo { display: none; }
   #stage.fs #chatCard h2 { margin: 0 0 4px; font-size: 15px; }
   #stage.fs #chat { flex: 1; min-height: 0; max-height: none; }
-  #stage.fs.chat #ring { left: calc(50% + min(160px, 20vw)); }
+  #stage.fs.chat #ring { left: calc((100% - var(--chatW)) / 2); }
+  #chatGrip { display: none; }
+  #stage.fs #chatGrip { display: flex; align-items: center; justify-content: center; position: absolute; left: 0; top: 0; bottom: 0; width: 22px; cursor: col-resize; touch-action: none; }
+  #chatGrip::before { content: ''; width: 4px; height: 44px; border-radius: 2px; background: #fff6; }
+  #chatGrip:hover::before, #chatGrip:focus-visible::before, body.dragging #chatGrip::before { background: #fffc; }
+  body.dragging { user-select: none; cursor: col-resize; }
+  body.dragging #stage * { transition: none !important; }
+  @media (prefers-reduced-motion: reduce) { #stage *, #stage { transition: none !important; } }
   /* Друзья и истории в профиле */
   .socRow { display: flex; gap: 8px; margin: 14px 0 0; }
   .socRow button { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; }
@@ -658,6 +667,7 @@
   </div>
 
   <div class="card" id="chatCard">
+  <div id="chatGrip" role="separator" aria-orientation="vertical" aria-label="Ширина чата" tabindex="0"></div>
   <h2><span aria-hidden="true">💬</span> Чат <button type="button" class="callGo ghost" aria-label="Видеозвонок">📹</button></h2>
   <div id="people" role="group" aria-label="Кто в комнате"></div>
   <div id="chat" role="log" aria-live="off" aria-label="Сообщения" tabindex="0"></div>
@@ -1494,6 +1504,7 @@ function paintStage() {
 new MutationObserver(paintStage).observe(v, { attributes: true, attributeFilter: ['src'] });
 function paintChat() {
   stage.classList.toggle('chat', fsOn && chatShown);
+  chatCard.inert = fsOn && !chatShown; // закрытая шторка не берёт фокус и не читается скринридером
   $('chatBtn').hidden = !fsOn;
   $('chatBtn').setAttribute('aria-pressed', String(chatShown));
   $('chatBtn').setAttribute('aria-label', chatShown ? 'Скрыть чат' : 'Показать чат');
@@ -1519,6 +1530,45 @@ function exitFs() {
   try { screen.orientation?.unlock?.(); } catch { /* нечего снимать */ }
   setFs(false);
 }
+// Ширина шторки: тянется за левый край пальцем или мышью, стрелками с клавиатуры; двойной тап — обычная.
+const CHAT_W = 320;
+let chatW = Number(store.get('fsChatW')) || CHAT_W;
+const grip = $('chatGrip');
+const chatMax = () => Math.max(160, Math.floor(innerWidth * 0.7));
+const chatMin = () => Math.min(220, chatMax());
+function setChatW(px, save) {
+  chatW = Math.round(Math.min(chatMax(), Math.max(chatMin(), px)));
+  stage.style.setProperty('--chatW', chatW + 'px');
+  grip.setAttribute('aria-valuemin', chatMin());
+  grip.setAttribute('aria-valuemax', chatMax());
+  grip.setAttribute('aria-valuenow', chatW);
+  if (save) store.set('fsChatW', String(chatW));
+}
+let grab = 0; // где за ручку взялись: чтобы шторка не прыгала под пальцем
+grip.onpointerdown = (e) => {
+  grab = e.clientX - chatCard.getBoundingClientRect().left;
+  grip.setPointerCapture(e.pointerId);
+  document.body.classList.add('dragging');
+  e.preventDefault();
+};
+grip.onpointermove = (e) => {
+  if (grip.hasPointerCapture(e.pointerId)) setChatW(stage.getBoundingClientRect().right - (e.clientX - grab), false);
+};
+grip.onpointerup = grip.onpointercancel = (e) => {
+  if (!grip.hasPointerCapture(e.pointerId)) return;
+  grip.releasePointerCapture(e.pointerId);
+  document.body.classList.remove('dragging');
+  setChatW(chatW, true);
+};
+grip.ondblclick = () => setChatW(CHAT_W, true);
+grip.onkeydown = (e) => {
+  const step = { ArrowLeft: 20, ArrowRight: -20 }[e.key]; // влево — шире (шторка справа)
+  if (!step) return;
+  e.preventDefault();
+  setChatW(chatW + step, true);
+};
+addEventListener('resize', () => setChatW(chatW, false));
+setChatW(chatW, false);
 $('fsBtn').onclick = () => (fsOn ? exitFs() : enterFs());
 $('chatBtn').onclick = () => {
   chatShown = !chatShown;

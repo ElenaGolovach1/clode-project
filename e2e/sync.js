@@ -857,7 +857,7 @@ test('два телефона смотрят синхронно', async (t) => {
     await galaxy.click('#back10');
     assert.ok((await galaxy.evaluate(() => document.getElementById('v').currentTime)) < t[0]);
   });
-  await t.test('на весь экран: чат слева, пишется и скрывается одной кнопкой; видеозвонок двух телефонов', async () => {
+  await t.test('на весь экран: чат справа шторкой, ширина, пишется и скрывается одной кнопкой; видеозвонок двух телефонов', async () => {
     const a = await phone('Galaxy S9+ landscape');
     const b = await phone('Pixel 7');
     for (const [p, name, login] of [[a, 'Ляля', 'lyalya'], [b, 'Миша', 'misha']]) {
@@ -875,14 +875,40 @@ test('два телефона смотрят синхронно', async (t) => {
     await a.click('#fsBtn');
     await a.waitForSelector('#stage.fs.chat');
     assert.ok(await a.evaluate(() => document.getElementById('chatCard').parentElement.id === 'stage'));
-    const box = await a.evaluate(() => { const r = document.getElementById('chatCard').getBoundingClientRect(); return [r.left, r.width, innerWidth]; });
-    assert.strictEqual(box[0], 0);
-    assert.ok(box[1] < box[2] * 0.5, 'чат занимает меньше половины экрана');
+    const rect = () => a.evaluate(() => { const r = document.getElementById('chatCard').getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width, vw: innerWidth }; });
+    await a.waitForTimeout(400); // шторка доезжает
+    let box = await rect();
+    assert.strictEqual(Math.round(box.right), box.vw); // шторка справа
+    assert.strictEqual(Math.round(box.width), 320);
+    // Ширина шторки: тянется за левый край, зажимается, запоминается, стрелки и двойной клик.
+    const gr = await a.locator('#chatGrip').boundingBox();
+    await a.mouse.move(gr.x + gr.width / 2, gr.y + 100);
+    await a.mouse.down();
+    await a.mouse.move(gr.x + gr.width / 2 - 100, gr.y + 100, { steps: 5 });
+    await a.mouse.up();
+    assert.strictEqual(Math.round((await rect()).width), 420);
+    const gr2 = await a.locator('#chatGrip').boundingBox();
+    await a.mouse.move(gr2.x + 10, gr2.y + 100);
+    await a.mouse.down();
+    await a.mouse.move(0, gr2.y + 100, { steps: 5 }); // слишком широко: не больше 70 %
+    await a.mouse.up();
+    assert.strictEqual(Math.round((await rect()).width), Math.floor(box.vw * 0.7));
+    await a.focus('#chatGrip');
+    await a.keyboard.press('ArrowRight'); // вправо — уже
+    assert.strictEqual(Math.round((await rect()).width), Math.floor(box.vw * 0.7) - 20);
+    await a.dblclick('#chatGrip');
+    assert.strictEqual(Math.round((await rect()).width), 320);
+    await a.locator('#chatGrip').dragTo(a.locator('#v'), { targetPosition: { x: 5, y: 100 } }); // зажим снизу: узкая шторка не меньше 220
+    assert.ok((await rect()).width >= 220);
+    await a.dblclick('#chatGrip');
+    const w = () => a.evaluate(() => localStorage.getItem('fsChatW'));
+    assert.strictEqual(await w(), '320');
     await a.fill('#text', 'пишу из полного экрана');
     await a.click('#send');
     await b.waitForSelector('#chat .line:has-text("пишу из полного экрана")');
     await a.click('#chatBtn');
-    assert.ok(await a.isHidden('#chatCard'));
+    await a.waitForSelector('#chatCard', { state: 'hidden' });
+    assert.ok(await a.evaluate(() => document.getElementById('chatCard').inert)); // скрытая шторка не берёт фокус
     await b.fill('#text', 'видно?');
     await b.click('#send');
     await a.waitForSelector('#chatDot:not([hidden])'); // чат скрыт, пришло новое
