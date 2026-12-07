@@ -542,6 +542,8 @@ test('два телефона смотрят синхронно', async (t) => {
 
     // Боря находит Аню по нику и отправляет заявку.
     await b.click('#friendsBtn');
+    assert.ok(await b.isHidden('#findForm')); // поиск по нику прячется за «＋👤», как в Инстаграме
+    await b.click('#addPerson');
     await b.fill('#findNick', 'anna_fr');
     await b.click('#findGo');
     await b.click('#findOut button:has-text("Добавить в друзья")');
@@ -553,9 +555,12 @@ test('два телефона смотрят синхронно', async (t) => {
     await a.waitForSelector('#reqDot:not([hidden])');
     assert.ok(await a.locator('#tabAva.dot').count());
     await a.click('#friendsBtn');
-    await a.click('#reqList button:has-text("Принять")');
-    await a.waitForFunction(() => /Боря/.test(document.getElementById('frList').textContent));
-    assert.ok(await a.isHidden('#reqH'));
+    await a.waitForFunction(() => document.querySelector('#frTabs [data-t=incoming] b').textContent === '1'); // вкладки со счётчиками
+    await a.click('#frTabs [data-t=incoming]');
+    await a.click('#frList button:has-text("Принять")');
+    await a.waitForFunction(() => document.querySelector('#frTabs [data-t=incoming] b').textContent === '0');
+    await a.click('#frTabs [data-t=friends]');
+    await a.waitForFunction(() => /boris_fr/.test(document.getElementById('frList').textContent)); // ник жирно, имя серым
     await a.keyboard.press('Escape');
 
     // Аня выкладывает историю: фото из галереи и свой текст.
@@ -613,6 +618,79 @@ test('два телефона смотрят синхронно', async (t) => {
     await b.evaluate(() => loadSocial());
     await b.click('#friendsBtn');
     await b.waitForFunction(() => /Аня/.test(document.getElementById('frList').textContent) && !document.querySelector('#frList .frAva')); // Аня в друзьях, но кружка истории уже нет
+    await b.keyboard.press('Escape');
+
+    // Вера тоже подружилась с Аней: нужна, чтобы пересылать сообщения.
+    await a.click('#friendsBtn');
+    await a.click('#addPerson');
+    await a.fill('#findNick', 'n_fr_vera');
+    await a.click('#findGo');
+    await a.click('#findOut button:has-text("Добавить в друзья")');
+    await a.waitForSelector('#findOut button:has-text("Заявка отправлена")');
+    await a.keyboard.press('Escape');
+    await c.evaluate(() => loadSocial());
+    await c.click('#friendsBtn');
+    await c.click('#frTabs [data-t=incoming]');
+    await c.click('#frList button:has-text("Принять")');
+    await c.waitForFunction(() => document.querySelector('#frTabs [data-t=incoming] b').textContent === '0');
+    await c.keyboard.press('Escape');
+
+    // Окно «Друзья»: поиск фильтрует по нику и имени, тап по имени — профиль друга, оттуда «Написать».
+    await a.evaluate(() => loadSocial());
+    await a.click('#friendsBtn');
+    await a.fill('#frSearch', 'бор');
+    await a.waitForFunction(() => document.querySelectorAll('#frList .frRow').length === 1);
+    await a.fill('#frSearch', 'zzz');
+    await a.waitForFunction(() => /Никого не найдено/.test(document.getElementById('frList').textContent));
+    await a.fill('#frSearch', '');
+    await a.click('#frList .frRow:has-text("Боря") .frName');
+    await a.waitForSelector('#friendSheet[open]');
+    assert.strictEqual(await a.textContent('#pfName'), 'Боря');
+    assert.strictEqual(await a.textContent('#pfNick'), '@boris_fr');
+    await a.click('#pfWrite');
+    await a.waitForSelector('#watch:not([hidden])');
+    await a.waitForFunction(() => /Боря/.test(document.getElementById('status').textContent));
+    assert.ok(await a.evaluate(() => document.body.classList.contains('dm')));
+    for (const hidden of ['#filmCard', '#photoBtn', '#share', '#people']) assert.ok(await a.isHidden(hidden), hidden); // личный чат: без фильма, фото и приглашений
+    assert.ok(await a.isVisible('#mic')); // голосовые есть
+    assert.ok(await a.isVisible('#chatCard .callGo')); // и видеозвонок
+    await a.fill('#text', 'привет, Боря');
+    await a.press('#text', 'Enter');
+
+    // У Бори красная точка и число на вкладке «Чаты» и на «Профиле»; в списке — последнее сообщение.
+    await b.evaluate(() => loadSocial());
+    await b.waitForSelector('#chatsDot:not([hidden])');
+    assert.strictEqual(await b.textContent('#chatsDot'), '1');
+    assert.ok(await b.locator('#tabAva.dot').count());
+    await b.click('#tabs [data-go=chats]');
+    await b.waitForSelector('#chatList .chRow:has-text("привет, Боря")');
+    await b.click('#chatList .chRow');
+    await b.waitForSelector('#chat .line:has-text("привет, Боря")'); // история на месте
+    await a.waitForSelector('#chat .tick.seen'); // у Ани «прочитано»
+    await b.type('#text', 'ок');
+    await a.waitForSelector('#typing:not([hidden])'); // «печатает…»
+    await b.fill('#text', 'привет, Аня');
+    await b.press('#text', 'Enter');
+    await a.waitForSelector('#chat .line:has-text("привет, Аня")');
+
+    // Пересылка: тап по сообщению → «Переслать» → друг → чат с готовым текстом в поле.
+    await a.click('#chat .line:has-text("привет, Аня") .msg');
+    await a.click('#menu [data-act=forward]');
+    await a.waitForSelector('#fwdSheet[open]');
+    assert.strictEqual(await a.locator('#fwdList .frRow').count(), 1); // только Вера: с Борей чат уже открыт
+    await a.click('#fwdList .frRow:has-text("Вера") button:has-text("Выбрать")');
+    await a.waitForFunction(() => /Вера/.test(document.getElementById('status').textContent));
+    assert.strictEqual(await a.inputValue('#text'), 'Переслано: привет, Аня');
+    await a.click('#back');
+    await a.waitForSelector('#join:not([hidden])');
+    assert.strictEqual(await a.evaluate(() => document.body.dataset.tab), 'me'); // вернулись туда, откуда пришли
+    await a.click('#tabs [data-go=chats]');
+    await a.waitForSelector('#chatList .chRow:has-text("привет, Аня")'); // у Ани в «Чатах» разговор с Борей
+
+    // Боря вышел из чата — точка на вкладке пропала.
+    await b.click('#back');
+    await b.waitForSelector('#chatsDot', { state: 'hidden' });
+    assert.ok(!(await b.locator('#tabAva.dot').count()));
     for (const p of [a, b, c]) await p.context().close();
   });
 

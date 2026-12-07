@@ -67,9 +67,25 @@ const db = T ? {
 const peopleRaw = db.people;
 db.people = (ids) => peopleRaw(ids.filter((id) => !accounts.isFrozen(id)));
 
+// Личный чат двоих друзей — закрытая комната на движке комнат. Имя нельзя угадать: HMAC от пары секретом сервера.
+const dmRoom = (a, b) => 'dm-' + crypto.createHash('sha256').update(accounts.mac(`dm:${[a, b].sort().join(':')}`)).digest('hex').slice(0, 28);
+let liveRooms = new Map(); // комнаты сервера: из них берём последнее сообщение и счётчик непрочитанных
+const link = (rooms) => { liveRooms = rooms; };
+const dmOf = (uid, fid) => {
+  const r = liveRooms.get(dmRoom(uid, fid));
+  if (!r) return undefined;
+  const m = [...r.msgs.values()].at(-1);
+  return { unread: r.unread?.[uid] || 0, ...(m && { last: m.deleted ? '' : m.media ? '🎤 Голосовое' : m.text.slice(0, 80), mine: m.uid === uid, at: m.at }) };
+};
+
 const other = (e, uid) => (e.a === uid ? e.b : e.a);
 const state = (uid, e) => (!e ? 'none' : e.status === 'ok' ? 'friends' : e.a === uid ? 'sent' : 'received');
 const card = (u, extra) => ({ id: u.id, name: u.name, nick: u.nick || null, ava: accounts.avatarUrl(u.id, u), ...extra });
+
+async function areFriends(a, b) {
+  if (accounts.isFrozen(b)) return false;
+  return (await db.edges(a)).some((e) => e.status === 'ok' && other(e, a) === b);
+}
 
 async function overview(uid) {
   const edges = await db.edges(uid);
@@ -78,9 +94,11 @@ async function overview(uid) {
   const [people, stories] = await Promise.all([db.people(ids), db.stories(withStory)]);
   const hasStory = new Set(stories.map((s) => s.user_id));
   const list = (pick) => edges.filter(pick).map((e) => people.get(other(e, uid))).filter(Boolean).map((u) => card(u, { story: hasStory.has(u.id) }));
+  const friends = list((e) => e.status === 'ok').map((f) => ({ ...f, dm: dmOf(uid, f.id) }));
   return {
+    unread: friends.reduce((n, f) => n + (f.dm?.unread || 0), 0),
     me: { nick: people.get(uid)?.nick || null, story: hasStory.has(uid) },
-    friends: list((e) => e.status === 'ok'),
+    friends,
     incoming: list((e) => e.status === 'pending' && e.b === uid),
     outgoing: list((e) => e.status === 'pending' && e.a === uid),
   };
@@ -144,6 +162,11 @@ function route(req, res, u) {
     }).catch(oops);
   }
 
+  if (req.method === 'GET' && p === '/api/dm') { // имя личной комнаты с другом
+    const to = u.searchParams.get('with') || '';
+    if (!UUID.test(to) || to === uid) return fail(res, 400, 'Неверный запрос');
+    return areFriends(uid, to).then((ok) => (ok ? json(res, 200, { room: dmRoom(uid, to) }) : fail(res, 403, 'Писать можно только друзьям')), oops);
+  }
   if (req.method === 'GET' && p === '/api/friends') return overview(uid).then((d) => json(res, 200, d), oops);
   if (req.method === 'GET' && p === '/api/stories') return feed(uid).then((d) => json(res, 200, d), oops);
 
@@ -226,4 +249,4 @@ function route(req, res, u) {
   res.writeHead(404).end();
 }
 
-module.exports = { route };
+module.exports = { route, dmRoom, areFriends, link };

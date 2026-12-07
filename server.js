@@ -42,6 +42,7 @@ const NOT_FOUND = fs.readFileSync(path.join(__dirname, 'public', '404.html'));
 const ROOM = /^[a-z0-9-]{1,32}$/;
 // shortcut: комнаты живут в памяти и пропадают, когда все вышли или сервер перезапустился; нужна база, если состояние должно жить дольше.
 const rooms = new Map(); // имя -> { clients: Set<res>, state, msgs: Map<id, сообщение>, lastMsg, mediaBytes, epoch, mode: 'private' | 'public', title }
+social.link(rooms);
 const MAX_ROOMS = 500;
 const MAX_CLIENTS = 50; // соединений в одной комнате: защита памяти сервера
 const EMPTY_ROOM_TTL = 10 * 60 * 1000;
@@ -418,7 +419,7 @@ function addMsg(r, from, fields, reply) {
   const q = reply !== undefined && r.msgs.get(reply);
   if (reply !== undefined && !q) return false;
   r.lastMsg = (r.lastMsg || 0) + 1;
-  const msg = { id: r.lastMsg, pid: from.pid, name: from.name, ...(from.ava && { ava: from.ava }), at: Date.now(), reacts: new Map(), ...fields };
+  const msg = { id: r.lastMsg, pid: from.pid, ...(r.dm && { uid: from.uid }), name: from.name, ...(from.ava && { ava: from.ava }), at: Date.now(), reacts: new Map(), ...fields };
   if (q) msg.reply = { id: q.id, name: q.name, text: q.deleted ? '' : q.media ? mediaLabel(q) : q.text.slice(0, 100) }; // цитата на момент ответа
   r.msgs.set(msg.id, msg);
   if (r.msgs.size > MAX_MSGS) {
@@ -432,6 +433,10 @@ function addMsg(r, from, fields, reply) {
     if (old !== msg) dropMedia(r, old);
   }
   for (const c of r.clients) send(c, chatEvent(msg, c));
+  if (r.dm) { // адресата нет в чате — копим непрочитанное, показываем красной точкой
+    const to = r.dm.find((id) => id !== from.uid);
+    if (![...r.clients].some((c) => c.uid === to)) r.unread[to] = (r.unread[to] || 0) + 1;
+  }
   return true;
 }
 
@@ -602,7 +607,7 @@ function handle(req, res) {
   }
 
   if (/^\/api\/(films?|review|reply)$/.test(u.pathname)) return reviews.route(req, res, u); // оценки и отзывы о фильмах
-  if (/^\/api\/(nick|find|friends?(\/(accept|decline))?|stor(y|ies))$|^\/story\//.test(u.pathname)) return social.route(req, res, u); // друзья и истории
+  if (/^\/api\/(nick|find|dm|friends?(\/(accept|decline))?|stor(y|ies))$|^\/story\//.test(u.pathname)) return social.route(req, res, u); // друзья и истории
   if (/^\/(api|avatar)\//.test(u.pathname)) return accounts.route(req, res, u);
 
   if (!ROOM_ROUTES.has(u.pathname)) {
@@ -627,6 +632,15 @@ function handle(req, res) {
       return;
     }
     const user = uid && accounts.cached(uid);
+    const peer = u.searchParams.get('with') || '';
+    if (name.startsWith('dm-')) { // личный чат: только двое друзей, имя комнаты сверяем с парой
+      if (!uid) return res.writeHead(401).end();
+      if (!/^[0-9a-f-]{36}$/.test(peer) || social.dmRoom(uid, peer) !== name) return res.writeHead(403).end();
+      if (!req.friendOk) {
+        social.areFriends(uid, peer).then((ok) => { if (res.destroyed) return; if (!ok) return res.writeHead(403).end(); req.friendOk = true; handle(req, res); }, () => res.writeHead(502).end());
+        return;
+      }
+    }
     if (!hold(req, res, 'events', 12)) return res.writeHead(429).end(); // соединений с комнатами с одного адреса
     const room = getRoom(name, u.searchParams.get('mode'), u.searchParams.get('title'));
     if (!room) return res.writeHead(503).end(); // слишком много комнат
@@ -640,6 +654,11 @@ function handle(req, res) {
       send(res, { type: 'full' });
       if (!room.clients.size) leaveRoom(name, room); // комнату могли создать только что — пустую не держим вечно
       return res.end();
+    }
+    if (name.startsWith('dm-')) { // участники и счётчики — на самой комнате; зашёл — прочитал
+      room.dm = [uid, peer];
+      room.unread ||= {};
+      room.unread[uid] = 0;
     }
     res.id = id;
     res.uid = uid;
@@ -677,7 +696,7 @@ function handle(req, res) {
   if (u.pathname === '/upload') {
     const kind = u.searchParams.get('kind');
     const type = (req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-    if (!Object.hasOwn(MEDIA_TYPES, kind) || !MEDIA_TYPES[kind].includes(type)) return res.writeHead(415).end();
+    if (!Object.hasOwn(MEDIA_TYPES, kind) || !MEDIA_TYPES[kind].includes(type) || (r.dm && kind === 'photo')) return res.writeHead(415).end(); // в личных чатах только голосовые
     const declared = Number(req.headers['content-length']) || 0;
     if (declared > MAX_FILE) return tooBig(req, res);
     if (totalMedia() + Math.max(declared, 1) > ALL_MEDIA) return res.writeHead(507).end();

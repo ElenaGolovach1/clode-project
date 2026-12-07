@@ -517,4 +517,4 @@ const ping = () => remote && rest('GET', '?select=id&limit=1').catch((e) => cons
 // Смотреть только с аккаунтом — когда аккаунты в настоящей базе. В памяти (локально, тесты) они пропадают при перезапуске, там не требуем.
 // Для отзывов (reviews.js): та же база, лимиты и разбор запросов.
 const table = remote ? (name, method, query, body, prefer) => call(method, query, body, name, prefer) : null;
-module.exports = { startBot, route, sweep, touch, isFrozen, uidFrom, cached, load, setNick, byNick: (n) => db.byNick(n), NICK, nickOf, nickError, BAD_NICK, NICK_TAKEN, avatarUrl, enabled, ping, ipOf, tooMany, readRaw, json, fail, table, required: remote };
+module.exports = { mac, startBot, route, sweep, touch, isFrozen, uidFrom, cached, load, setNick, byNick: (n) => db.byNick(n), NICK, nickOf, nickError, BAD_NICK, NICK_TAKEN, avatarUrl, enabled, ping, ipOf, tooMany, readRaw, json, fail, table, required: remote };

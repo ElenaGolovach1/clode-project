@@ -343,6 +343,7 @@
   /* Разделы стартового экрана одинаковы на телефоне и компьютере: показываем только выбранный во вкладках (снизу на телефоне, сверху на компьютере) */
   #join { display: flex; flex-direction: column; }
   .hero { display: contents; }
+  body[data-tab=chats] [data-pane]:not([data-pane=chats]),
   body[data-tab=home] [data-pane]:not([data-pane=home]),
   body[data-tab=rooms] [data-pane]:not([data-pane=rooms]),
   body[data-tab=me] [data-pane]:not([data-pane=me]),
@@ -352,7 +353,7 @@
   body.guest #tabs, body.guest #homeFind { display: none !important; }
   body.guest:not([data-tab=room]) { padding-bottom: 16px !important; }
   #tabs { display: none; position: fixed; z-index: 5; left: 0; right: 0; bottom: 0; padding: 6px max(8px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); background: #120f27f2; border-top: 1px solid var(--line); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
-  #tabs button { flex: 1; display: grid; justify-items: center; gap: 4px; padding: 6px 0 4px; background: none; color: #8a86b8; font-size: 12px; font-weight: 500; }
+  #tabs button { position: relative; flex: 1; display: grid; justify-items: center; gap: 4px; padding: 6px 0 4px; background: none; color: #8a86b8; font-size: 12px; font-weight: 500; }
   #tabs [aria-current] { color: #fff; }
   #tabs svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   #tabs [aria-current] .f { fill: currentColor; } /* выбранная — залитая, как в приложениях */
@@ -461,7 +462,28 @@
   .frRow .frName { flex: 1 1 120px; min-width: 0; display: flex; flex-direction: column; }
   .frRow .frName b, .frRow .frName small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .frRow small { color: var(--muted); }
-  .frRow button:not(.frAva) { flex: none; min-height: 44px; padding: 8px 12px; }
+  .frRow button:not(.frAva):not(.frName) { flex: none; min-height: 44px; padding: 8px 12px; }
+  .frRow.one { flex-wrap: nowrap; gap: 6px; }
+  .frRow.one .frName { flex: 1 1 0; }
+  .frRow.one button:not(.frAva):not(.frName) { padding: 8px 10px; font-size: 14px; }
+  .frRow button.frName { background: none; padding: 0; min-height: 44px; border-radius: 0; text-align: left; color: inherit; }
+  .cnt { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-left: 6px; padding: 0 5px; border-radius: 9px; background: #ef4444; color: #fff; font-size: 11px; font-weight: 700; font-style: normal; box-sizing: border-box; }
+  @media (max-width: 359px) { #tabs { padding-inline: 2px; } #tabs button { font-size: 10.5px; } }
+  #chatsDot { position: absolute; top: 0; left: calc(50% + 6px); margin: 0; }
+  #frHead { display: flex; align-items: center; gap: 8px; margin-right: 56px; }
+  #frHead h2 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  #addPerson { flex: none; min-width: 44px; min-height: 44px; padding: 0; background: var(--field); }
+  #frTabs { display: flex; margin: 10px 0 8px; border-bottom: 1px solid var(--line); }
+  #frTabs button { flex: 1; min-height: 44px; padding: 8px 2px; background: none; border-radius: 0; border-bottom: 2px solid transparent; color: var(--muted); font-size: 13px; white-space: nowrap; }
+  #frTabs button[aria-pressed=true] { color: #fff; border-color: #fff; }
+  #frSearch { width: 100%; box-sizing: border-box; margin: 4px 0 6px; }
+  #pfTop { display: grid; justify-items: center; gap: 4px; margin: 8px 0 16px; text-align: center; }
+  #pfTop h2 { margin: 6px 0 0; overflow-wrap: anywhere; }
+  .chRow { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 0; background: none; border-radius: 0; text-align: left; color: inherit; }
+  .chRow .frName { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .chRow .frName b, .chRow .frName small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chRow small { color: var(--muted); }
+  body.dm #filmCard, body.dm #share, body.dm #people, body.dm #photoBtn, body.dm #playerBar { display: none !important; } /* личный чат: без фильма, приглашений и фото */
   .frAva { flex: none; padding: 6px; background: none; border-radius: 50%; }
   .pickFile { position: relative; display: block; margin: 12px 0 0; padding: 12px 14px; border-radius: 14px; background: var(--field); font-weight: 600; text-align: center; cursor: pointer; }
   .pickFile:focus-within { outline: 3px solid #fff; outline-offset: 2px; }
@@ -512,6 +534,11 @@
   <button type="button" data-go="talk">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 8.6a2.3 2.3 0 0 1 2.5 2.3v4.6a2.3 2.3 0 0 1-2.3 2.3v2.7l-3.3-2.7H11a2.3 2.3 0 0 1-2-1.2"/><path class="f" d="M3.5 5.8a2.3 2.3 0 0 1 2.3-2.3h8.4a2.3 2.3 0 0 1 2.3 2.3v5.4a2.3 2.3 0 0 1-2.3 2.3H9l-3.2 2.7v-2.7a2.3 2.3 0 0 1-2.3-2.3z"/><circle class="c dot" cx="7.4" cy="8.5" r=".7"/><circle class="c dot" cx="10" cy="8.5" r=".7"/><circle class="c dot" cx="12.6" cy="8.5" r=".7"/></svg>
     <span>Обсуждения</span>
+  </button>
+  <button type="button" data-go="chats">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path class="f" d="M21 3.5 3 10.7l6.6 2.7 2.7 6.6z"/><path d="m9.6 13.4 11.4-9.9"/></svg>
+    <span>Чаты</span>
+    <i id="chatsDot" class="cnt" hidden></i>
   </button>
   <button type="button" data-go="me">
     <span id="tabAva" class="ava"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="10" r="3.2"/><path d="M6.3 18.2a6.6 6.6 0 0 1 11.4 0"/></svg></span>
@@ -590,6 +617,11 @@
     </div>
   </div>
 
+  <div id="chats" class="card" data-pane="chats">
+    <h2><span aria-hidden="true">✉️</span> Чаты</h2>
+    <div id="chatList"></div>
+  </div>
+
   <div id="talk" class="card" data-pane="talk">
     <div id="talkList">
       <h2><span aria-hidden="true">🎞️</span> Мои фильмы</h2>
@@ -626,7 +658,7 @@
   <button id="share">Пригласить друзей</button>
   </div>
 
-  <div class="card">
+  <div class="card" id="filmCard">
   <h2><span aria-hidden="true">🔎</span> Найти фильм</h2>
   <form id="find" class="row" role="search">
     <input id="q" maxlength="100" autocomplete="off" enterkeyhint="search" placeholder="Например: nosferatu" aria-label="Название фильма">
@@ -691,6 +723,7 @@
     <div class="acts">
       <button type="button" data-act="reply">↩︎ Ответить</button>
       <button type="button" data-act="copy">Копировать</button>
+      <button type="button" data-act="forward">Переслать</button>
       <button type="button" data-act="edit" class="own">Изменить</button>
       <button type="button" data-act="delete" class="own danger">Удалить</button>
     </div>
@@ -771,16 +804,30 @@
 </dialog>
 <dialog id="friendsSheet" class="sheet" aria-labelledby="frTitle">
   <button type="button" class="sheetX" aria-label="Закрыть">✕</button>
-  <h2 id="frTitle">Друзья</h2>
-  <form id="findForm" class="row" novalidate>
+  <div id="frHead"><h2 id="frTitle">Друзья</h2><button type="button" id="addPerson" aria-label="Найти человека по нику" aria-expanded="false">＋👤</button></div>
+  <form id="findForm" class="row" novalidate hidden>
     <input id="findNick" maxlength="21" placeholder="Найти по нику, например: anna_1" aria-label="Ник друга" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
     <button id="findGo">Найти</button>
   </form>
   <p id="findMsg" class="note" role="status"></p>
   <div id="findOut"></div>
-  <h3 id="reqH" hidden>Заявки в друзья</h3><div id="reqList"></div>
-  <h3>Мои друзья <span id="frCount"></span></h3><div id="frList"></div>
-  <h3 id="outH" hidden>Отправленные заявки</h3><div id="outList"></div>
+  <div id="frTabs">
+    <button type="button" data-t="friends" aria-pressed="true">Друзья <b></b></button>
+    <button type="button" data-t="incoming" aria-pressed="false">Заявки <b></b></button>
+    <button type="button" data-t="outgoing" aria-pressed="false">Исходящие <b></b></button>
+  </div>
+  <input id="frSearch" type="search" placeholder="Поиск" aria-label="Поиск по друзьям" autocomplete="off">
+  <div id="frList"></div>
+</dialog>
+<dialog id="friendSheet" class="sheet" aria-labelledby="pfName">
+  <button type="button" class="sheetX" aria-label="Закрыть">✕</button>
+  <div id="pfTop"><span id="pfAva"></span><h2 id="pfName"></h2><p id="pfNick" class="note"></p></div>
+  <div class="socRow"><button type="button" id="pfWrite">Написать</button><button type="button" id="pfDel" class="ghost">Убрать из друзей</button></div>
+</dialog>
+<dialog id="fwdSheet" class="sheet" aria-labelledby="fwdTitle">
+  <button type="button" class="sheetX" aria-label="Закрыть">✕</button>
+  <h2 id="fwdTitle">Переслать другу</h2>
+  <div id="fwdList"></div>
 </dialog>
 <dialog id="editSheet" class="sheet" aria-labelledby="edTitle">
   <button type="button" class="sheetX" aria-label="Закрыть">✕</button>
@@ -1083,6 +1130,10 @@ $('delAccount').onclick = () => openAuth('delete');
 
 // Друзья и истории в профиле: заявки (отправить → подтвердить), поиск по нику, истории на 24 часа, как в Инстаграме.
 let soc = null; // ответ /api/friends
+let frTab = 'friends'; // вкладка окна «Друзья»
+let dmWith = null; // друг, с которым открыт личный чат
+let dmBack = null; // вкладка, куда вернуться из личного чата
+const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 let feed = []; // ответ /api/stories: мои и друзей, первыми мои
 const socGet = async (path) => {
   const r = await fetch(path).catch(() => { throw new Error('Нет связи с сервером. Проверьте интернет.'); });
@@ -1115,9 +1166,15 @@ async function loadSocial() {
 }
 function paintSocial() {
   const inc = soc ? soc.incoming.length : 0;
+  const unread = soc?.unread || 0;
   $('friendsN').textContent = soc ? soc.friends.length : '';
-  $('reqDot').hidden = !inc;
-  $('tabAva').classList.toggle('dot', inc > 0);
+  $('reqDot').hidden = !(inc || unread);
+  $('reqDot').setAttribute('aria-label', inc ? 'Есть новые заявки' : 'Есть новые сообщения');
+  $('tabAva').classList.toggle('dot', inc > 0 || unread > 0);
+  $('chatsDot').hidden = !unread;
+  $('chatsDot').textContent = unread > 9 ? '9+' : unread;
+  $('chatsDot').setAttribute('aria-label', `Непрочитанных сообщений: ${unread}`);
+  paintChats();
   $('meAva').classList.toggle('ring', Boolean(soc?.me.story));
   $('meLogin').textContent = account?.nick || '';
   if (soc && document.activeElement !== $('nick')) $('nick').value = soc.me.nick || '';
@@ -1148,54 +1205,145 @@ async function runAct(btn, fn) {
   btn.disabled = true;
   try { await fn(); await loadSocial(); } catch (e) { toast(e.message); } finally { btn.disabled = false; }
 }
-function frRow(u, acts) {
-  const r = document.createElement('div');
-  r.className = 'frRow';
+function frRow(u, acts, open) {
+  const r = mk('div', open ? 'frRow one' : 'frRow'); // у друга — одна строка, как в Инстаграме
   const av = personAva(u);
   let head = av;
   if (u.story) { // у человека есть история: аватарка открывает её
-    head = document.createElement('button');
+    head = mk('button', 'frAva');
     head.type = 'button';
-    head.className = 'frAva';
     head.setAttribute('aria-label', `История: ${u.name}`);
     head.onclick = () => openStories(u.id);
     head.append(av);
   }
-  const t = document.createElement('div');
-  t.className = 'frName';
-  const b = document.createElement('b');
-  b.textContent = u.name;
-  const n = document.createElement('small');
-  n.textContent = u.nick ? '@' + u.nick : '';
-  t.append(b, n);
+  const t = mk(open ? 'button' : 'div', 'frName');
+  if (open) { // тап по имени — профиль
+    t.type = 'button';
+    t.onclick = open;
+    t.setAttribute('aria-label', `Профиль: ${u.name}`);
+  }
+  t.append(mk('b', '', u.nick || u.name), mk('small', '', u.nick ? u.name : ''));
   r.append(head, t);
-  for (const [label, cls, fn] of acts) {
-    const x = document.createElement('button');
+  for (const [label, cls, fn, badge, aria] of acts) {
+    const x = mk('button', cls, label);
     x.type = 'button';
-    x.className = cls;
-    x.textContent = label;
+    if (aria) x.setAttribute('aria-label', aria);
+    if (badge) x.append(mk('i', 'cnt', badge > 9 ? '9+' : badge));
     if (fn) x.onclick = () => runAct(x, fn); else x.disabled = true;
     r.append(x);
   }
   return r;
 }
+const gone = (u) => ['✕', 'ghost', async () => { if (confirm(`Убрать ${u.name} из друзей?`)) await authApi('friend', { id: u.id }, 'DELETE'); }, 0, `Убрать ${u.name} из друзей`];
 function paintFriends() {
   if (!soc) return;
-  const fill = (box, list, acts) => box.replaceChildren(...list.map((u) => frRow(u, acts(u))));
-  fill($('reqList'), soc.incoming, (u) => [['Принять', '', () => authApi('friend/accept', { from: u.id })], ['Отклонить', 'ghost', () => authApi('friend/decline', { from: u.id })]]);
-  fill($('frList'), soc.friends, (u) => [['Удалить', 'ghost', async () => { if (confirm(`Убрать ${u.name} из друзей?`)) await authApi('friend', { id: u.id }, 'DELETE'); }]]);
-  fill($('outList'), soc.outgoing, (u) => [['Отменить', 'ghost', () => authApi('friend', { id: u.id }, 'DELETE')]]);
-  $('reqH').hidden = !soc.incoming.length;
-  $('outH').hidden = !soc.outgoing.length;
-  $('frCount').textContent = soc.friends.length || '';
-  if (!soc.friends.length) $('frList').textContent = 'Пока никого. Найдите друга по нику или поделитесь своим.';
+  const lists = { friends: soc.friends, incoming: soc.incoming, outgoing: soc.outgoing };
+  for (const b of $('frTabs').children) {
+    b.setAttribute('aria-pressed', b.dataset.t === frTab);
+    b.querySelector('b').textContent = lists[b.dataset.t].length;
+  }
+  $('frSearch').hidden = frTab !== 'friends';
+  const acts = {
+    friends: (u) => [['Написать', '', () => openDm(u), u.dm?.unread, `Написать: ${u.name}${u.dm?.unread ? `, непрочитанных: ${u.dm.unread}` : ''}`], gone(u)],
+    incoming: (u) => [['Принять', '', () => authApi('friend/accept', { from: u.id })], ['Отклонить', 'ghost', () => authApi('friend/decline', { from: u.id })]],
+    outgoing: (u) => [['Отменить', 'ghost', () => authApi('friend', { id: u.id }, 'DELETE')]],
+  }[frTab];
+  const q = $('frSearch').value.trim().toLowerCase();
+  let list = lists[frTab];
+  if (frTab === 'friends') { // сначала с непрочитанными, остальные по имени; «Поиск» — по нику и имени
+    list = list.filter((u) => `${u.nick || ''} ${u.name}`.toLowerCase().includes(q)).sort((x, y) => (y.dm?.unread || 0) - (x.dm?.unread || 0) || x.name.localeCompare(y.name));
+  }
+  $('frList').replaceChildren(...list.map((u) => frRow(u, acts(u), frTab === 'friends' ? () => openProfile(u) : undefined)));
+  if (!list.length) $('frList').textContent = { friends: lists.friends.length ? 'Никого не найдено' : 'Пока никого. Нажмите «＋👤» и найдите друга по нику.', incoming: 'Новых заявок нет', outgoing: 'Отправленных заявок нет' }[frTab];
+}
+
+// Профиль друга: аватарка (с историей), имя, ник; отсюда можно написать.
+let pf = null;
+function openProfile(u) {
+  pf = u;
+  const av = personAva(u, true);
+  if (u.story) {
+    const b = mk('button', 'frAva');
+    b.type = 'button';
+    b.setAttribute('aria-label', `История: ${u.name}`);
+    b.onclick = () => openStories(u.id);
+    b.append(av);
+    $('pfAva').replaceChildren(b);
+  } else $('pfAva').replaceChildren(av);
+  $('pfName').textContent = u.name;
+  $('pfNick').textContent = u.nick ? '@' + u.nick : '';
+  $('friendSheet').showModal();
+}
+$('pfWrite').onclick = () => openDm(pf);
+$('pfDel').onclick = async () => {
+  if (!confirm(`Убрать ${pf.name} из друзей?`)) return;
+  try { await authApi('friend', { id: pf.id }, 'DELETE'); $('friendSheet').close(); await loadSocial(); } catch (e) { toast(e.message); }
+};
+
+// Личный чат с другом: закрытая комната на двоих на том же движке, что и комнаты; сервер сам проверяет дружбу.
+async function openDm(f, prefill = '') {
+  try {
+    const { room: name } = await socGet('/api/dm?with=' + f.id);
+    const back = room ? dmBack : document.body.dataset.tab;
+    if (room) leave(); // пересылка из одного чата в другой
+    for (const d of document.querySelectorAll('.sheet')) d.close();
+    dmBack = back;
+    join(name, 'private', '', f);
+    if (prefill) { $('text').value = prefill; sendOrMic(); }
+  } catch (e) { toast(e.message); }
+}
+function paintChats() {
+  const list = (soc?.friends || []).filter((f) => f.dm?.last !== undefined).sort((x, y) => y.dm.unread - x.dm.unread || y.dm.at - x.dm.at);
+  if (!list.length) {
+    const go = mk('button', '', 'Выбрать друга');
+    go.type = 'button';
+    go.onclick = () => $('friendsBtn').click();
+    return $('chatList').replaceChildren(mk('p', 'note', 'Пока нет переписок.'), go);
+  }
+  $('chatList').replaceChildren(...list.map((f) => {
+    const r = mk('button', 'chRow');
+    r.type = 'button';
+    r.onclick = () => openDm(f);
+    const t = mk('span', 'frName');
+    t.append(mk('b', '', f.nick || f.name), mk('small', '', (f.dm.mine ? 'Вы: ' : '') + (f.dm.last || 'Сообщение удалено')));
+    r.append(personAva(f), t, mk('small', '', new Date(f.dm.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })));
+    if (f.dm.unread) {
+      r.append(mk('i', 'cnt', f.dm.unread > 9 ? '9+' : f.dm.unread));
+      r.setAttribute('aria-label', `${f.name}, непрочитанных: ${f.dm.unread}. ${f.dm.last}`);
+    }
+    return r;
+  }));
+}
+function openFwd(text) { // «Переслать»: выбираем друга, чат открывается с готовым текстом — отправляет человек сам
+  const list = (soc?.friends || []).filter((f) => f.id !== dmWith?.id);
+  $('fwdList').replaceChildren(...list.map((f) => frRow(f, [['Выбрать', '', () => openDm(f, ('Переслано: ' + text).slice(0, 500))]])));
+  if (!list.length) $('fwdList').textContent = 'Больше нет друзей, кому переслать.';
+  $('fwdSheet').showModal();
 }
 $('friendsBtn').onclick = async () => {
+  frTab = 'friends';
+  $('frSearch').value = '';
+  $('findForm').hidden = true;
+  $('addPerson').setAttribute('aria-expanded', 'false');
   $('findMsg').textContent = '';
   $('findOut').replaceChildren();
+  $('frTitle').textContent = account?.nick ? '@' + account.nick : 'Друзья';
   $('friendsSheet').showModal();
   await loadSocial();
   paintFriends();
+};
+$('frTabs').onclick = (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  frTab = b.dataset.t;
+  paintFriends();
+};
+$('frSearch').oninput = paintFriends;
+$('addPerson').onclick = () => {
+  const open = $('findForm').hidden;
+  $('findForm').hidden = !open;
+  $('addPerson').setAttribute('aria-expanded', open);
+  if (open) $('findNick').focus();
 };
 $('findForm').onsubmit = async (e) => {
   e.preventDefault();
@@ -1287,6 +1435,7 @@ function openStories(userId) {
   const g = feed.findIndex((x) => x.user.id === userId);
   if (g < 0) return;
   $('friendsSheet').close();
+  $('friendSheet').close();
   $('editSheet').close();
   sv = { g, i: 0, timer: null };
   svFrame();
@@ -1374,7 +1523,7 @@ $('tabs').onclick = (e) => {
   if (!b) return;
   tab(b.dataset.go);
   if (b.dataset.go === 'talk') renderTalk();
-  if (b.dataset.go === 'me') loadSocial();
+  if (b.dataset.go === 'me' || b.dataset.go === 'chats') loadSocial();
   scrollTo(0, 0);
 };
 
@@ -1418,7 +1567,7 @@ function status(text, err = false) {
   $('status').classList.toggle('err', err);
 }
 
-function join(code, mode = '', title = '') {
+function join(code, mode = '', title = '', dm = null) {
   if (!/^[a-z0-9-]{1,32}$/.test(code || '')) return showJoinMsg('Ссылка-приглашение неверная. Попросите прислать её ещё раз.');
   es?.close();
   room = code;
@@ -1428,8 +1577,10 @@ function join(code, mode = '', title = '') {
   store.set('name', name);
   clearInterval(roomsTimer);
   // Из стартового экрана — новая запись в истории: кнопка «назад» телефона вернёт на главную, а не закроет сайт.
-  pushed = !params.get('room') && !location.search;
-  history[pushed ? 'pushState' : 'replaceState'](null, '', '?room=' + room);
+  dmWith = dm;
+  document.body.classList.toggle('dm', Boolean(dm));
+  pushed = dm ? true : !params.get('room') && !location.search;
+  history[pushed ? 'pushState' : 'replaceState'](null, '', dm ? location.href : '?room=' + room); // личный чат: адрес не меняем, имя комнаты не светим
   $('joinMsg').hidden = true;
   $('join').hidden = true;
   $('watch').hidden = false;
@@ -1437,7 +1588,7 @@ function join(code, mode = '', title = '') {
   status('Подключение…');
   $('status').focus(); // нажатая кнопка исчезла: фокус (и VoiceOver) — на строку статуса
   // сам переподключается при обрыве; mode и title нужны только при создании комнаты
-  es = new EventSource('/events?' + new URLSearchParams({ room, id: me, name: name || 'Гость', mode, title }));
+  es = new EventSource('/events?' + new URLSearchParams({ room, id: me, name: name || 'Гость', mode, title, ...(dm && { with: dm.id }) }));
   es.onmessage = (e) => {
     try {
       onMessage(JSON.parse(e.data));
@@ -1767,7 +1918,10 @@ function leave() {
   $('playerBar').hidden = true;
   clearSubs();
   renderBrowse();
-  tab('home');
+  tab(dmBack || 'home');
+  dmBack = dmWith = null;
+  document.body.classList.remove('dm');
+  if (account) loadSocial(); // счётчики непрочитанных
   resetChat();
   clearInterval(roomsTimer);
   loadRooms();
@@ -1918,7 +2072,8 @@ const paintOnline = () => document.querySelectorAll('.ava').forEach(paintAva);
 
 function showPeople(m) {
   online = new Set(m.members.map((p) => p.pid));
-  if (m.mode === 'public') status(`Открытая комната «${m.title}»: в комнате ${m.n}`);
+  if (dmWith) status(dmWith.name + (m.n > 1 ? ' · в чате' : ''));
+  else if (m.mode === 'public') status(`Открытая комната «${m.title}»: в комнате ${m.n}`);
   else status(m.n > 1 ? `${m.title || 'Комната по приглашению'}: в комнате ${m.n}` : `${m.title || 'Комната по приглашению'}: ждём друзей по ссылке…`);
   $('share').textContent = m.mode === 'public' ? 'Позвать друзей' : 'Пригласить друзей';
   $('people').replaceChildren(...m.members.map((p) => {
@@ -2311,6 +2466,7 @@ $('chat').onclick = (e) => {
   for (const b of menu.querySelectorAll('.emo button')) b.setAttribute('aria-pressed', Boolean(m.reacts?.find((r) => r.emoji === b.dataset.emoji)?.mine));
   menu.querySelector('[data-act=edit]').hidden ||= Boolean(m.media); // у фото и голосового нечего править
   menu.querySelector('[data-act=copy]').hidden = !navigator.clipboard || Boolean(m.media);
+  menu.querySelector('[data-act=forward]').hidden = !dmWith || Boolean(m.media); // пересылаем текст из личного чата
   line.after(menu);
   menu.hidden = same;
   if (!same) menu.querySelector('button').focus({ preventScroll: true });
@@ -2325,6 +2481,7 @@ $('menu').onclick = (e) => {
   closeMenu(act === 'copy' || act === 'delete');
   if (act === 'reply') compose('reply', m);
   if (act === 'edit') compose('edit', m);
+  if (act === 'forward') openFwd(m.text);
   if (act === 'copy') navigator.clipboard.writeText(m.text).then(() => toast('Скопировано'), () => toast('Не удалось скопировать'));
   if (act === 'delete' && confirm('Удалить сообщение у всех?')) post('delete', { msg: m.id });
 };

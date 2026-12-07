@@ -1179,3 +1179,66 @@ test('видеозвонок: сервер только передаёт при�
   assert.strictEqual((await fetch(`${base}/signal?room=call&id=zz`, { method: 'POST', body: '{}' })).status, 400); // не в комнате/не тот id
   void conns;
 });
+
+test('личные чаты друзей: комната только для двоих, фото нельзя, голосовые можно, непрочитанные', async (t) => {
+  await new Promise((ok) => server.listen(0, ok));
+  const conns = [];
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://localhost:${server.address().port}`;
+  const ip = '10.7.7.8';
+  const send = (path, body, cookie = '', method = 'POST') => fetch(`${base}${path}`, { method, headers: { 'content-type': 'application/json', cookie, 'cf-connecting-ip': ip }, body: body && JSON.stringify(body) });
+  const get = (path, cookie = '') => fetch(`${base}${path}`, { headers: { cookie, 'cf-connecting-ip': ip } });
+  const reg = async (name) => {
+    const r = await send('/api/register', { tg: await tgVerify(base, tel(name)), password: 'secret-pass', name, nick: `u_${name}` });
+    return { cookie: /^hiki=[^;]*/.exec(r.headers.get('set-cookie'))[0], id: (await r.json()).user.id };
+  };
+  const [anna, boris, vera] = [await reg('dm_anna'), await reg('dm_boris'), await reg('dm_vera')];
+  await send('/api/friend', { to: boris.id }, anna.cookie);
+  await send('/api/friend/accept', { from: anna.id }, boris.cookie);
+
+  // Имя комнаты выдаёт сервер только друзьям; у обоих оно одно и то же.
+  assert.strictEqual((await get(`/api/dm?with=${boris.id}`)).status, 401);
+  assert.strictEqual((await get(`/api/dm?with=${anna.id}`, anna.cookie)).status, 400); // с собой нельзя
+  assert.strictEqual((await get(`/api/dm?with=${vera.id}`, anna.cookie)).status, 403); // не друг
+  const { room } = await (await get(`/api/dm?with=${boris.id}`, anna.cookie)).json();
+  assert.match(room, /^dm-[0-9a-f]{28}$/);
+  assert.strictEqual((await (await get(`/api/dm?with=${anna.id}`, boris.cookie)).json()).room, room);
+
+  // В комнату — только вошедшие друзья: без аккаунта, без with, чужой with, не друг — отказ, даже зная имя.
+  const open = async (id, cookie, name = room, w = '') => { const r = await fetch(`${base}/events?room=${name}&id=${id}${w}`, { headers: { cookie, 'cf-connecting-ip': ip } }); conns.push(r); return r; };
+  assert.strictEqual((await open('x1', '')).status, 401);
+  assert.strictEqual((await open('x2', anna.cookie)).status, 403);
+  assert.strictEqual((await open('x3', anna.cookie, room, `&with=${vera.id}`)).status, 403);
+  assert.strictEqual((await open('x4', vera.cookie, room, `&with=${anna.id}`)).status, 403);
+  assert.strictEqual((await open('x5', vera.cookie, room, `&with=${boris.id}`)).status, 403);
+
+  // Аня пишет, пока Бори нет: у Бори непрочитанное, у Ани нет.
+  const a = await open('anna-tab', anna.cookie, room, `&with=${boris.id}`);
+  assert.strictEqual(a.status, 200);
+  const act = (id, cookie, path, body) => fetch(`${base}${path}?room=${room}&id=${id}`, { method: 'POST', headers: { cookie, 'cf-connecting-ip': ip }, body: JSON.stringify(body) });
+  assert.strictEqual((await act('anna-tab', anna.cookie, '/chat', { text: 'привет, Боря' })).status, 204);
+  assert.strictEqual((await act('anna-tab', vera.cookie, '/chat', { text: 'чужая' })).status, 400); // чужой аккаунт с её id ничего не пишет
+  const fb = await (await get('/api/friends', boris.cookie)).json();
+  assert.strictEqual(fb.unread, 1);
+  assert.deepStrictEqual({ ...fb.friends[0].dm, at: 0 }, { unread: 1, last: 'привет, Боря', mine: false, at: 0 });
+  const fa = await (await get('/api/friends', anna.cookie)).json();
+  assert.deepStrictEqual({ ...fa.friends[0].dm, at: 0 }, { unread: 0, last: 'привет, Боря', mine: true, at: 0 });
+
+  // Боря заходит: история на месте, непрочитанное обнуляется.
+  const b = reader(await open('boris-tab', boris.cookie, room, `&with=${anna.id}`));
+  const hist = async () => { for (let m = await b(); ; m = await b()) if (m.type === 'chat') return m; };
+  const m = await hist();
+  assert.deepStrictEqual([m.text, m.mine, m.name], ['привет, Боря', false, 'dm_anna']);
+  assert.strictEqual((await (await get('/api/friends', boris.cookie)).json()).unread, 0);
+
+  // Фото в личных чатах нельзя (415), голосовое можно.
+  const up = (kind, type, id = 'boris-tab', cookie = boris.cookie) => fetch(`${base}/upload?room=${room}&id=${id}&kind=${kind}&dur=3`, { method: 'POST', headers: { 'content-type': type, cookie, 'cf-connecting-ip': ip }, body: Buffer.from([0xff, 0xd8, 0xff, 1, 2, 3]) });
+  assert.strictEqual((await up('photo', 'image/jpeg')).status, 415);
+  assert.strictEqual((await up('voice', 'audio/webm')).status, 204);
+
+  // После дружбы «до свидания» чат закрывается: заново зайти нельзя.
+  await send('/api/friend', { id: boris.id }, anna.cookie, 'DELETE');
+  assert.strictEqual((await open('anna-late', anna.cookie, room, `&with=${boris.id}`)).status, 403);
+  assert.strictEqual((await get(`/api/dm?with=${boris.id}`, anna.cookie)).status, 403);
+  void conns;
+});
