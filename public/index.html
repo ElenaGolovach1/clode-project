@@ -792,11 +792,11 @@
   <div class="row"><input id="nick" type="text" maxlength="20" placeholder="например: anna_1" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><button type="button" id="nickSave" class="ghost">Сохранить</button></div>
   <p id="nickMsg" class="note" role="status"></p>
 </dialog>
+<input id="storyFile" type="file" accept="image/*" tabindex="-1" aria-hidden="true" style="position:absolute;width:0;height:0;opacity:0;pointer-events:none">
 <dialog id="storyAdd" class="sheet" aria-labelledby="addTitle">
   <button type="button" class="sheetX" aria-label="Закрыть">✕</button>
   <h2 id="addTitle">Новая история</h2>
-  <label class="pickFile">Выбрать фото из галереи<input id="storyFile" type="file" accept="image/*"></label>
-  <div class="addPreview"><img id="addPic" alt="Предпросмотр истории" hidden><span id="addEmpty" class="note">Фото пока не выбрано</span><p id="addOverlay" class="svText"></p></div>
+  <label class="addPreview" for="storyFile" aria-label="Выбрать другое фото"><img id="addPic" alt="Предпросмотр истории"><p id="addOverlay" class="svText"></p></label>
   <label for="addText" style="margin-top:12px">Текст на фото</label>
   <input id="addText" maxlength="120" placeholder="Например: Смотрю Носферату" autocomplete="off">
   <button type="button" id="addGo" style="width:100%;margin-top:12px" disabled>Опубликовать</button>
@@ -1237,9 +1237,7 @@ function openAdd() {
   $('addMsg').textContent = '';
   $('addGo').disabled = true;
   addBlob = null;
-  $('addPic').hidden = true;
-  $('addEmpty').hidden = false;
-  $('storyAdd').showModal();
+  $('storyFile').click(); // сразу галерея телефона (там же камера); окно с текстом откроется после выбора фото
 }
 $('storyAdd').addEventListener('close', () => { if (addUrl) URL.revokeObjectURL(addUrl); addUrl = null; });
 $('addText').oninput = () => { $('addOverlay').textContent = $('addText').value.trim(); };
@@ -1247,7 +1245,6 @@ $('storyFile').onchange = async () => {
   const file = $('storyFile').files[0];
   $('storyFile').value = '';
   if (!file) return;
-  $('addMsg').textContent = 'Готовим фото…';
   try {
     // сервер берёт фото до 200 КБ: сначала 720 px, если тяжело — меньше
     for (const [side, q] of [[720, 0.8], [540, 0.7], [400, 0.6]]) {
@@ -1258,14 +1255,11 @@ $('storyFile').onchange = async () => {
     if (addUrl) URL.revokeObjectURL(addUrl);
     addUrl = URL.createObjectURL(addBlob);
     $('addPic').src = addUrl;
-    $('addPic').hidden = false;
-    $('addEmpty').hidden = true;
     $('addGo').disabled = false;
     $('addMsg').textContent = '';
+    if (!$('storyAdd').open) $('storyAdd').showModal();
   } catch {
-    addBlob = null;
-    $('addGo').disabled = true;
-    $('addMsg').textContent = PHOTO_FAIL;
+    if ($('storyAdd').open) $('addMsg').textContent = PHOTO_FAIL; else toast(PHOTO_FAIL); // окно с прежним фото остаётся рабочим
   }
 };
 $('addGo').onclick = async () => {

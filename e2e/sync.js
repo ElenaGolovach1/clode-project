@@ -560,7 +560,6 @@ test('два телефона смотрят синхронно', async (t) => {
 
     // Аня выкладывает историю: фото из галереи и свой текст.
     assert.ok(await a.isHidden('#storyBtn')); // отдельной кнопки «История» нет: добавление в кружке аватарки
-    await a.click('#meAdd');
     const png = await a.evaluate(() => {
       const cv = document.createElement('canvas');
       cv.width = 1600;
@@ -570,8 +569,17 @@ test('два телефона смотрят синхронно', async (t) => {
       g.fillRect(0, 0, 1600, 1000);
       return cv.toDataURL('image/png').split(',')[1];
     });
-    await a.setInputFiles('#storyFile', { name: 'film.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+    // «+» на кружке сразу открывает системный выбор фото (там же камера); окно с текстом — только после выбора.
+    let chooser = a.waitForEvent('filechooser');
+    await a.click('#meAdd');
+    await (await chooser).setFiles([]); // отмена выбора ничего не открывает
+    assert.ok(await a.evaluate(() => !document.getElementById('storyAdd').open));
+    chooser = a.waitForEvent('filechooser');
+    await a.click('#meAdd');
+    await (await chooser).setFiles({ name: 'film.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+    await a.waitForSelector('#storyAdd[open]');
     await a.waitForSelector('#addGo:not([disabled])');
+    assert.strictEqual(await a.locator('#storyAdd .pickFile').count(), 0); // кнопки «Выбрать фото из галереи» больше нет
     await a.fill('#addText', 'Смотрю Носферату');
     assert.strictEqual(await a.textContent('#addOverlay'), 'Смотрю Носферату'); // текст виден поверх фото
     await a.click('#addGo');
@@ -588,9 +596,10 @@ test('два телефона смотрят синхронно', async (t) => {
     await b.waitForFunction(() => { const i = document.getElementById('svImg'); return i.complete && i.naturalWidth > 0; });
     await b.keyboard.press('Escape');
     await c.evaluate(() => loadSocial());
-    await c.click('#meAvaBtn'); // своей истории нет — тап по кружку открывает добавление
-    await c.waitForSelector('#storyAdd[open]');
-    await c.keyboard.press('Escape');
+    const cChooser = c.waitForEvent('filechooser');
+    await c.click('#meAvaBtn'); // своей истории нет — тап по кружку сразу открывает выбор фото
+    await (await cChooser).setFiles([]);
+    assert.ok(await c.evaluate(() => !document.getElementById('storyAdd').open));
     await c.click('#friendsBtn');
     await c.waitForFunction(() => !document.querySelector('#frList .frAva') && /Пока никого/.test(document.getElementById('frList').textContent)); // чужую историю Вера не видит
     await c.keyboard.press('Escape');
