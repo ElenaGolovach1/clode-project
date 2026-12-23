@@ -435,7 +435,7 @@
   #stage.fs { position: fixed; inset: 0; z-index: 60; width: 100%; height: 100dvh; margin: 0; background: #000; }
   #stage.fs > video { position: absolute; inset: 0; width: 100%; height: 100%; max-height: none; border-radius: 0; object-fit: contain; box-shadow: none; }
   #stage.fs { --chatW: 320px; }
-  #stage.fs #chatCard { position: absolute; right: 0; top: 0; bottom: 0; z-index: 3; box-sizing: border-box; display: flex; flex-direction: column; width: var(--chatW); margin: 0; padding: 10px 10px 10px 26px; border: 0; border-radius: 0; background: #0b0a1de8; backdrop-filter: blur(8px); overflow: hidden; visibility: hidden; transform: translateX(100%); transition: transform .25s, visibility 0s .25s; }
+  #stage.fs #chatCard { position: absolute; right: 0; top: var(--vvt, 0px); height: var(--vvh, 100%); z-index: 3; box-sizing: border-box; display: flex; flex-direction: column; width: var(--chatW); margin: 0; padding: 10px 10px 10px 26px; border: 0; border-radius: 0; background: #0b0a1de8; backdrop-filter: blur(8px); overflow: hidden; visibility: hidden; transform: translateX(100%); transition: transform .25s, visibility 0s .25s; }
   #stage.fs.chat #chatCard { visibility: visible; transform: none; transition-delay: 0s; }
   #stage.fs.chat #stageBar, #stage.fs.chat #callTiles { right: calc(var(--chatW) + 8px); }
   #stage.fs #chatCard .callGo { display: none; }
@@ -490,6 +490,42 @@
   .chRow .frName { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .chRow .frName b, .chRow .frName small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chRow small { color: var(--muted); }
+  .chRow { gap: 16px; padding: 10px 0; }
+  .chRow .frName b { font-weight: 400; }
+  .chRow .frName span { display: flex; min-width: 0; color: var(--muted); font-size: 14px; font-weight: 400; }
+  .chRow .frName small { font-size: inherit; }
+  .chRow .frName time { flex: none; white-space: pre; }
+  .chRow.new .frName b, .chRow.new .frName small { color: #fff; font-weight: 700; }
+  #chats { padding: 0; border: 0; background: none; box-shadow: none; }
+  #chatsHead { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; margin-bottom: 8px; }
+  #chatsHead h2 { grid-column: 2; margin: 0; font-size: 20px; text-align: center; overflow: hidden; text-overflow: ellipsis; }
+  #newChat { width: 44px; height: 44px; padding: 10px; background: none; }
+  #newChat svg { display: block; width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  /* Чат как в мессенджерах (body.im): #watch занимает ровно видимую часть экрана над клавиатурой, прокручиваются только сообщения.
+     Личный чат такой всегда, чат комнаты — пока на телефоне открыта клавиатура: фильм сверху, переписка под ним. Размеры ставит fitChat(). */
+  body.im { overflow: hidden; background: var(--bg); }
+  body.im h1, body.im footer { visibility: hidden; }
+  body.im #toast { bottom: auto; top: calc(var(--vvt, 0px) + 72px); }
+  body.im #watch { position: fixed; z-index: 5; left: 0; right: 0; top: var(--vvt, 0px); height: var(--vvh, 100dvh); box-sizing: border-box; display: flex; flex-direction: column; align-items: stretch; gap: 0; max-width: 640px; margin: 0 auto; padding: env(safe-area-inset-top) env(safe-area-inset-right) max(8px, env(safe-area-inset-bottom)) env(safe-area-inset-left); background: var(--bg); }
+  body.im.keys #watch { padding-bottom: 8px; }
+  body.im:not(.dm) #watch > :not(#stage):not(#chatCard), body.im #watch > .row, body.im #people, body.im:not(.dm) #chatCard h2, body.im #stage:not(.film) > video { display: none; }
+  body.im #stage { flex: none; margin: 0; }
+  body.im #stage > video { max-height: max(0px, calc((var(--vvh, 100dvh) - 160px) * .6)); border-radius: 0; }
+  body.im #stage:not(.on) #ring { top: 8px; }
+  body.im #stage:not(.on) #callNote { top: 8px; bottom: auto; }
+  body.im #watch > #chatCard { position: static; flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 0; padding: 0 12px; border: 0; border-radius: 0; background: none; box-shadow: none; animation: none; }
+  body.im #chat { flex: 1; min-height: 0; max-height: none; display: flex; flex-direction: column; margin: 0 -4px; overscroll-behavior: contain; }
+  body.im #chat > .line { margin: 3px 0; }
+  body.im #chat > .line:first-child { margin-top: auto; } /* мало сообщений — они внизу, у поля ввода */
+  body.im #emojis { flex: none; max-height: 40%; overflow-y: auto; }
+  body.im.dm #watch > .card:first-child { flex: none; margin: 0; padding: 8px 68px 8px 12px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; box-shadow: none; animation: none; }
+  body.dm #roomTop { margin: 0; }
+  body.dm #status { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 17px; }
+  body.dm #status:not(.err) { color: var(--text); white-space: nowrap; }
+  body.dm #status:not(.err)::before { content: none; }
+  body.im.dm #chatCard h2 { position: absolute; top: calc(8px + env(safe-area-inset-top)); right: 12px; margin: 0; font-size: 0; } /* от заголовка видна только кнопка звонка, в шапке справа */
+  body.im.dm #chatCard .callGo { width: 44px; height: 44px; padding: 0; font-size: 20px; }
+  body.dm .msg > b { display: none; } /* собеседник один, его имя в шапке */
   body.dm #filmCard, body.dm #share, body.dm #people, body.dm #photoBtn, body.dm #playerBar { display: none !important; } /* личный чат: без фильма, приглашений и фото */
   .frAva { flex: none; padding: 6px; background: none; border-radius: 50%; }
   .pickFile { position: relative; display: block; margin: 12px 0 0; padding: 12px 14px; border-radius: 14px; background: var(--field); font-weight: 600; text-align: center; cursor: pointer; }
@@ -625,7 +661,10 @@
   </div>
 
   <div id="chats" class="card" data-pane="chats">
-    <h2><span aria-hidden="true">✉️</span> Чаты</h2>
+    <div id="chatsHead">
+      <h2 id="chatsTitle">Чаты</h2>
+      <button type="button" id="newChat" aria-label="Новое сообщение"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4H7a4 4 0 0 0-4 4v9a4 4 0 0 0 4 4h9a4 4 0 0 0 4-4v-5"/><path d="M18.4 2.9a2 2 0 0 1 2.8 2.8L12.5 14.4 9 15l.6-3.5z"/></svg></button>
+    </div>
     <div id="chatList"></div>
   </div>
 
@@ -660,6 +699,7 @@
   <div class="card">
   <div id="roomTop">
     <button type="button" id="back" class="ghost" aria-label="Назад — выйти из комнаты"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <span id="dmAva" hidden></span>
     <p id="status" role="status" tabindex="-1"></p>
   </div>
   <button id="share">Пригласить друзей</button>
@@ -1422,6 +1462,7 @@ async function openDm(f, prefill = '') {
   } catch (e) { toast(e.message); }
 }
 function paintChats() {
+  $('chatsTitle').textContent = account?.nick || 'Чаты';
   const list = (soc?.friends || []).filter((f) => f.dm?.last !== undefined).sort((x, y) => y.dm.unread - x.dm.unread || y.dm.at - x.dm.at);
   if (!list.length) {
     const go = mk('button', '', 'Выбрать друга');
@@ -1434,15 +1475,19 @@ function paintChats() {
     r.type = 'button';
     r.onclick = () => openDm(f);
     const t = mk('span', 'frName');
-    t.append(mk('b', '', f.nick || f.name), mk('small', '', (f.dm.mine ? 'Вы: ' : '') + (f.dm.last || 'Сообщение удалено')));
-    r.append(personAva(f), t, mk('small', '', new Date(f.dm.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })));
+    const last = mk('span');
+    last.append(mk('small', '', (f.dm.mine ? 'Вы: ' : '') + (f.dm.last || 'Сообщение удалено')), mk('time', '', ' · ' + ago(f.dm.at)));
+    t.append(mk('b', '', f.nick || f.name), last);
+    r.append(personAva(f, true), t);
     if (f.dm.unread) {
+      r.classList.add('new');
       r.append(mk('i', 'cnt', f.dm.unread > 9 ? '9+' : f.dm.unread));
       r.setAttribute('aria-label', `${f.name}, непрочитанных: ${f.dm.unread}. ${f.dm.last}`);
     }
     return r;
   }));
 }
+$('newChat').onclick = () => $('friendsBtn').click();
 function openFwd(text) { // «Переслать»: выбираем друга, чат открывается с готовым текстом — отправляет человек сам
   const list = (soc?.friends || []).filter((f) => f.id !== dmWith?.id);
   $('fwdList').replaceChildren(...list.map((f) => frRow(f, [['Выбрать', '', () => openDm(f, ('Переслано: ' + text).slice(0, 500))]])));
@@ -1557,8 +1602,8 @@ $('addGo').onclick = async () => {
 
 let sv = null; // { g: чья история, i: какой кадр, timer }
 const ago = (at) => {
-  const m = Math.max(0, Math.round((Date.now() - Date.parse(at)) / 60000));
-  return m < 1 ? 'сейчас' : m < 60 ? `${m} мин` : `${Math.floor(m / 60)} ч`;
+  const m = Math.max(0, Math.round((Date.now() - new Date(at)) / 60000));
+  return m < 1 ? 'сейчас' : m < 60 ? `${m} мин` : m < 1440 ? `${Math.floor(m / 60)} ч` : m < 10080 ? `${Math.floor(m / 1440)} дн.` : `${Math.floor(m / 10080)} нед.`;
 };
 function openStories(userId) {
   const g = feed.findIndex((x) => x.user.id === userId);
@@ -1708,12 +1753,15 @@ function join(code, mode = '', title = '', dm = null) {
   // Из стартового экрана — новая запись в истории: кнопка «назад» телефона вернёт на главную, а не закроет сайт.
   dmWith = dm;
   document.body.classList.toggle('dm', Boolean(dm));
+  $('dmAva').hidden = !dm;
+  $('dmAva').replaceChildren(...(dm ? [personAva({ ...dm, story: false })] : []));
   pushed = dm ? true : !params.get('room') && !location.search;
   history[pushed ? 'pushState' : 'replaceState'](null, '', dm ? location.href : '?room=' + room); // личный чат: адрес не меняем, имя комнаты не светим
   $('joinMsg').hidden = true;
   $('join').hidden = true;
   $('watch').hidden = false;
   tab('room');
+  fitChat();
   status('Подключение…');
   $('status').focus(); // нажатая кнопка исчезла: фокус (и VoiceOver) — на строку статуса
   // сам переподключается при обрыве; mode и title нужны только при создании комнаты
@@ -1746,6 +1794,7 @@ function resetChat() {
   const menu = $('menu');
   menu.hidden = true;
   $('chat').replaceChildren();
+  atEnd = true;
   $('say').after(menu); // меню могло стоять внутри чата
   lastOther = seenSent = 0;
 }
@@ -1792,6 +1841,7 @@ function setFs(on) {
   if (on) stage.append(chatCard); else chatHome.after(chatCard); // чат переезжает на сцену: только её содержимое видно на весь экран
   $('fsBtn').setAttribute('aria-label', on ? 'Выйти из полного экрана' : 'На весь экран');
   paintChat();
+  fitChat();
 }
 // На компьютере и Android — настоящий полный экран; на iPhone Safari его для не-видео нет, поэтому сцена просто закрывает весь экран.
 async function enterFs() {
@@ -2050,6 +2100,7 @@ function leave() {
   tab(dmBack || 'home');
   dmBack = dmWith = null;
   document.body.classList.remove('dm');
+  fitChat();
   if (account) loadSocial(); // счётчики непрочитанных
   resetChat();
   clearInterval(roomsTimer);
@@ -2317,6 +2368,51 @@ const onlyEmoji = (t) => /^[\p{Extended_Pictographic}\p{Emoji_Component}‍️\s
 
 const lines = new Map(); // id сообщения -> строка в чате
 const nearBottom = () => $('chat').scrollHeight - $('chat').scrollTop - $('chat').clientHeight < 80;
+// Открылась клавиатура (чат стал ниже) или догрузилось фото (строка стала выше): последнее сообщение остаётся на виду, если человек не читает старые.
+let atEnd = true;
+let chatTop = 0;
+let chatH = 0;
+$('chat').addEventListener('scroll', () => {
+  const { scrollTop, clientHeight } = $('chat');
+  if (nearBottom()) atEnd = true;
+  else if (scrollTop < chatTop && clientHeight === chatH) atEnd = false; // листает вверх человек, а не браузер из-за смены высоты
+  chatTop = scrollTop;
+});
+const keepEnd = new ResizeObserver(() => {
+  chatH = $('chat').clientHeight;
+  if (atEnd) $('chat').scrollTop = $('chat').scrollHeight;
+});
+keepEnd.observe($('chat'));
+
+// Размер чата по видимой части экрана. Про клавиатуру браузер прямо не сообщает: считаем её открытой, когда при той же ширине экран стал заметно ниже.
+const vv = window.visualViewport;
+let fullW = 0;
+let fullH = 0;
+let keys = false;
+let pageY = 0; // где стояла страница комнаты до клавиатуры
+function fitChat() {
+  const { classList, style } = document.body;
+  if (vv) {
+    const h = vv.height * vv.scale; // при увеличении щипком чат не сжимаем
+    const w = Math.round(vv.width * vv.scale);
+    if (w !== fullW) fullH = 0; // телефон повернули
+    fullW = w;
+    fullH = Math.max(fullH, h);
+    keys = fullH - h > 120 && matchMedia('(pointer: coarse)').matches && (keys || document.activeElement === $('text'));
+    style.setProperty('--vvh', h + 'px');
+    style.setProperty('--vvt', (vv.scale > 1.01 ? 0 : vv.offsetTop) + 'px'); // iPhone сдвигает видимую часть вниз, а не сжимает страницу
+  }
+  classList.toggle('keys', keys);
+  const im = Boolean(room) && !fsOn && (Boolean(dmWith) || keys);
+  if (im === classList.contains('im')) return;
+  if (im) pageY = scrollY;
+  classList.toggle('im', im);
+  if (!im && room) scrollTo(0, pageY);
+}
+vv?.addEventListener('resize', fitChat);
+vv?.addEventListener('scroll', fitChat);
+$('text').addEventListener('focus', fitChat);
+fitChat();
 
 function addChat(m) {
   msgs.set(m.id, m);
@@ -2378,6 +2474,7 @@ function addChat(m) {
   }
   const old = lines.get(m.id);
   lines.set(m.id, line);
+  keepEnd.observe(line);
   if (old) { // изменили сообщение или переподключились и сервер прислал историю заново
     dropAnims(old);
     // Фокус был на кнопке внутри строки — возвращаем на такую же в новой строке.
@@ -2386,7 +2483,7 @@ function addChat(m) {
     if (f) (line.querySelector(f.dataset.emoji ? `[data-emoji="${f.dataset.emoji}"]` : `.${f.classList[0]}`) || line.querySelector('.addReact'))?.focus({ preventScroll: true });
     return;
   }
-  const stick = m.mine || nearBottom(); // кто читает старые сообщения, того не дёргаем вниз
+  const stick = m.mine || atEnd; // кто читает старые сообщения, того не дёргаем вниз
   if (Date.now() - m.at < 15000) line.classList.add('pop'); // всплывает только новое, не история при входе
   $('chat').append(line);
   if (stick) $('chat').scrollTop = $('chat').scrollHeight; // прокручиваем только чат, не страницу с видео

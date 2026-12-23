@@ -95,6 +95,12 @@ test('два телефона смотрят синхронно', async (t) => {
     await p.fill('#aPass', pass);
     await p.click('#authGo');
   };
+  // Последнее сообщение целиком между верхом чата и полем ввода, а поле ввода — на экране.
+  const seesLast = (p) => p.waitForFunction(() => {
+    const box = (e) => e.getBoundingClientRect();
+    const last = box([...document.querySelectorAll('#chat .line')].at(-1));
+    return last.top >= box(document.getElementById('chat')).top && last.bottom <= box(document.getElementById('say')).top && box(document.getElementById('say')).bottom <= innerHeight;
+  });
   const galaxy = await phone('Galaxy S9+');
   const iphone = await phone('iPhone 13');
   // Как настоящий iPhone: сам запустить видео не может, пока человек не нажмёт ▶.
@@ -198,6 +204,22 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.strictEqual(await iphone.evaluate(() => window.pwned), undefined);
     await galaxy.waitForSelector('#chat .msg.mine');
     assert.strictEqual(await galaxy.inputValue('#text'), ''); // поле очистилось после отправки
+  });
+
+  await t.test('клавиатура в комнате: фильм сверху, последнее сообщение над полем ввода; закрыли — страница на прежнем месте', async () => {
+    const full = galaxy.viewportSize();
+    await galaxy.tap('#text');
+    const y = await galaxy.evaluate(() => scrollY);
+    await galaxy.setViewportSize({ width: full.width, height: Math.round(full.height * 0.55) });
+    await galaxy.waitForSelector('body.im.keys');
+    await seesLast(galaxy);
+    const film = await galaxy.locator('#v').boundingBox();
+    assert.ok(film.y >= 0 && film.height > 60, JSON.stringify(film));
+    assert.ok(await galaxy.isHidden('#filmCard'));
+    await galaxy.setViewportSize(full);
+    await galaxy.waitForSelector('body:not(.im)');
+    assert.ok(Math.abs(await galaxy.evaluate(() => scrollY) - y) < 300);
+    assert.ok(await galaxy.isVisible('#filmCard'));
   });
 
   await t.test('двойное нажатие «Отправить»: одно сообщение и никакой записи голосового', async () => {
@@ -692,7 +714,7 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.strictEqual(await b.textContent('#chatsDot'), '1');
     assert.ok(await b.locator('#tabAva.dot').count());
     await b.click('#tabs [data-go=chats]');
-    await b.waitForSelector('#chatList .chRow:has-text("привет, Боря")');
+    await b.waitForSelector('#chatList .chRow.new:has-text("привет, Боря · сейчас")');
     await b.click('#chatList .chRow');
     await b.waitForSelector('#chat .line:has-text("привет, Боря")'); // история на месте
     await a.waitForSelector('#chat .tick.seen'); // у Ани «прочитано»
@@ -701,6 +723,26 @@ test('два телефона смотрят синхронно', async (t) => {
     await b.fill('#text', 'привет, Аня');
     await b.press('#text', 'Enter');
     await a.waitForSelector('#chat .line:has-text("привет, Аня")');
+
+    // Как в мессенджерах: сообщений много, клавиатура открыта (экран стал ниже) — новое сообщение видно над полем ввода.
+    await a.evaluate(() => { for (let i = 0; i < 30; i++) addChat({ id: 9000 + i, from: 'ab12cd34', name: 'Боря', text: 'старое ' + i, at: Date.now() - 1e6 }); });
+    const full = a.viewportSize();
+    await a.tap('#text');
+    await a.setViewportSize({ width: full.width, height: Math.round(full.height * 0.55) });
+    await a.waitForSelector('body.im.keys');
+    await b.fill('#text', 'видно с клавиатурой?');
+    await b.press('#text', 'Enter');
+    await a.waitForSelector('#chat .line:has-text("видно с клавиатурой?")');
+    await seesLast(a);
+    await a.setViewportSize(full);
+    await a.waitForSelector('body.im:not(.keys)');
+    await seesLast(a);
+    await a.evaluate(() => { document.getElementById('chat').scrollTop = 0; }); // листает старые — новое сообщение вниз не дёргает
+    await a.waitForFunction(() => !atEnd);
+    await b.fill('#text', 'последнее');
+    await b.press('#text', 'Enter');
+    await a.waitForSelector('#chat .line:has-text("последнее")', { state: 'attached' });
+    assert.strictEqual(await a.evaluate(() => document.getElementById('chat').scrollTop), 0);
 
     // Пересылка: тап по сообщению → «Переслать» → друг → чат с готовым текстом в поле.
     await a.click('#chat .line:has-text("привет, Аня") .msg');
@@ -714,7 +756,7 @@ test('два телефона смотрят синхронно', async (t) => {
     await a.waitForSelector('#join:not([hidden])');
     assert.strictEqual(await a.evaluate(() => document.body.dataset.tab), 'me'); // вернулись туда, откуда пришли
     await a.click('#tabs [data-go=chats]');
-    await a.waitForSelector('#chatList .chRow:has-text("привет, Аня")'); // у Ани в «Чатах» разговор с Борей
+    await a.waitForSelector('#chatList .chRow:has-text("последнее")'); // у Ани в «Чатах» разговор с Борей
 
     // Боря вышел из чата — точка на вкладке пропала.
     await b.click('#back');
