@@ -121,8 +121,7 @@ test('два телефона смотрят синхронно', async (t) => {
     await p.click('#go');
   }
   await iphone.waitForFunction(() => document.getElementById('status').textContent.includes('2'));
-  await galaxy.fill('#url', `${media}/video.webm`);
-  await galaxy.click('#load');
+  await galaxy.evaluate((u) => shareUrl(u), `${media}/video.webm`);
   await iphone.waitForFunction(() => document.getElementById('v').readyState > 0);
 
   await t.test('установка на телефон: на Android окно установки, на iPhone кнопки нет, без сети открывается сохранённая страница', async () => {
@@ -791,8 +790,7 @@ test('два телефона смотрят синхронно', async (t) => {
     await tab(p, 'rooms'); // «Комната по приглашению» теперь на вкладке «Комнаты», а не на главной
     await p.click('#newPrivate');
     await p.waitForSelector('#watch:not([hidden])');
-    await p.fill('#url', `${media}/video.webm`);
-    await p.click('#load');
+    await p.evaluate((u) => shareUrl(u), `${media}/video.webm`);
     await p.click('#back');
     await p.waitForSelector('#join:not([hidden])');
     assert.ok(await p.isVisible('#tabs'));
@@ -856,14 +854,14 @@ test('два телефона смотрят синхронно', async (t) => {
 
     await galaxy.click('.pick');
     const sd = `${app}/video?id=film-1&file=sd.mp4`;
-    await iphone.waitForFunction((u) => document.getElementById('url').value === u, sd); // по умолчанию 480p
+    await iphone.waitForFunction((u) => sharedUrl === u, sd); // по умолчанию 480p
     await iphone.waitForFunction(() => document.getElementById('v').readyState > 0); // видео через /video реально загрузилось
     assert.strictEqual(await galaxy.inputValue('#quality'), sd);
     assert.deepStrictEqual(await galaxy.locator('#quality option').allTextContents(), ['1080p · 1,9 ГБ', '480p · 598 МБ']);
     assert.ok(await galaxy.isVisible('#qualityBox'));
 
     await galaxy.selectOption('#quality', { index: 0 });
-    await iphone.waitForFunction((u) => document.getElementById('url').value === u, `${app}/video?id=film-1&file=hd.mp4`);
+    await iphone.waitForFunction((u) => sharedUrl === u, `${app}/video?id=film-1&file=hd.mp4`);
 
     assert.ok(await galaxy.isHidden('#audioBox')); // в Chrome нет выбора звуковой дорожки, пустой список не показываем
     assert.strictEqual(await galaxy.locator('#chat .msg').count(), chatBefore); // в чат поиск ничего не пишет
@@ -877,9 +875,8 @@ test('два телефона смотрят синхронно', async (t) => {
     await galaxy.waitForFunction(() => document.getElementById('findStatus').textContent.includes('не ответил'));
   });
 
-  await t.test('ссылка не на видео: показывается подсказка', async () => {
-    await galaxy.fill('#url', `${media}/nope.mp4`);
-    await galaxy.click('#load');
+  await t.test('видео не открывается: показывается подсказка', async () => {
+    await galaxy.evaluate((u) => shareUrl(u), `${media}/nope.mp4`);
     await galaxy.waitForFunction(() => document.getElementById('status').textContent.includes('не открывается'));
   });
 
@@ -1024,8 +1021,7 @@ test('два телефона смотрят синхронно', async (t) => {
       await signUp(p, login, name);
       await p.click('#go');
     }
-    await a.fill('#url', `${media}/video.webm`);
-    await a.click('#load');
+    await a.evaluate((u) => shareUrl(u), `${media}/video.webm`);
     await b.waitForFunction(() => document.getElementById('v').readyState > 0);
     await a.waitForSelector('#fsBtn');
 

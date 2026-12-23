@@ -49,8 +49,6 @@
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 16px; margin: 12px 0; box-shadow: 0 10px 30px #0006; }
   input, button, select { box-sizing: border-box; max-width: 100%; font: inherit; padding: 12px 14px; border-radius: 14px; border: 1px solid transparent; background: var(--field); color: var(--text); }
   input:focus-visible, select:focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
-  input[type=file] { width: 100%; color: var(--muted); }
-  input[type=file]::file-selector-button { margin-right: 10px; padding: 8px 12px; border: 0; border-radius: 10px; background: #33334a; color: var(--text); font: inherit; }
   input::placeholder { color: #9a96b8; }
   button { background: linear-gradient(135deg, var(--fill1), var(--fill2)); color: #fff; font-weight: 600; border: 0; cursor: pointer; transition: transform .1s, filter .2s; }
   button:active { transform: scale(.96); }
@@ -713,12 +711,6 @@
   </form>
   <p id="findStatus" class="note" role="status"></p>
   <div id="found"></div>
-
-  <label for="url">или прямая ссылка на видео (mp4, m4v, mov, webm, m3u8): откроется у всех</label>
-  <div class="row"><input id="url" type="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://…"><button id="load">Открыть</button></div>
-
-  <label for="file">или файл с телефона (у остальных должен быть тот же файл)</label>
-  <input id="file" type="file" accept="video/*,.mp4,.m4v,.mov,.webm">
   </div>
 
   <div id="stage">
@@ -781,9 +773,9 @@
 <footer data-pane="me">
   <details>
     <summary>Правила и конфиденциальность</summary>
-    <p>Смотреть можно только с аккаунтом: на сервере хранятся ник, имя, фото и пароль в виде необратимого хэша — чтобы входить с любого устройства. Оценки и отзывы о фильмах хранятся на сервере и видны всем вместе с вашим именем; при удалении аккаунта удаляются и они. Личные переписки с друзьями, вместе с голосовыми, хранятся на сервере, пока вы не удалите сообщение; при удалении аккаунта любого из двоих переписка удаляется у обоих. Сквозного шифрования нет: владелец сайта технически может прочитать переписку. Сообщения, фото и голосовые в комнатах лежат в памяти сервера, пока комната открыта, и пропадают через 10 минут после того, как все вышли, или при перезапуске сервера. Видео по ссылке загружается с сайта, где оно лежит. Аккаунт, в который не заходили 90 дней, скрывается от друзей и поиска (заход возвращает всё), а через 180 дней удаляется вместе с оценками, отзывами, друзьями, историями и переписками. Рекламы и сторонних счётчиков нет.</p>
+    <p>Смотреть можно только с аккаунтом: на сервере хранятся ник, имя, фото и пароль в виде необратимого хэша — чтобы входить с любого устройства. Оценки и отзывы о фильмах хранятся на сервере и видны всем вместе с вашим именем; при удалении аккаунта удаляются и они. Личные переписки с друзьями, вместе с голосовыми, хранятся на сервере, пока вы не удалите сообщение; при удалении аккаунта любого из двоих переписка удаляется у обоих. Сквозного шифрования нет: владелец сайта технически может прочитать переписку. Сообщения, фото и голосовые в комнатах лежат в памяти сервера, пока комната открыта, и пропадают через 10 минут после того, как все вышли, или при перезапуске сервера. Фильмы загружаются из Internet Archive через наш сервер. Аккаунт, в который не заходили 90 дней, скрывается от друзей и поиска (заход возвращает всё), а через 180 дней удаляется вместе с оценками, отзывами, друзьями, историями и переписками. Рекламы и сторонних счётчиков нет.</p>
     <p id="delBox" hidden><button type="button" class="link" id="delAccount">Удалить мой аккаунт и фото</button></p>
-    <p>Смотрите только то, на что у вас есть права: свои видео, бесплатные фильмы, ссылки, которыми правообладатель разрешил делиться. Не отправляйте в чат незаконное и оскорбительное.</p>
+    <p>Не отправляйте в чат незаконное и оскорбительное.</p>
     <p>Анимированные эмодзи: <a href="https://googlefonts.github.io/noto-emoji-animation/" target="_blank" rel="noopener noreferrer">Noto Emoji</a> © Google, лицензия CC BY 4.0.</p><!-- лицензия требует указать автора: не удалять -->
   </details>
   <p>HiKi — смотрите вместе</p>
@@ -2086,7 +2078,6 @@ function leave() {
   v.removeAttribute('src'); // фильм не должен играть за кадром
   v.load();
   sharedUrl = '';
-  $('url').value = '';
   $('watch').hidden = true;
   $('join').hidden = false;
   $('invited').hidden = true;
@@ -2166,7 +2157,6 @@ function onMessage(m) {
       if (!nowFilm.title) filmApi(id).then((d) => { if (nowFilm?.id === id) { nowFilm.title = d.title; watched(id, d.title); } }, () => {});
     }
     sharedUrl = m.url;
-    $('url').value = m.url;
     v.src = m.url;
   }
   shared = { playing: m.playing, time: m.time, at: Date.now() };
@@ -3367,7 +3357,7 @@ v.addEventListener('loadedmetadata', sync);
 v.addEventListener('error', () => {
   const code = v.error?.code;
   const text = code === 2 ? 'Видео перестало загружаться: проблема с сетью. Нажмите ▶ ещё раз или выберите другое качество.'
-    : 'Видео не открывается: файл недоступен или его формат не поддерживается. Выберите другой фильм или прямую ссылку на .mp4';
+    : 'Видео не открывается: файл недоступен или его формат не поддерживается. Выберите другой фильм.';
   status(text, true);
   toast(text);
 });
@@ -3375,28 +3365,10 @@ setInterval(() => { if (!document.hidden) sync(); }, 5000); // подтягив�
 
 function shareUrl(url, time = 0) {
   sharedUrl = url;
-  $('url').value = url;
   v.src = url;
   shared = { playing: false, time, at: Date.now() };
   post('state', { playing: false, time, url });
 }
-
-$('load').onclick = () => {
-  const url = $('url').value.trim();
-  if (!/^https?:\/\//i.test(url)) return alert('Нужна ссылка, которая начинается с https://');
-  $('qualityBox').hidden = true; // качество относится к фильму из поиска
-  shareUrl(url);
-};
-
-let localFile = '';
-$('file').onchange = () => {
-  const f = $('file').files[0];
-  if (!f) return;
-  if (localFile) URL.revokeObjectURL(localFile);
-  v.src = localFile = URL.createObjectURL(f);
-  sharedUrl = '';
-  status('Файл открыт только у вас. Остальные должны открыть такой же файл у себя — дальше пауза и перемотка общие.');
-};
 
 $('share').onclick = () => {
   const link = location.href;
