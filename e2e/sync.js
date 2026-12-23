@@ -1174,8 +1174,10 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.strictEqual(Math.round((await rect()).width), Math.floor(box.vw * 0.7) - 20);
     await a.dblclick('#chatGrip');
     assert.strictEqual(Math.round((await rect()).width), 320);
-    await a.locator('#chatGrip').dragTo(a.locator('#v'), { targetPosition: { x: 5, y: 100 } }); // зажим снизу: узкая шторка не меньше 220
-    assert.ok((await rect()).width >= 220);
+    await a.locator('#chatGrip').dragTo(a.locator('#v'), { targetPosition: { x: 5, y: 100 } }); // зажим снизу: в самой узкой шторке поле ввода и кнопки помещаются
+    assert.ok((await rect()).width >= 260);
+    const fits = await a.evaluate(() => { const r = (id) => document.getElementById(id).getBoundingClientRect(); return { text: r('text').width, over: r('mic').right - r('chatCard').right }; });
+    assert.ok(fits.text > 50 && fits.over <= 0, JSON.stringify(fits));
     await a.dblclick('#chatGrip');
     const w = () => a.evaluate(() => localStorage.getItem('fsChatW'));
     assert.strictEqual(await w(), '320');
@@ -1202,6 +1204,30 @@ test('два телефона смотрят синхронно', async (t) => {
     await a.click('#fsBtn');
     await a.waitForSelector('#stage.fs.chat');
     assert.ok(await a.evaluate(() => !document.fullscreenElement));
+
+    // Клавиатура телефона боком: над ней видно меньше 200 px. Пока Ляля печатает, она читает, что пишет Миша, и видит фильм целиком.
+    const full = a.viewportSize();
+    await a.tap('#text');
+    await a.setViewportSize({ width: full.width, height: 177 });
+    await a.waitForSelector('body.keys');
+    await a.locator('#text').pressSequentially('пишу отв');
+    for (const text of ['первое сообщение', 'второе сообщение']) {
+      await b.fill('#text', text);
+      await b.click('#send');
+      await a.waitForSelector(`#chat .line:has-text("${text}")`);
+    }
+    await a.waitForTimeout(400); // сообщение всплывает с анимацией
+    const typing = await a.evaluate(() => {
+      const r = (e) => e.getBoundingClientRect();
+      const [chat, text, film, card] = ['chat', 'text', 'v', 'chatCard'].map((id) => r(document.getElementById(id)));
+      const seen = [...document.querySelectorAll('#chat .line')].slice(-2).every((l) => r(l).top >= chat.top - 1 && r(l).bottom <= chat.bottom + 1);
+      return { seen, draft: document.getElementById('text').value, text: text.width, below: text.bottom - innerHeight, film: [film.right - card.left, film.bottom - innerHeight] };
+    });
+    assert.ok(typing.seen && typing.draft === 'пишу отв' && typing.text > 200 && typing.below <= 0 && typing.film.every((x) => x <= 1), JSON.stringify(typing));
+    await a.setViewportSize(full);
+    await a.waitForSelector('body:not(.keys)');
+    assert.strictEqual(Math.round((await rect()).width), 320); // клавиатуру убрали — ширина прежняя
+    await a.fill('#text', '');
     await a.keyboard.press('Escape');
     await a.waitForSelector('#stage:not(.fs)');
 
