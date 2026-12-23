@@ -414,11 +414,34 @@ const reactsFor = (m, c) => [...m.reacts].map(([emoji, who]) => ({ emoji, n: who
 
 const mediaLabel = (m) => (m.media.kind === 'photo' ? '📷 Фото' : '🎤 Голосовое');
 
+// Личная переписка хранится в базе. Пишем в фоне и по очереди: собеседник видит сообщение сразу, а правка не обгонит само сообщение.
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+function persist(r, op) {
+  r.saving = (r.saving || Promise.resolve()).then(async () => {
+    for (const wait of [1000, 5000, 20000, 0]) { // база моргнула — пробуем ещё, но не вечно
+      try { return await op(); } catch (e) {
+        if (!wait) return console.error('переписка не сохранена:', e.message);
+        await sleep(wait);
+      }
+    }
+  });
+}
+const saveMsg = (r, m, buf) => r.dm && persist(r, () => social.saveMsg(r.dm, {
+  n: m.id, author: m.uid, at: new Date(m.at).toISOString(), text: m.text, type: m.media?.type ?? null, dur: m.media?.dur ?? null, reply: m.reply ?? null,
+  reacts: Object.fromEntries([...m.reacts].map(([emoji, who]) => [emoji, [...who]])), edited: Boolean(m.edited), deleted: Boolean(m.deleted), seen: Boolean(m.seen),
+  ...(m.deleted ? { voice: null } : buf && { voice: buf.toString('base64') }), // при правке и реакции поля voice нет: запись остаётся как была
+}));
+const fromRow = (x) => ({
+  id: x.n, uid: x.author, pid: pidOf(x.author), name: x.user?.name || 'Гость', ava: accounts.avatarUrl(x.author, x.user), at: Date.parse(x.at), text: x.text, reply: x.reply,
+  reacts: new Map(Object.entries(x.reacts).map(([emoji, who]) => [emoji, new Set(who)])), edited: x.edited, deleted: x.deleted, seen: x.seen,
+  ...(x.type && { media: { kind: 'voice', type: x.type, dur: x.dur, buf: null } }), // сам звук берём из базы, когда нажмут ▶
+});
+
 // Новое сообщение (текст или файл); reply — номер сообщения, на которое отвечают.
 function addMsg(r, from, fields, reply) {
   const q = reply !== undefined && r.msgs.get(reply);
   if (reply !== undefined && !q) return false;
-  r.lastMsg = (r.lastMsg || 0) + 1;
+  r.lastMsg = Math.max((r.lastMsg || 0) + 1, r.dm ? Date.now() : 0); // в личном чате номер — время: старый и новый сервер при обновлении сайта не выдадут одинаковый
   const msg = { id: r.lastMsg, pid: from.pid, ...(r.dm && { uid: from.uid }), name: from.name, ...(from.ava && { ava: from.ava }), at: Date.now(), reacts: new Map(), ...fields };
   if (q) msg.reply = { id: q.id, name: q.name, text: q.deleted ? '' : q.media ? mediaLabel(q) : q.text.slice(0, 100) }; // цитата на момент ответа
   r.msgs.set(msg.id, msg);
@@ -433,15 +456,12 @@ function addMsg(r, from, fields, reply) {
     if (old !== msg) dropMedia(r, old);
   }
   for (const c of r.clients) send(c, chatEvent(msg, c));
-  if (r.dm) { // адресата нет в чате — копим непрочитанное, показываем красной точкой
-    const to = r.dm.find((id) => id !== from.uid);
-    if (![...r.clients].some((c) => c.uid === to)) r.unread[to] = (r.unread[to] || 0) + 1;
-  }
+  saveMsg(r, msg, msg.media?.buf);
   return true;
 }
 
-// Голосовые и фото живут в памяти сервера, поэтому их объём ограничен.
-// shortcut: файлы пропадают вместе с комнатой и при перезапуске; хранить в S3/R2, если нужна долгая история.
+// Голосовые и фото комнат живут в памяти сервера, поэтому их объём ограничен; файлы пропадают вместе с комнатой и при перезапуске.
+// shortcut: голосовые личных чатов лежат в самой базе (бесплатно 500 МБ на всё); вынести в Supabase Storage, когда займут заметную часть.
 const MAX_FILE = 2 * 1024 * 1024;
 const ROOM_MEDIA = 20 * 1024 * 1024;
 const ALL_MEDIA = 150 * 1024 * 1024; // бесплатный Render даёт 512 МБ памяти на всё
@@ -452,7 +472,7 @@ function dropMedia(r, m) {
   if (!m.media?.buf) return;
   r.mediaBytes -= m.media.buf.length;
   m.media.buf = null;
-  m.media.gone = true;
+  if (!(r.dm && social.stored)) m.media.gone = true; // из личного чата запись достанем из базы
 }
 
 // Действия с сообщениями: что прислал зритель from. Возвращает false, если запрос неверный.
@@ -464,7 +484,9 @@ function chatAction(r, from, action, body) {
     return Boolean(text) && addMsg(r, from, { text }, x.reply);
   }
   if (action === '/seen' && m) {
-    for (const old of r.msgs.values()) if (old.id <= m.id && old.pid !== from.pid) old.seen = true;
+    const fresh = [...r.msgs.values()].filter((old) => old.id <= m.id && old.pid !== from.pid && !old.seen);
+    for (const old of fresh) old.seen = true;
+    if (r.dm && fresh.length) persist(r, () => social.markSeen(r.dm, r.dm.find((id) => id !== from.uid), m.id));
     for (const c of r.clients) if (c.pid !== from.pid) send(c, { type: 'seen', upTo: m.id });
     return true;
   }
@@ -474,6 +496,7 @@ function chatAction(r, from, action, body) {
     const who = m.reacts.get(x.emoji) || new Set();
     x.on ? who.add(from.pid) : who.delete(from.pid);
     who.size ? m.reacts.set(x.emoji, who) : m.reacts.delete(x.emoji);
+    saveMsg(r, m);
     for (const c of r.clients) send(c, { type: 'react', msg: m.id, reacts: reactsFor(m, c) });
     return true;
   }
@@ -483,7 +506,8 @@ function chatAction(r, from, action, body) {
     if (!text || m.media) return false;
     m.text = text;
     m.edited = true;
-    for (const o of r.msgs.values()) if (o.reply?.id === m.id) o.reply.text = text.slice(0, 100);
+    saveMsg(r, m);
+    for (const o of r.msgs.values()) if (o.reply?.id === m.id) { o.reply.text = text.slice(0, 100); saveMsg(r, o); }
     for (const c of r.clients) send(c, { type: 'edit', msg: m.id, text });
     return true;
   }
@@ -491,7 +515,8 @@ function chatAction(r, from, action, body) {
   m.text = '';
   dropMedia(r, m);
   m.reacts.clear();
-  for (const o of r.msgs.values()) if (o.reply?.id === m.id) o.reply.text = ''; // удалённое не остаётся в цитатах
+  saveMsg(r, m);
+  for (const o of r.msgs.values()) if (o.reply?.id === m.id) { o.reply.text = ''; saveMsg(r, o); } // удалённое не остаётся в цитатах
   for (const c of r.clients) send(c, { type: 'delete', msg: m.id });
   return true;
 }
@@ -636,8 +661,18 @@ function handle(req, res) {
     if (name.startsWith('dm-')) { // личный чат: только двое друзей, имя комнаты сверяем с парой
       if (!uid) return res.writeHead(401).end();
       if (!/^[0-9a-f-]{36}$/.test(peer) || social.dmRoom(uid, peer) !== name) return res.writeHead(403).end();
-      if (!req.friendOk) {
-        social.areFriends(uid, peer).then((ok) => { if (res.destroyed) return; if (!ok) return res.writeHead(403).end(); req.friendOk = true; handle(req, res); }, () => res.writeHead(502).end());
+      const live = rooms.get(name)?.dm; // чат уже в памяти; иначе поднимаем переписку из базы
+      if (!req.friendOk || !(live || req.past)) {
+        Promise.all([social.areFriends(uid, peer), live ? null : social.history(uid, peer)]).then(([ok, past]) => {
+          if (res.destroyed) return;
+          if (!ok) return res.writeHead(403).end();
+          req.friendOk = true;
+          req.past = past;
+          handle(req, res);
+        }, (e) => {
+          console.error('личный чат:', e.message);
+          if (!res.destroyed) res.writeHead(502).end();
+        });
         return;
       }
     }
@@ -655,14 +690,14 @@ function handle(req, res) {
       if (!room.clients.size) leaveRoom(name, room); // комнату могли создать только что — пустую не держим вечно
       return res.end();
     }
-    if (name.startsWith('dm-')) { // участники и счётчики — на самой комнате; зашёл — прочитал
+    if (name.startsWith('dm-') && !room.dm) {
       room.dm = [uid, peer];
-      room.unread ||= {};
-      room.unread[uid] = 0;
+      for (const x of req.past) room.msgs.set(x.n, fromRow(x));
+      room.lastMsg = req.past.at(-1)?.n;
     }
     res.id = id;
     res.uid = uid;
-    res.pid = pidOf(id);
+    res.pid = pidOf(room.dm ? uid : id); // в личном чате человек — это аккаунт: свои сообщения остаются своими и после перезагрузки, и с другого телефона
     res.name = user?.name || cleanText(u.searchParams.get('name'), 24) || 'Гость';
     res.ava = accounts.avatarUrl(uid, user);
     room.clients.add(res);
@@ -680,13 +715,18 @@ function handle(req, res) {
 
   if (req.method === 'GET' && u.pathname === '/media') {
     const m = from && r.msgs.get(Number(u.searchParams.get('msg')));
-    if (!m?.media?.buf) return res.writeHead(404).end(); // файлы комнаты видят только те, кто в ней
-    return res.writeHead(200, {
+    if (!m?.media || m.deleted || m.media.gone) return res.writeHead(404).end(); // файлы комнаты видят только те, кто в ней
+    const out = (buf) => res.writeHead(200, {
       'content-type': m.media.type,
-      'content-length': m.media.buf.length,
+      'content-length': buf.length,
       'cache-control': 'private, max-age=86400',
       'x-content-type-options': 'nosniff',
-    }).end(m.media.buf);
+    }).end(buf);
+    if (m.media.buf) return out(m.media.buf);
+    return social.voice(r.dm, m.id).then((v) => (v ? out(Buffer.from(v, 'base64')) : res.writeHead(404).end()), (e) => {
+      console.error('голосовое:', e.message);
+      res.writeHead(502).end();
+    });
   }
 
   if (req.method !== 'POST') return res.writeHead(404).end();
@@ -734,7 +774,7 @@ function handle(req, res) {
   readBody(req, res, (body) => {
     if (u.pathname === '/typing') {
       // от спама «печатает» защищает общий лимит allow(): не больше ~3 действий в секунду
-      for (const c of r.clients) if (c.id !== id) send(c, { type: 'typing', from: from.pid, name: from.name });
+      for (const c of r.clients) if (c.pid !== from.pid) send(c, { type: 'typing', from: from.pid, name: from.name });
       return res.writeHead(204).end();
     }
     if (u.pathname === '/signal') { // видеозвонок: сервер только передаёт служебные сообщения (приглашение, описание соединения WebRTC), картинка и звук идут напрямую
@@ -791,6 +831,8 @@ if (require.main === module) {
   setInterval(accounts.ping, 24 * 3600 * 1000).unref();
   setTimeout(accounts.sweep, 60 * 1000).unref(); // заморозка и удаление неактивных аккаунтов
   setInterval(accounts.sweep, 24 * 3600 * 1000).unref();
+  // Render при обновлении сайта присылает SIGTERM: дописываем переписку, которая ещё не дошла до базы.
+  process.on('SIGTERM', () => Promise.race([Promise.all([...rooms.values()].map((r) => r.saving)), sleep(10000)]).then(() => process.exit(0)));
   accounts.startBot(); // вебхук Telegram-бота для подтверждения номера
 }
 

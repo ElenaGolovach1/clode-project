@@ -1229,7 +1229,15 @@ test('личные чаты друзей: комната только для д�
   const hist = async () => { for (let m = await b(); ; m = await b()) if (m.type === 'chat') return m; };
   const m = await hist();
   assert.deepStrictEqual([m.text, m.mine, m.name], ['привет, Боря', false, 'dm_anna']);
+  assert.strictEqual((await act('boris-tab', boris.cookie, '/seen', { msg: m.id })).status, 204);
   assert.strictEqual((await (await get('/api/friends', boris.cookie)).json()).unread, 0);
+
+  // С другой вкладки (или после перезагрузки) своё сообщение остаётся своим: его видно как моё и можно править.
+  const a2 = reader(await open('anna-tab2', anna.cookie, room, `&with=${boris.id}`));
+  let own; do own = await a2(); while (own.type !== 'chat');
+  assert.deepStrictEqual([own.mine, own.seen], [true, true]);
+  assert.strictEqual((await act('anna-tab2', anna.cookie, '/edit', { msg: m.id, text: 'привет, Боря!' })).status, 204);
+  assert.strictEqual((await act('boris-tab', boris.cookie, '/edit', { msg: m.id, text: 'чужое' })).status, 400);
 
   // Фото в личных чатах нельзя (415), голосовое можно.
   const up = (kind, type, id = 'boris-tab', cookie = boris.cookie) => fetch(`${base}/upload?room=${room}&id=${id}&kind=${kind}&dur=3`, { method: 'POST', headers: { 'content-type': type, cookie, 'cf-connecting-ip': ip }, body: Buffer.from([0xff, 0xd8, 0xff, 1, 2, 3]) });
@@ -1241,4 +1249,122 @@ test('личные чаты друзей: комната только для д�
   assert.strictEqual((await open('anna-late', anna.cookie, room, `&with=${boris.id}`)).status, 403);
   assert.strictEqual((await get(`/api/dm?with=${boris.id}`, anna.cookie)).status, 403);
   void conns;
+});
+
+test('переписка в Supabase: переживает перезапуск сервера, правки, голосовое, «прочитано», удаление', async (t) => {
+  const [a, b] = [crypto.randomUUID(), crypto.randomUUID()].sort();
+  const users = [{ id: a, name: 'Аня', nick: 'anya_s', avatar_v: 0 }, { id: b, name: 'Боря', nick: 'borya_s', avatar_v: 0 }];
+  const rows = []; // таблица messages
+  let broken = 0; // сколько следующих записей база отклонит
+  const fake = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => (body += c));
+    req.on('end', () => {
+      const u = new URL(req.url, 'http://x');
+      const q = (k) => u.searchParams.get(k);
+      const out = (list) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(list));
+      if (u.pathname.endsWith('/users')) return out(users.filter((x) => q('id')?.includes(x.id)));
+      if (u.pathname.endsWith('/friends')) return out([{ a: b, b: a, status: 'ok' }]);
+      if (u.pathname.endsWith('/stories')) return out([]);
+      if (u.pathname.endsWith('/chats')) {
+        const m = rows.at(-1);
+        const un = (by) => rows.filter((x) => x.author === by && !x.seen).length;
+        return out(m ? [{ a: b, b: a, author: m.author, at: m.at, type: m.type, deleted: m.deleted, text: m.text, unread_a: un(a), unread_b: un(b) }] : []);
+      }
+      assert.ok(u.pathname.endsWith('/messages'), u.pathname);
+      if (req.method === 'POST') {
+        if (broken > 0) { broken--; return res.writeHead(500).end('{}'); }
+        const x = JSON.parse(body);
+        assert.deepStrictEqual([x.a, x.b, q('on_conflict')], [a, b, 'a,b,n']);
+        const old = rows.find((y) => y.n === x.n);
+        old ? Object.assign(old, x) : rows.push({ voice: null, ...x });
+        return out([{ n: x.n }]);
+      }
+      const val = (k) => q(k)?.replace(/^\w+\./, '');
+      assert.deepStrictEqual([val('a'), val('b')], [a, b]);
+      if (req.method === 'PATCH') {
+        const hit = rows.filter((x) => x.author === val('author') && x.n <= Number(val('n')) && !x.seen);
+        hit.forEach((x) => Object.assign(x, JSON.parse(body)));
+        return out(hit);
+      }
+      if (q('select') === 'voice') return out(rows.filter((x) => x.n === Number(val('n'))).map(({ voice }) => ({ voice })));
+      out([...rows].reverse().map(({ voice, ...x }) => x));
+    });
+  });
+  await new Promise((ok) => fake.listen(0, ok));
+  t.after(() => { fake.closeAllConnections(); fake.close(); });
+  // Каждый boot — новый процесс сайта: память пустая, база та же.
+  const boot = async () => {
+    Object.assign(process.env, { SUPABASE_URL: `http://localhost:${fake.address().port}`, SUPABASE_KEY: 'sb_secret_test' });
+    const paths = ['./accounts', './social', './reviews', './server'].map((p) => require.resolve(p));
+    const kept = paths.map((p) => require.cache[p]);
+    paths.forEach((p) => delete require.cache[p]);
+    const app = require('./server');
+    paths.forEach((p, i) => { if (kept[i]) require.cache[p] = kept[i]; else delete require.cache[p]; });
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_KEY;
+    await new Promise((ok) => app.listen(0, ok));
+    t.after(() => { app.closeAllConnections(); app.close(); });
+    return `http://localhost:${app.address().port}`;
+  };
+  const secret = crypto.createHmac('sha256', 'sb_secret_test').update('hiki-session').digest();
+  const exp = Date.now() + 864e5;
+  const cookie = (id) => `hiki=${id}.${exp}.${crypto.createHmac('sha256', secret).update(`${id}.${exp}`).digest('base64url')}`;
+  const until = async (ok) => { for (let i = 0; !ok(); i++) { assert.ok(i < 300, 'база не дождалась записи'); await new Promise((r) => setTimeout(r, 10)); } };
+  const enter = async (base, uid, peer, tab) => {
+    const headers = { cookie: cookie(uid) };
+    const { room } = await (await fetch(`${base}/api/dm?with=${peer}`, { headers })).json();
+    const next = reader(await fetch(`${base}/events?room=${room}&id=${tab}&with=${peer}`, { headers }));
+    return {
+      next: async (type) => { for (;;) { const m = await next(); if (m.type === type) return m; } },
+      act: (path, x) => fetch(`${base}${path}?room=${room}&id=${tab}`, { method: 'POST', headers, body: JSON.stringify(x) }),
+      upload: (buf) => fetch(`${base}/upload?room=${room}&id=${tab}&kind=voice&dur=3`, { method: 'POST', headers: { ...headers, 'content-type': 'audio/webm' }, body: buf }),
+      media: (msg) => fetch(`${base}/media?room=${room}&id=${tab}&msg=${msg}`, { headers }),
+      friends: async () => (await (await fetch(`${base}/api/friends`, { headers })).json()),
+    };
+  };
+
+  const one = await boot();
+  const anya = await enter(one, a, b, 'a1');
+  broken = 1; // первая запись не удалась — сервер повторит сам
+  assert.strictEqual((await anya.act('/chat', { text: 'первое' })).status, 204);
+  const m1 = await anya.next('chat');
+  assert.strictEqual((await anya.act('/chat', { text: 'второе', reply: m1.id })).status, 204);
+  const m2 = await anya.next('chat');
+  assert.strictEqual((await anya.act('/edit', { msg: m1.id, text: 'первое, исправлено' })).status, 204);
+  assert.strictEqual((await anya.upload(Buffer.from('звук'))).status, 204);
+  const m3 = await anya.next('chat');
+  assert.ok(m1.id < m2.id && m2.id < m3.id);
+  await until(() => rows.length === 3 && rows[1].reply.text === 'первое, исправлено');
+  assert.deepStrictEqual(rows.map((x) => [x.author, x.text, x.edited, x.type, x.dur]), [[a, 'первое, исправлено', true, null, null], [a, 'второе', false, null, null], [a, '', false, 'audio/webm', 3]]);
+
+  // Сервер перезапустился: у Бори три непрочитанных и вся переписка, голосовое играет из базы.
+  const two = await boot();
+  const borya = await enter(two, b, a, 'b1');
+  const list = [await borya.next('chat'), await borya.next('chat'), await borya.next('chat')];
+  assert.deepStrictEqual(list.map((m) => [m.id, m.text, m.mine, m.name]), [[m1.id, 'первое, исправлено', false, 'Аня'], [m2.id, 'второе', false, 'Аня'], [m3.id, '', false, 'Аня']]);
+  assert.strictEqual(list[1].reply.text, 'первое, исправлено');
+  assert.deepStrictEqual(list[2].media, { kind: 'voice', dur: 3 });
+  const sound = await borya.media(m3.id);
+  assert.strictEqual(sound.headers.get('content-type'), 'audio/webm');
+  assert.strictEqual(await sound.text(), 'звук');
+  assert.strictEqual((await borya.friends()).unread, 3);
+  assert.strictEqual((await borya.act('/seen', { msg: m3.id })).status, 204);
+  assert.strictEqual((await borya.act('/react', { msg: m1.id, emoji: '🔥', on: true })).status, 204);
+  assert.strictEqual((await borya.act('/delete', { msg: m1.id })).status, 400); // чужое не удалить
+  await until(() => rows.every((x) => x.seen) && rows[0].reacts['🔥']);
+  assert.strictEqual(Buffer.from(rows[2].voice, 'base64').toString(), 'звук'); // правки и отметки запись не стирают
+
+  // Ещё перезапуск: список чатов берётся из базы, не заходя в чат; Аня видит «прочитано» и реакцию, удаляет своё — в базе не остаётся ни текста, ни звука.
+  const three = await boot();
+  const seen = await (await fetch(`${three}/api/friends`, { headers: { cookie: cookie(a) } })).json();
+  assert.deepStrictEqual({ ...seen.friends[0].dm, at: 0 }, { unread: 0, last: '🎤 Голосовое', mine: true, at: 0 });
+  const again = await enter(three, a, b, 'a2');
+  const h1 = await again.next('chat');
+  assert.deepStrictEqual([h1.mine, h1.seen, h1.edited, h1.reacts], [true, true, true, [{ emoji: '🔥', n: 1, mine: false }]]);
+  assert.strictEqual((await again.act('/delete', { msg: m1.id })).status, 204);
+  assert.strictEqual((await again.act('/delete', { msg: m3.id })).status, 204);
+  assert.strictEqual((await again.media(m3.id)).status, 404);
+  await until(() => rows[0].deleted && rows[2].deleted);
+  assert.deepStrictEqual([rows[0].text, rows[1].reply.text, rows[2].voice], ['', '', null]);
 });

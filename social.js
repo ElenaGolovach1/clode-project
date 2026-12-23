@@ -1,5 +1,5 @@
 // Друзья (заявка → подтверждение, поиск по нику) и истории (фото + текст на 24 часа, видят только друзья).
-// В Supabase — колонка users.nick и таблицы friends, stories; без базы — в памяти (локальный запуск и тесты).
+// В Supabase — колонка users.nick, таблицы friends, stories, messages (личные чаты) и представление chats (последнее сообщение и непрочитанные); без базы — в памяти (локальный запуск и тесты).
 // Телефон и логин сюда не попадают никогда: про других людей отдаём только имя, ник и фото.
 const crypto = require('node:crypto');
 const accounts = require('./accounts');
@@ -29,6 +29,12 @@ const db = T ? {
   delStory: async (uid, id) => (await T('stories', 'DELETE', `?id=eq.${id}&user_id=eq.${uid}&select=id`)).length > 0,
   purge: (uid) => T('stories', 'DELETE', `?user_id=eq.${uid}&at=lt.${esc(since())}&select=id`),
   purgeOld: () => T('stories', 'DELETE', `?at=lt.${esc(since())}&select=id`),
+  chats: (uid) => T('chats', 'GET', `?or=(a.eq.${uid},b.eq.${uid})`),
+  history: ([a, b]) => T('messages', 'GET', `?a=eq.${a}&b=eq.${b}&select=n,author,at,text,type,dur,reply,reacts,edited,deleted,seen&order=n.desc&limit=200`),
+  // Одна и та же запись для нового сообщения, правки, реакции и удаления: строку перезаписываем целиком, повтор после обрыва ничего не портит.
+  saveMsg: (row) => T('messages', 'POST', '?on_conflict=a,b,n&select=n', row, 'resolution=merge-duplicates,return=representation'),
+  markSeen: ([a, b], author, n) => T('messages', 'PATCH', `?a=eq.${a}&b=eq.${b}&author=eq.${author}&n=lte.${n}&seen=is.false&select=n`, { seen: true }),
+  voice: async ([a, b], n) => (await T('messages', 'GET', `?a=eq.${a}&b=eq.${b}&n=eq.${n}&select=voice`))[0]?.voice,
 } : {
   people: async (ids) => new Map((await Promise.all(ids.map(async (id) => {
     const u = accounts.cached(id) ?? await accounts.load(id).catch(() => null);
@@ -61,6 +67,12 @@ const db = T ? {
   },
   purgeOld: async () => { for (let i = memStories.length - 1; i >= 0; i--) if (memStories[i].at <= since()) memStories.splice(i, 1); },
   purge: async (uid) => { for (let i = memStories.length - 1; i >= 0; i--) if (memStories[i].user_id === uid && memStories[i].at <= since()) memStories.splice(i, 1); },
+  // без базы переписка живёт, пока жива комната
+  chats: async () => [],
+  history: async () => [],
+  saveMsg: async () => {},
+  markSeen: async () => {},
+  voice: async () => null,
 };
 
 // Замороженных (3 месяца без захода) не видно: ни в поиске, ни в друзьях, ни в историях; когда человек вернётся, всё на месте.
@@ -73,10 +85,21 @@ let liveRooms = new Map(); // комнаты сервера: из них бер�
 const link = (rooms) => { liveRooms = rooms; };
 const dmOf = (uid, fid) => {
   const r = liveRooms.get(dmRoom(uid, fid));
-  if (!r) return undefined;
-  const m = [...r.msgs.values()].at(-1);
-  return { unread: r.unread?.[uid] || 0, ...(m && { last: m.deleted ? '' : m.media ? '🎤 Голосовое' : m.text.slice(0, 80), mine: m.uid === uid, at: m.at }) };
+  if (!r?.dm) return undefined;
+  const all = [...r.msgs.values()];
+  const m = all.at(-1);
+  return { unread: all.filter((x) => x.uid !== uid && !x.seen && !x.deleted).length, ...(m && { last: m.deleted ? '' : m.media ? '🎤 Голосовое' : m.text.slice(0, 80), mine: m.uid === uid, at: m.at }) };
 };
+// Личная переписка в базе: пара хранится по возрастанию id, поэтому у обоих друзей она одна.
+const pair = (dm) => [...dm].sort();
+async function history(uid, peer) {
+  const ids = pair([uid, peer]);
+  const [rows, people] = await Promise.all([db.history(ids), db.people(ids)]);
+  return rows.reverse().map((x) => ({ ...x, user: people.get(x.author) }));
+}
+const saveMsg = (dm, row) => { const [a, b] = pair(dm); return db.saveMsg({ a, b, ...row }); };
+const markSeen = (dm, author, n) => db.markSeen(pair(dm), author, n);
+const voice = (dm, n) => db.voice(pair(dm), n);
 
 const other = (e, uid) => (e.a === uid ? e.b : e.a);
 const state = (uid, e) => (!e ? 'none' : e.status === 'ok' ? 'friends' : e.a === uid ? 'sent' : 'received');
@@ -91,10 +114,13 @@ async function overview(uid) {
   const edges = await db.edges(uid);
   const ids = [...new Set([uid, ...edges.map((e) => other(e, uid))])];
   const withStory = ids.filter((id) => id === uid || edges.some((e) => e.status === 'ok' && other(e, uid) === id));
-  const [people, stories] = await Promise.all([db.people(ids), db.stories(withStory)]);
+  const [people, stories, chats] = await Promise.all([db.people(ids), db.stories(withStory), db.chats(uid)]);
+  const saved = new Map(chats.map((c) => [other(c, uid), {
+    unread: c.a === uid ? c.unread_a : c.unread_b, last: c.deleted ? '' : c.type ? '🎤 Голосовое' : c.text, mine: c.author === uid, at: Date.parse(c.at),
+  }]));
   const hasStory = new Set(stories.map((s) => s.user_id));
   const list = (pick) => edges.filter(pick).map((e) => people.get(other(e, uid))).filter(Boolean).map((u) => card(u, { story: hasStory.has(u.id) }));
-  const friends = list((e) => e.status === 'ok').map((f) => ({ ...f, dm: dmOf(uid, f.id) }));
+  const friends = list((e) => e.status === 'ok').map((f) => ({ ...f, dm: dmOf(uid, f.id) || saved.get(f.id) }));
   return {
     unread: friends.reduce((n, f) => n + (f.dm?.unread || 0), 0),
     me: { nick: people.get(uid)?.nick || null, story: hasStory.has(uid) },
@@ -132,8 +158,8 @@ function route(req, res, u) {
   const oops = (e) => {
     console.error('друзья:', e.message);
     if (res.headersSent) return;
-    // колонки nick или таблиц friends/stories ещё нет в базе (или API Supabase не обновил схему) — пишем, чего именно
-    const miss = /friends/.test(e.message) ? 'таблицы friends' : /stories/.test(e.message) ? 'таблицы stories' : /nick/.test(e.message) ? 'колонки nick' : '';
+    // колонки nick или таблиц friends/stories/messages ещё нет в базе (или API Supabase не обновил схему) — пишем, чего именно
+    const miss = /messages|chats/.test(e.message) ? 'таблицы messages или представления chats' : /friends/.test(e.message) ? 'таблицы friends' : /stories/.test(e.message) ? 'таблицы stories' : /nick/.test(e.message) ? 'колонки nick' : '';
     const code = /"code":"([A-Z0-9]+)"/.exec(e.message)?.[1]; // PGRST205 — кэш схемы, 42501 — RLS и несекретный ключ
     if (miss) return fail(res, 503, `Друзья и истории пока не включены: в базе нет ${miss}. Выполните SQL из README.${code ? ` (код ${code})` : ''}`);
     fail(res, 502, 'Сервер не отвечает. Попробуйте через минуту.');
@@ -249,4 +275,4 @@ function route(req, res, u) {
   res.writeHead(404).end();
 }
 
-module.exports = { route, dmRoom, areFriends, link };
+module.exports = { route, dmRoom, areFriends, link, history, saveMsg, markSeen, voice, stored: Boolean(T) };

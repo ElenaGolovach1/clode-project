@@ -54,7 +54,7 @@ npm start
   ```
 - `reviews`: `user_id` (внешний ключ на `users`), `film`, `title`, `stars`, `text` (по умолчанию пустая), `at`; **уникальная пара** `user_id, film`.
 - `replies`: `id` (uuid), `film`, `review_user`, `user_id` (внешний ключ на `users`), `text`, `at`; удаляются вместе с отзывом (каскад по паре `review_user, film`).
-- Друзья и истории (необязательно: без таблиц блок в профиле отвечает «пока не включены»; колонка `nick` нужна всегда): `friends`: `a` и `b` (внешние ключи на `users`, каскад), `status` (`pending` / `ok`), `at`, первичный ключ `a, b`; `stories`: `id` (uuid), `user_id` (внешний ключ на `users`, каскад), `photo` (JPEG в base64), `text`, `at`. История живёт 24 часа, видна друзьям и автору.
+- Друзья и истории (необязательно: без таблиц блок в профиле отвечает «пока не включены»; колонка `nick` нужна всегда): `friends`: `a` и `b` (внешние ключи на `users`, каскад), `status` (`pending` / `ok`), `at`, первичный ключ `a, b`; `stories`: `id` (uuid), `user_id` (внешний ключ на `users`, каскад), `photo` (JPEG в base64), `text`, `at`. История живёт 24 часа, видна друзьям и автору. `messages` — личные чаты, `chats` — представление для списка чатов: без них «Друзья» отвечают «пока не включены».
 
 ```sql
 alter table public.users add column if not exists nick text;
@@ -78,14 +78,50 @@ create table if not exists public.stories (
 );
 create index if not exists stories_user_at on public.stories (user_id, at desc);
 
+-- личные чаты: пара друзей всегда записана по возрастанию id (a < b), n — номер сообщения, voice — голосовое в base64
+create table if not exists public.messages (
+  a uuid not null references public.users(id) on delete cascade,
+  b uuid not null references public.users(id) on delete cascade,
+  n bigint not null,
+  author uuid not null,
+  at timestamptz not null default now(),
+  text text not null default '',
+  type text,
+  dur smallint,
+  voice text,
+  reply jsonb,
+  reacts jsonb not null default '{}',
+  edited boolean not null default false,
+  deleted boolean not null default false,
+  seen boolean not null default false,
+  primary key (a, b, n),
+  check (a < b and author in (a, b))
+);
+create index if not exists messages_b on public.messages (b);
+create index if not exists messages_unseen on public.messages (a, b, author) where not seen;
+
+-- список «Чаты»: последнее сообщение с каждым другом и сколько не прочитал каждый из двоих
+create or replace view public.chats with (security_invoker = true) as
+select f.a, f.b, m.author, m.at, m.type, m.deleted, left(m.text, 80) as text,
+  (select count(*) from public.messages u where u.a = m.a and u.b = m.b and u.author = f.b and not u.seen and not u.deleted) as unread_a,
+  (select count(*) from public.messages u where u.a = m.a and u.b = m.b and u.author = f.a and not u.seen and not u.deleted) as unread_b
+from public.friends f
+cross join lateral (
+  select * from public.messages x where x.a = least(f.a, f.b) and x.b = greatest(f.a, f.b) order by x.n desc limit 1
+) m
+where f.status = 'ok';
+
 -- закрыть таблицы для публичных ключей: политики не нужны, сервер ходит секретным ключом (он RLS обходит)
 alter table public.friends enable row level security;
 alter table public.stories enable row level security;
+alter table public.messages enable row level security;
+revoke all on public.messages, public.chats from anon, authenticated;
 
 -- API Supabase держит схему в кэше: сообщаем ему о новых таблицах
 -- права серверной роли: в новых проектах Supabase таблицы, созданные через SQL, их сами не получают
 grant usage on schema public to service_role;
-grant select, insert, update, delete on public.friends, public.stories to service_role;
+grant select, insert, update, delete on public.friends, public.stories, public.messages to service_role;
+grant select on public.chats to service_role;
 grant select, insert, update, delete on public.users to service_role;
 
 notify pgrst, 'reload schema';
@@ -117,8 +153,8 @@ npm run test:e2e
 
 - Netflix, Кинопоиск и другие сервисы с защитой видео синхронизировать нельзя: нужна прямая ссылка на файл или сам файл.
 - Комната по приглашению закрыта только длинной случайной ссылкой: кому её переслали, тот и войдёт.
-- Голосовые записываются только по https (на Render это так). Фото и голосовые хранятся в памяти сервера: до 2 МБ файл, до 20 МБ на комнату (старые файлы пропадают), до 150 МБ на весь сервер.
-- Личный чат — это закрытая комната на двоих друзей (имя нельзя угадать, сервер проверяет дружбу при входе), поэтому история живёт так же: пока кто-то из двоих онлайн и 10 минут после, при перезапуске сервера пропадает, как и счётчик непрочитанных (он обновляется раз в минуту и при открытии вкладки). Вечная переписка потребует отдельных таблиц в базе.
+- Голосовые записываются только по https (на Render это так). Фото и голосовые комнат хранятся в памяти сервера: до 2 МБ файл, до 20 МБ на комнату (старые файлы пропадают), до 150 МБ на весь сервер.
+- Личный чат — это закрытая комната на двоих друзей (имя нельзя угадать, сервер проверяет дружбу при входе). С Supabase переписка хранится в таблице `messages` и переживает перезапуск сервера; в чате видны последние 200 сообщений, более старые остаются в базе. Без базы она живёт, пока кто-то из двоих онлайн, и 10 минут после. Сквозного шифрования нет. Удалили друга — чат закрывается, но переписка остаётся и вернётся, если снова подружиться; удалили аккаунт — переписка удаляется у обоих. Голосовые лежат в той же базе (бесплатно 500 МБ на всё; минута записи — около 0,3 МБ). Счётчик непрочитанных обновляется раз в минуту и при открытии вкладки.
 - Чат помнит последние 200 сообщений комнаты, пока в ней кто-то есть; когда все вышли, история пропадает.
 - Видеозвонок идёт напрямую между телефонами (WebRTC), до 4 человек. Сервер передаёт только приглашения и описания соединений. Используется общедоступный STUN-сервер и нет своего TURN: в очень строгих мобильных сетях или за некоторыми корпоративными сетями звонок может не соединиться. Без наушников звук фильма попадёт в микрофон, собеседник услышит эхо.
 - iPhone не умеет открывать на весь экран произвольный элемент, поэтому там сцена с чатом занимает весь экран страницы (адресная строка Safari может остаться), а не настоящий полный экран.
