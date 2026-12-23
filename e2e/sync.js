@@ -501,6 +501,58 @@ test('два телефона смотрят синхронно', async (t) => {
     await q.waitForFunction(() => document.getElementById('nick').value === 'nil_k2');
   });
 
+  await t.test('вкладки: подсветка едет к нажатой, экран въезжает с нужной стороны, разделы листаются пальцем', async () => {
+    const p = await phone('Galaxy S9+');
+    await p.goto(app);
+    await signUp(p, 'tabby');
+    await p.waitForSelector('#tabs');
+    const now = () => p.evaluate(() => [document.body.dataset.tab, document.body.dataset.slide]);
+    const pillAt = (name) => p.waitForFunction((n) => {
+      const [a, b] = [document.getElementById('tabPill'), document.querySelector(`#tabs [data-go=${n}]`)].map((e) => e.getBoundingClientRect());
+      return a.width > 0 && Math.abs(a.left - b.left) < 1 && Math.abs(a.width - b.width) < 1;
+    }, name);
+    await pillAt('home');
+    const bars = await p.evaluate(async () => { // панель стоит на месте, пока экран едет
+      const seen = new Set();
+      const look = () => { const r = document.getElementById('tabs').getBoundingClientRect(); seen.add([r.left, r.top, r.width].map(Math.round).join()); };
+      look();
+      document.querySelector('#tabs [data-go=chats]').click();
+      for (const end = performance.now() + 400; performance.now() < end;) { await new Promise(requestAnimationFrame); look(); }
+      return [...seen];
+    });
+    assert.strictEqual(bars.length, 1, `панель сдвигалась: ${bars.join(' | ')}`);
+    assert.deepStrictEqual(await now(), ['chats', 'next']);
+    await pillAt('chats');
+    await p.click('#tabs [data-go=rooms]');
+    assert.deepStrictEqual(await now(), ['rooms', 'prev']);
+
+    const cdp = await p.context().newCDPSession(p);
+    const drag = async (x1, y1, x2, y2) => {
+      const at = (x, y) => [{ x, y }];
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(x1, y1) });
+      for (let i = 1; i <= 6; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(x1 + (x2 - x1) * i / 6, y1 + (y2 - y1) * i / 6) });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    };
+    await drag(250, 400, 90, 410); // палец влево — следующий раздел
+    assert.deepStrictEqual(await now(), ['talk', 'next']);
+    await pillAt('talk');
+    await drag(90, 400, 250, 410);
+    assert.strictEqual((await now())[0], 'rooms');
+    await drag(200, 400, 160, 400); // чуть сдвинул — остаёмся
+    await drag(200, 420, 180, 200); // прокрутка вниз — не листание
+    assert.strictEqual((await now())[0], 'rooms');
+    await drag(90, 400, 250, 410);
+    assert.strictEqual((await now())[0], 'home');
+    await drag(90, 400, 250, 410); // левее главной ничего нет
+    assert.strictEqual((await now())[0], 'home');
+    assert.ok(await p.evaluate(() => [...document.querySelectorAll('[data-pane]')].every((e) => !e.style.translate))); // экран вернулся на место
+    await p.evaluate(() => { const r = document.createElement('div'); r.className = 'rail'; r.id = 'railT'; r.style.height = '200px'; document.getElementById('browse').prepend(r); });
+    const rail = await p.locator('#railT').boundingBox();
+    await drag(250, rail.y + 50, 90, rail.y + 50); // ряд постеров листается сам
+    assert.strictEqual((await now())[0], 'home');
+    await p.context().close();
+  });
+
   await t.test('компьютер: вкладки сверху; новый код, выход и удаление аккаунта только с паролем', async () => {
     const d = await phone('desktop');
     await d.goto(app);

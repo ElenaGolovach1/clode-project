@@ -32,6 +32,8 @@
     color-scheme: dark;
   }
   * { -webkit-tap-highlight-color: transparent; }
+  html { min-height: 100%; overflow-x: hidden; overscroll-behavior-x: none; } /* min-height: иначе на короткой странице фон обрывается полосой */
+  body { overflow-x: clip; } /* раздел въезжает из-за края: без clip Android на миг расширяет страницу и сдвигает панель вкладок */
   body {
     margin: 0 auto; max-width: 560px;
     padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
@@ -280,7 +282,13 @@
   @keyframes drift { to { transform: translate3d(6vmax, -5vmax, 0) rotate(10deg) scale(1.12); } }
   @keyframes shimmer { to { background-position: 300% 0; } }
   @keyframes clap { 0% { transform: rotate(0); } 30% { transform: rotate(-18deg) scale(1.15); } 60% { transform: rotate(10deg); } 100% { transform: none; } }
-  @keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+  @keyframes rise { from { opacity: 0; transform: var(--from, translateY(14px)); } }
+  /* Переключение вкладок: раздел въезжает с той стороны, куда листаем (data-slide ставит tab()) */
+  [data-pane]:not(.card) { animation: rise .32s cubic-bezier(.2, .8, .2, 1) backwards; }
+  body[data-slide=next] { --from: translateX(72px); }
+  body[data-slide=prev] { --from: translateX(-72px); }
+  body[data-slide] #join .card { animation-delay: 0s; animation-duration: .32s; }
+  body[data-slide] :is(.banner, #shelves .shelf) { animation: none; } /* едет весь раздел сразу */
   @keyframes pop { from { opacity: 0; transform: translateY(8px) scale(.94); } }
   /* Каталог на главной: баннер и ряды постеров */
   #browse { grid-column: 1 / -1; min-width: 0; }
@@ -354,20 +362,25 @@
   body[data-tab=me] [data-pane]:not([data-pane=me]),
   body[data-tab=talk] [data-pane]:not([data-pane=talk]) { display: none; }
   body:not([data-tab=room]) #tabs { display: flex; }
-  @media (max-width: 899px) { body:not([data-tab=room]) { padding-bottom: calc(88px + env(safe-area-inset-bottom)); } }
+  @media (max-width: 899px) { body:not([data-tab=room]) { padding-bottom: calc(100px + env(safe-area-inset-bottom)); } }
   body.guest #tabs, body.guest #homeFind { display: none !important; }
   body.guest:not([data-tab=room]) { padding-bottom: 16px !important; }
-  #tabs { display: none; position: fixed; z-index: 5; left: 0; right: 0; bottom: 0; padding: 6px max(8px, env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); background: #120f27f2; border-top: 1px solid var(--line); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
-  #tabs button { position: relative; flex: 1; display: grid; justify-items: center; gap: 4px; padding: 6px 0 4px; background: none; color: #8a86b8; font-size: 12px; font-weight: 500; }
+  /* Плавающая капсула, как в Телеграме и Инстаграме; #tabPill — подсветка, которая скользит к выбранной вкладке */
+  #tabs { --pill: #3b2a78; display: none; position: fixed; z-index: 5; left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); max-width: 480px; margin-inline: auto; padding: 5px; border: 1px solid var(--line); border-radius: 34px; background: #17132ff0; box-shadow: 0 10px 30px #000a; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+  #tabPill { position: absolute; top: 5px; bottom: 5px; left: 0; width: 0; border-radius: 28px; background: var(--pill); pointer-events: none; transition: transform .38s cubic-bezier(.3, 1.25, .5, 1), width .3s; }
+  #tabs button { position: relative; flex: 1; display: grid; justify-items: center; gap: 3px; padding: 6px 4px 5px; border-radius: 28px; background: none; color: #a29dc4; font-size: 11px; font-weight: 500; transition: transform .1s, color .2s; }
+  #tabs [aria-current] > :first-child { animation: tabPop .42s cubic-bezier(.2, .9, .3, 1.2); }
+  @keyframes tabPop { 0% { transform: scale(.72); } 55% { transform: scale(1.18) translateY(-2px); } 100% { transform: none; } }
   #tabs [aria-current] { color: #fff; }
   #tabs svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  #tabs .f { fill: transparent; transition: fill .25s; }
   #tabs [aria-current] .f { fill: currentColor; } /* выбранная — залитая, как в приложениях */
-  #tabs [aria-current] .c { fill: #120f27; stroke: #120f27; }
+  #tabs [aria-current] .c { fill: var(--pill); stroke: var(--pill); }
   #tabs .dot { fill: currentColor; }
   #tabAva { width: 28px; height: 28px; font-size: 12px; box-shadow: none; }
-  #tabAva svg { color: #8a86b8; } /* человечок, пока не вошли: цвет как у остальных вкладок */
+  #tabAva svg { color: #a29dc4; } /* человечок, пока не вошли: цвет как у остальных вкладок */
   #tabs [aria-current] #tabAva svg { color: #fff; }
-  #tabs [aria-current] #tabAva { box-shadow: 0 0 0 2px #120f27, 0 0 0 3.5px #fff; } /* кольцо вокруг аватарки, как в Инстаграме */
+  #tabs [aria-current] #tabAva { box-shadow: 0 0 0 2px var(--pill), 0 0 0 3.5px #fff; } /* кольцо вокруг аватарки, как в Инстаграме */
   @media (min-width: 900px) { /* компьютер: шире, вкладки сверху */
     body { max-width: 1120px; padding-inline: 32px; }
     .banner { min-height: 400px; }
@@ -393,9 +406,10 @@
     .side { width: 100%; max-width: 640px; margin-inline: auto; }
     .side > .card:first-child { margin-top: 0; }
     /* вкладки сверху, как снизу на телефоне: значок и подпись в ряд */
-    #tabs { position: sticky; top: 0; left: auto; right: auto; bottom: auto; justify-content: center; gap: 8px; margin: -8px -32px 20px; padding: 8px 32px; border-top: 0; border-bottom: 1px solid var(--line); }
+    #tabs { position: sticky; top: 0; left: auto; right: auto; bottom: auto; justify-content: center; gap: 8px; max-width: none; margin: -8px -32px 20px; padding: 8px 32px; border-width: 0 0 1px; border-radius: 0; box-shadow: none; }
+    #tabPill { top: 8px; bottom: 8px; border-radius: 12px; }
     #tabs button { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 18px; border-radius: 12px; font-size: 15px; }
-    #tabs button:hover { background: var(--field); color: #fff; }
+    #tabs button:not([aria-current]):hover { background: var(--field); color: #fff; }
     #tabs svg { width: 24px; height: 24px; }
     #tabAva { width: 24px; height: 24px; }
     #watch { display: grid; grid-template-columns: minmax(0, 1fr) 400px; grid-template-rows: repeat(5, auto) 1fr; gap: 0 24px; align-items: start; }
@@ -473,7 +487,7 @@
   .frRow.one button:not(.frAva):not(.frName) { padding: 8px 10px; font-size: 14px; }
   .frRow button.frName { background: none; padding: 0; min-height: 44px; border-radius: 0; text-align: left; color: inherit; }
   .cnt { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-left: 6px; padding: 0 5px; border-radius: 9px; background: #ef4444; color: #fff; font-size: 11px; font-weight: 700; font-style: normal; box-sizing: border-box; }
-  @media (max-width: 359px) { #tabs { padding-inline: 2px; } #tabs button { font-size: 10.5px; } }
+  @media (max-width: 359px) { #tabs { left: 6px; right: 6px; } #tabs button { font-size: 10px; } }
   #chatsDot { position: absolute; top: 0; left: calc(50% + 6px); margin: 0; }
   #frHead { display: flex; align-items: center; gap: 8px; margin-right: 56px; }
   #frHead h2 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -551,7 +565,8 @@
   #svNext { right: 0; }
   @media (prefers-reduced-motion: reduce) {
     #filmSheet[open], #filmSheet[open]::backdrop, .banner, #shelves .shelf { animation: none !important; }
-    .tile .cover { transition: none; }
+    .tile .cover, #tabPill, #tabs .f { transition: none; }
+    [data-pane], #tabs [aria-current] > :first-child { animation: none !important; }
     .skel .cover, .skel b { animation: none; }
     .svBar i.cur { animation: none; width: 100%; }
     .sheet[open], .sheet[open]::backdrop { animation: none; }
@@ -564,6 +579,7 @@
 <body data-tab="home">
 <h1><img src="/icon.svg" alt="" width="34" height="34"> <span>HiKi</span></h1>
 <nav id="tabs" aria-label="Разделы">
+  <i id="tabPill" aria-hidden="true"></i>
   <button type="button" data-go="home" aria-current="page">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path class="f" d="M4 10.4 12 4l8 6.4V19a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path class="c" d="M10.4 12.6v4.3l3.7-2.15z"/></svg>
     <span>Главная</span>
@@ -1678,20 +1694,72 @@ $('newPublic').onclick = withAccount(() => join(randomCode(10), 'public', $('tit
 
 // Вкладки снизу (телефон): какой раздел стартового экрана показать. В комнате — 'room', меню скрыто.
 function tab(name) {
-  document.body.dataset.tab = name;
+  const { dataset } = document.body;
+  const order = [...$('tabs').children].map((b) => b.dataset.go);
+  const [from, to] = [order.indexOf(dataset.tab), order.indexOf(name)]; // -1 — комната: в неё и из неё вбок не едем
+  if (from !== to) dataset.slide = from < 0 || to < 0 ? '' : to > from ? 'next' : 'prev';
+  dataset.tab = name;
   for (const b of $('tabs').children) {
     if (b.dataset.go === name) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
   }
+  movePill();
+}
+function movePill() {
+  const b = $('tabs').querySelector('[aria-current]');
+  if (!b?.offsetWidth) return; // вкладки скрыты: сработает, когда появятся
+  $('tabPill').style.width = b.offsetWidth + 'px';
+  $('tabPill').style.transform = `translateX(${b.offsetLeft}px)`;
+}
+function goTab(name) {
+  tab(name);
+  if (name === 'talk') renderTalk();
+  if (name === 'me' || name === 'chats') loadSocial();
+  scrollTo(0, 0);
 }
 $('tabs').onclick = (e) => {
   const b = e.target.closest('[data-go]');
-  if (!b) return;
-  tab(b.dataset.go);
-  if (b.dataset.go === 'talk') renderTalk();
-  if (b.dataset.go === 'me' || b.dataset.go === 'chats') loadSocial();
-  scrollTo(0, 0);
+  if (b) goTab(b.dataset.go);
 };
+// Вкладки появились, экран повернули, «Комнаты» скрылись — ширина кнопок другая.
+const pillWatch = new ResizeObserver(movePill);
+for (const b of $('tabs').querySelectorAll('[data-go]')) pillWatch.observe(b);
+
+// Разделы листаются пальцем вбок, как в Инстаграме. Края экрана оставляем жесту «назад» телефона, ряды постеров листаются сами.
+let swipe = null;
+const paneShift = (dx) => document.querySelectorAll(`[data-pane=${document.body.dataset.tab}]`).forEach((p) => { p.style.translate = dx ? dx + 'px' : ''; });
+document.addEventListener('touchstart', (e) => {
+  if (swipe) paneShift(0); // второй палец: это уже не листание
+  const { clientX: x, clientY: y } = e.touches[0];
+  const free = e.touches.length === 1 && x > 24 && x < innerWidth - 24 && $('tabs').offsetWidth && !e.target.closest('dialog, #tabs, .rail, input, textarea');
+  swipe = free ? { x, y, dx: 0 } : null;
+}, { passive: true });
+document.addEventListener('touchmove', (e) => {
+  if (!swipe) return;
+  const dx = e.touches[0].clientX - swipe.x;
+  const dy = e.touches[0].clientY - swipe.y;
+  if (!swipe.dx) {
+    if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) return (swipe = null); // обычная прокрутка вниз
+    if (Math.abs(dx) < 12) return;
+    const shown = [...$('tabs').querySelectorAll('[data-go]:not([hidden])')].map((b) => b.dataset.go);
+    const at = shown.indexOf(document.body.dataset.tab);
+    swipe.prev = shown[at - 1];
+    swipe.next = shown[at + 1];
+  }
+  swipe.dx = dx;
+  paneShift((dx < 0 ? swipe.next : swipe.prev) ? dx : dx / 5); // дальше разделов нет: экран «упирается»
+}, { passive: true });
+const swipeEnd = (e) => {
+  if (!swipe?.dx) return (swipe = null);
+  const { dx, prev, next } = swipe;
+  swipe = null;
+  const to = dx < 0 ? next : prev;
+  paneShift(0);
+  if (to && Math.abs(dx) > 60 && e.type === 'touchend') return goTab(to);
+  if (!still()) document.querySelectorAll(`[data-pane=${document.body.dataset.tab}]`).forEach((p) => p.animate({ translate: [`${to ? dx : dx / 5}px`, '0px'] }, { duration: 200, easing: 'ease-out' }));
+};
+document.addEventListener('touchend', swipeEnd);
+document.addEventListener('touchcancel', swipeEnd);
 
 let roomsTimer;
 if (params.get('room')) {
