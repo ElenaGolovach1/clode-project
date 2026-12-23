@@ -156,14 +156,24 @@
   #codeLink { justify-self: start; margin-top: 4px; font-size: 14px; }
   #authClose { position: absolute; top: 12px; right: 12px; min-width: 44px; min-height: 44px; padding: 0; background: var(--field); }
   #authMsg, #gMsg { color: #fca5a5; margin: 10px 0 0; }
-  /* Вход и регистрация: резинка-рогатка под полем пароля. Плохой пароль она выбрасывает, хороший сворачивается в кольцо. */
-  #sling { height: 64px; margin: 6px 0 0; color: var(--muted); transition: color .25s; }
+  /* Поле пароля: контур рисует #sling, его нижняя линия — резинка рогатки. Чем длиннее пароль, тем сильнее она прогнута; точки лежат вдоль неё.
+     Плохой пароль резинка выбрасывает, у хорошего точки сменяются кольцом. */
+  #auth input { outline-offset: -1px; }
+  #passBox { position: relative; margin: 6px 0 22px; } /* снизу — место, куда прогибается линия */
+  #auth #aPass { position: relative; display: block; margin: 0; outline: none; background: none; }
+  #passBox.dots #aPass { -webkit-text-fill-color: transparent; caret-color: var(--text); } /* точки рисуем сами: родные стоят по прямой */
+  #aPass:-webkit-autofill { transition: background-color 1s 99999s; } /* сохранённый пароль: Chrome закрасил бы поле поверх контура */
+  #sling { position: absolute; inset: 0; color: transparent; pointer-events: none; transition: color .25s; }
   #sling.weak { color: #f87171; } #sling.ok { color: #34d399; }
   #sling svg { display: block; width: 100%; height: 100%; overflow: visible; }
-  #sling .post, #slBall circle { fill: currentColor; }
-  #slBall circle { stroke: var(--card); stroke-width: 2; paint-order: stroke; } /* обводка: иначе мелкие точки длинного пароля сливаются с резинкой */
+  #slBox { fill: var(--field); stroke: transparent; stroke-width: 2; }
+  #passBox:focus-within #slBox { stroke: var(--accent2); }
+  #sling.curl #slBox { stroke: currentColor; } /* пароль проверяется: зелёный весь контур */
+  #slBand, #slRing { fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; }
+  #slBall { fill: var(--text); }
+  #slBall text { text-anchor: middle; dominant-baseline: central; }
   #slRing, #slBall { transform-box: fill-box; transform-origin: center; }
-  #sling .post { transition: opacity .2s; } #sling.curl .post { opacity: 0; }
+  #sling.curl + #aPass { caret-color: transparent; }
   #share { width: 100%; }
   #chat { max-height: max(36dvh, 240px); overflow-y: auto; margin: 8px -4px 0; padding: 0 4px; }
   .line { display: flex; gap: 8px; align-items: flex-end; margin: 6px 0; }
@@ -827,14 +837,11 @@
       <input id="aNick" maxlength="20" placeholder="например: anna_1" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false">
     </div>
     <label for="aPass" id="aPassLabel">Пароль</label>
-    <input id="aPass" type="password" maxlength="128" autocomplete="current-password" required>
-    <div id="sling" aria-hidden="true" hidden>
-      <svg viewBox="0 0 240 64" preserveAspectRatio="xMidYMid meet">
-        <path id="slBand" d="M24 20 Q120 20 216 20" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
-        <circle class="post" cx="24" cy="20" r="7"/><circle class="post" cx="216" cy="20" r="7"/>
-        <g id="slBall"></g>
-        <circle id="slRing" cx="120" cy="32" r="22" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100" opacity="0"/>
-      </svg>
+    <div id="passBox">
+      <div id="sling" aria-hidden="true">
+        <svg><path id="slBox"/><path id="slBand"/><g id="slBall"></g><circle id="slRing" r="14" pathLength="100" stroke-dasharray="0 100" opacity="0"/></svg>
+      </div>
+      <input id="aPass" type="password" maxlength="128" autocomplete="current-password" required>
     </div>
     <p id="authMsg" role="alert" hidden></p>
     <button id="authGo">Войти</button>
@@ -1070,9 +1077,8 @@ function openAuth(mode) {
   $('authSwitch').textContent = m.other || '';
   $('authMsg').hidden = true;
   $('aPass').removeAttribute('aria-invalid');
-  $('sling').hidden = !slingOn();
-  paintSling();
   if (!$('auth').open) $('auth').showModal();
+  paintSling(); // после открытия: у закрытого окна нет размеров
   (noLogin ? $('aPass') : $('aLogin')).focus();
 }
 document.querySelectorAll('[data-auth]').forEach((b) => { b.onclick = () => openAuth(b.dataset.auth); });
@@ -1188,41 +1194,81 @@ const tween = (from, to, ms, fn) => new Promise((done) => {
   };
   requestAnimationFrame(step);
 });
-function setPull(p) { // резинка провисает вниз на p (0 — прямая, 1 — оттянута), снаряд сидит посередине
-  $('slBand').setAttribute('d', `M24 20 Q120 ${20 + p * 34} 216 20`);
-  $('slBall').style.transform = `translateY(${p * 17}px)`;
-  for (const c of $('slBall').children) { // точки лежат вдоль дуги, а не по прямой
-    const t = (c.cx.baseVal.value - 24) / 192;
-    c.setAttribute('cy', 20 + p * 17 * (4 * t * (1 - t) - 1));
-  }
+let pull = 0; // насколько прогнута нижняя линия поля: 0 — прямая, 1 — оттянута
+let gap = 12; // место под один знак
+let bullet = 0; // ширина родной точки: у браузеров разная, поэтому меряем
+let lastTimer;
+function bulletWidth() {
+  const probe = $('aPass').cloneNode();
+  probe.removeAttribute('id');
+  probe.disabled = true;
+  probe.value = 'x'.repeat(100);
+  probe.style.cssText = 'position:absolute;visibility:hidden;width:20px;padding:0;border:0;letter-spacing:0';
+  $('aPass').after(probe);
+  const w = probe.scrollWidth / 100;
+  probe.remove();
+  return w;
 }
-function setDots(n) { // точек столько же, сколько знаков в поле; в длинном пароле они мельче и ближе
-  const gap = Math.min(14, 160 / Math.max(n - 1, 1));
+function setPull(p) {
+  pull = p;
+  const a = $('aPass');
+  const { offsetWidth: w, offsetHeight: h } = $('passBox');
+  if (!w) return; // окно закрыто
+  const c = 14 - 10 * Math.min(Math.abs(p), 1); // под натяжением нижние углы острее
+  const band = `M${c} ${h} Q${w / 2} ${h + p * 32} ${w - c} ${h}`; // в середине прогиб 16 px
+  $('slBand').setAttribute('d', band);
+  $('slBox').setAttribute('d', `${band} Q${w} ${h} ${w} ${h - c} V14 Q${w} 0 ${w - 14} 0 H14 Q0 0 0 14 V${h - c} Q0 ${h} ${c} ${h}Z`);
+  $('slRing').setAttribute('cx', w / 2);
+  $('slRing').setAttribute('cy', h / 2);
+  const x = (i) => 15 + i * gap - a.scrollLeft; // 15 — отступ и рамка поля
+  const dip = (at) => { const t = Math.min(Math.max((at - c) / (w - 2 * c), 0), 1); return p * 64 * t * (1 - t); };
+  [...$('slBall').children].forEach((d, i) => {
+    const at = x(i + 0.5);
+    d.setAttribute('transform', `translate(${at} ${h / 2 + dip(at)})`);
+    d.style.opacity = at < 8 || at > w - 8 ? 0 : ''; // очень длинный пароль прокручен внутри поля
+  });
+  a.style.transform = `translateY(${dip(x(a.selectionEnd))}px)`; // самого поля не видно, сдвигается только курсор
+}
+function setDots(n, last = '') { // точек столько же, сколько знаков; last — последний знак, пока его видно
+  clearTimeout(lastTimer);
+  const a = $('aPass');
+  bullet ||= bulletWidth();
+  gap = Math.max(5, Math.min(12, (a.clientWidth - 30) / n)); // длинный пароль: точки мельче и ближе
+  a.style.letterSpacing = `${gap - bullet}px`; // невидимые родные точки стоят ровно под нашими: курсор и нажатие попадают куда надо
+  $('passBox').classList.toggle('dots', n > 0);
   $('slBall').replaceChildren(...Array.from({ length: n }, (_, i) => {
-    const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-    c.setAttribute('cx', 120 + (i - (n - 1) / 2) * gap);
-    c.setAttribute('r', Math.min(5, gap * 0.36));
-    return c;
+    const seen = last && i === n - 1;
+    const d = document.createElementNS('http://www.w3.org/2000/svg', seen ? 'text' : 'circle');
+    if (seen) d.textContent = last;
+    else d.setAttribute('r', Math.min(4, gap * 0.34));
+    return d;
   }));
 }
-function paintSling() { // живая подсказка при наборе: чем длиннее пароль, тем сильнее оттянута резинка
+function paintSling(last) { // живая подсказка при наборе: чем длиннее пароль, тем сильнее прогнута линия
   const v = $('aPass').value;
   const ring = $('slRing');
   ring.getAnimations().forEach((a) => a.cancel());
   ring.setAttribute('opacity', '0');
-  $('slBand').style.opacity = $('slBall').style.opacity = '';
+  $('slBall').style.opacity = '';
   $('slBall').getAnimations().forEach((a) => a.cancel());
   $('sling').className = authMode === 'register' && v.length >= 8 ? (weakReason(v) ? 'weak' : 'ok') : '';
-  setDots(v.length);
-  setPull(Math.min(v.length / 8, 1));
+  setDots(v.length, last);
+  setPull(slingOn() ? Math.min(v.length / 8, 1) : 0);
 }
 $('aPass').addEventListener('input', () => {
-  if (!slingOn()) return;
-  paintSling();
-  SND.pull(Math.min($('aPass').value.length, 8));
+  const { value, selectionStart } = $('aPass');
+  const n = value.length;
+  // Телефон сам на миг показывает последний набранный знак — сохраняем это и у наших точек.
+  const typed = matchMedia('(pointer: coarse)').matches && n === $('slBall').childElementCount + 1 && selectionStart === n;
+  paintSling(typed ? value.at(-1) : '');
+  if (typed) lastTimer = setTimeout(paintSling, 1000);
+  if (slingOn()) SND.pull(Math.min(n, 8));
   $('authMsg').hidden = true; // пароль меняют: прежняя ошибка уже не про него
   $('aPass').removeAttribute('aria-invalid');
 });
+$('aPass').addEventListener('scroll', () => setPull(pull));
+document.addEventListener('selectionchange', () => { if (document.activeElement === $('aPass')) setPull(pull); }); // курсор передвинули
+new ResizeObserver(() => { if (!$('sling').classList.contains('curl')) paintSling(); }).observe($('passBox'));
 async function fling(len) { // пароль (len знаков) улетает
   const ball = $('slBall');
   setDots(len); // поле уже пустое
@@ -1230,17 +1276,18 @@ async function fling(len) { // пароль (len знаков) улетает
   SND.fling();
   await tween(Math.min(len / 8, 1), 1, 150, setPull);
   if (still()) return paintSling();
-  const fly = ball.animate([{ transform: 'translate(0,17px)', opacity: 1 }, { transform: 'translate(50px,-200px) rotate(200deg)', opacity: 1, offset: 0.7 }, { transform: 'translate(75px,-300px) rotate(300deg)', opacity: 0 }], { duration: 650, easing: 'cubic-bezier(.2,.7,.4,1)', fill: 'forwards' });
+  const fly = ball.animate([{ transform: 'none', opacity: 1 }, { transform: 'translate(50px,-200px) rotate(200deg)', opacity: 1, offset: 0.7 }, { transform: 'translate(75px,-300px) rotate(300deg)', opacity: 0 }], { duration: 650, easing: 'cubic-bezier(.2,.7,.4,1)', fill: 'forwards' });
   await tween(1, -0.4, 120, setPull);
   await tween(-0.4, 0, 200, setPull);
   await fly.finished.catch(() => {});
 }
-const curl = () => { // линия сворачивается в кольцо
+const curl = () => { // линия распрямляется, точки сменяются кольцом
+  clearTimeout(lastTimer);
   SND.curl();
   $('sling').className = 'ok curl';
   if (still()) return Promise.resolve();
   $('slBall').style.opacity = 0;
-  $('slBand').style.opacity = 0;
+  tween(pull, 0, 200, (p) => { if ($('sling').classList.contains('curl')) setPull(p); }); // ответ мог прийти раньше
   $('slRing').setAttribute('opacity', '1');
   return $('slRing').animate([{ strokeDasharray: '0 100', transform: 'scale(.5)' }, { strokeDasharray: '100 0', transform: 'scale(1)' }], { duration: 600, easing: 'ease-in-out', fill: 'forwards' }).finished.catch(() => {});
 };

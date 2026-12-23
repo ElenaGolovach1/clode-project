@@ -377,10 +377,29 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.ok(await host.isHidden('#codeView'));
     await host.fill('#aPass', 'long-password');
     assert.strictEqual(await host.getAttribute('#sling', 'class'), 'ok'); // сильный пароль: резинка зелёная
-    for (const pass of ['абв123', '', 'x'.repeat(128), 'long-password']) { // точек на резинке столько же, сколько знаков в поле
+    for (const pass of ['абв123', '', 'x'.repeat(128), 'long-password']) { // точек в поле столько же, сколько знаков
       await host.fill('#aPass', pass);
       assert.strictEqual(await host.locator('#slBall circle').count(), pass.length);
     }
+    // Прогибается нижняя линия самого поля: точки в середине ниже крайней левой и стоят там же, где родные знаки (иначе курсор был бы мимо).
+    const bend = await host.evaluate(() => {
+      const box = (e) => e.getBoundingClientRect();
+      const [field, line] = ['aPass', 'slBand'].map((id) => box(document.getElementById(id)));
+      const dots = [...document.querySelectorAll('#slBall circle')].map(box);
+      const probe = document.getElementById('aPass').cloneNode();
+      probe.value = 'x'.repeat(100);
+      probe.style.cssText += 'width:20px;padding:0;border:0';
+      document.getElementById('aPass').after(probe);
+      const step = probe.scrollWidth / 100;
+      probe.remove();
+      return { left: line.left - field.left, right: field.right - line.right, sag: line.height, first: dots[0].top, last: dots.at(-1).top, drift: dots[1].left - dots[0].left - step };
+    });
+    assert.ok(Math.abs(bend.left) < 8 && Math.abs(bend.right) < 8 && bend.sag > 12, `линия не на поле: ${JSON.stringify(bend)}`);
+    assert.ok(bend.last > bend.first + 5 && Math.abs(bend.drift) < 0.1, `точки не вдоль линии: ${JSON.stringify(bend)}`);
+    await host.fill('#aPass', '');
+    await host.locator('#aPass').pressSequentially('ab'); // телефон: последний знак видно около секунды, потом точка
+    assert.strictEqual(await host.textContent('#slBall'), 'b');
+    await host.waitForFunction(() => document.querySelectorAll('#slBall circle').length === 2);
     await host.fill('#aPass', 'long-password');
     await host.click('#authGo');
     await host.waitForSelector('#codeView:not([hidden])'); // код восстановления показывается один раз
