@@ -503,8 +503,38 @@ test('два телефона смотрят синхронно', async (t) => {
     await d.click('#logout'); // вышел: снова гость, ни вкладок, ни поиска
     await d.waitForFunction(() => document.body.classList.contains('guest'));
     assert.ok(await d.isHidden('#tabs'));
+
+    // Рогатка на входе: неподошедший пароль улетает, при обрыве связи остаётся; звук выключается кнопкой и помнит выбор.
+    const countSounds = () => d.evaluate(() => {
+      window.beeps = 0;
+      const real = AudioContext.prototype.createOscillator;
+      AudioContext.prototype.createOscillator = function () { window.beeps++; return real.call(this); };
+    });
+    const passIs = (v) => d.waitForFunction((x) => document.getElementById('aPass').value === x, v);
+    await countSounds();
+    const sent = d.waitForRequest('**/api/login');
+    await logIn(d, 'zoya', '12345678'); // слабый, но на входе силу не судим: запрос уходит
+    await sent;
+    await d.waitForFunction(() => /Неверный ник или пароль/.test(document.getElementById('authMsg').textContent));
+    await passIs('');
+    await d.waitForFunction(() => document.getElementById('slBall').getAnimations().length > 0); // летит
+    assert.ok(await d.evaluate(() => window.beeps) >= 4); // набор, кольцо, щелчок и свист
+    await d.route('**/api/login', (r) => r.abort());
+    await d.fill('#aPass', 'long-password');
+    assert.strictEqual(await d.getAttribute('#sling', 'class'), ''); // на входе без красного и зелёного
+    await d.click('#authGo');
+    await d.waitForFunction(() => /Нет связи/.test(document.getElementById('authMsg').textContent));
+    assert.strictEqual(await d.inputValue('#aPass'), 'long-password');
+    await d.unroute('**/api/login');
+    await d.click('#sndBtn');
+    assert.strictEqual(await d.getAttribute('#sndBtn', 'aria-pressed'), 'false');
+    await d.reload();
+    await d.waitForFunction(() => document.body.classList.contains('guest'));
+    assert.strictEqual(await d.getAttribute('#sndBtn', 'aria-pressed'), 'false');
+    await countSounds();
     await logIn(d, 'zoya');
     await d.waitForSelector('#tabs');
+    assert.strictEqual(await d.evaluate(() => window.beeps), 0);
 
     await tab(d, 'me');
     await d.click('summary'); // кнопка удаления лежит в «Правилах и конфиденциальности»
