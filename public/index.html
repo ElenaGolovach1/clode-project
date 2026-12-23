@@ -161,6 +161,7 @@
   #sling.weak { color: #f87171; } #sling.ok { color: #34d399; }
   #sling svg { display: block; width: 100%; height: 100%; overflow: visible; }
   #sling .post, #slBall circle { fill: currentColor; }
+  #slBall circle { stroke: var(--card); stroke-width: 2; paint-order: stroke; } /* обводка: иначе мелкие точки длинного пароля сливаются с резинкой */
   #slRing, #slBall { transform-box: fill-box; transform-origin: center; }
   #sling .post { transition: opacity .2s; } #sling.curl .post { opacity: 0; }
   #share { width: 100%; }
@@ -284,11 +285,14 @@
   @keyframes clap { 0% { transform: rotate(0); } 30% { transform: rotate(-18deg) scale(1.15); } 60% { transform: rotate(10deg); } 100% { transform: none; } }
   @keyframes rise { from { opacity: 0; transform: var(--from, translateY(14px)); } }
   /* Переключение вкладок: раздел въезжает с той стороны, куда листаем (data-slide ставит tab()) */
-  [data-pane]:not(.card) { animation: rise .32s cubic-bezier(.2, .8, .2, 1) backwards; }
+  body[data-slide]:not([data-slide=drag]) [data-pane]:not(.peek) { animation: rise .32s cubic-bezier(.2, .8, .2, 1) backwards; }
   body[data-slide=next] { --from: translateX(72px); }
   body[data-slide=prev] { --from: translateX(-72px); }
-  body[data-slide] #join .card { animation-delay: 0s; animation-duration: .32s; }
-  body[data-slide] :is(.banner, #shelves .shelf) { animation: none; } /* едет весь раздел сразу */
+  body[data-slide] #join :is(.card, .banner, .shelf) { animation: none; } /* едет весь раздел сразу */
+  /* Раздел тянется за пальцем: соседний (.peek) стоит рядом с текущим и не занимает места на странице */
+  body:not([data-tab=room]) { touch-action: pan-y pinch-zoom; } /* вбок листаем сами, вниз прокручивает браузер */
+  .peek { position: absolute; left: 0; right: 0; }
+  .swiping [data-pane] { will-change: translate; }
   @keyframes pop { from { opacity: 0; transform: translateY(8px) scale(.94); } }
   /* Каталог на главной: баннер и ряды постеров */
   #browse { grid-column: 1 / -1; min-width: 0; }
@@ -354,13 +358,13 @@
   #sheetDesc { color: #d6d1f0; font-size: 15px; margin: 14px 0 0; }
   #sheetClose { position: absolute; z-index: 2; top: 12px; right: 12px; min-width: 44px; min-height: 44px; padding: 0; background: #0009; }
   /* Разделы стартового экрана одинаковы на телефоне и компьютере: показываем только выбранный во вкладках (снизу на телефоне, сверху на компьютере) */
-  #join { display: flex; flex-direction: column; }
-  .hero { display: contents; }
-  body[data-tab=chats] [data-pane]:not([data-pane=chats]),
-  body[data-tab=home] [data-pane]:not([data-pane=home]),
-  body[data-tab=rooms] [data-pane]:not([data-pane=rooms]),
-  body[data-tab=me] [data-pane]:not([data-pane=me]),
-  body[data-tab=talk] [data-pane]:not([data-pane=talk]) { display: none; }
+  #join { position: relative; display: flex; flex-direction: column; }
+  [data-pane=home] { display: flex; flex-direction: column; min-width: 0; }
+  body[data-tab=chats] [data-pane]:not([data-pane=chats], .peek),
+  body[data-tab=home] [data-pane]:not([data-pane=home], .peek),
+  body[data-tab=rooms] [data-pane]:not([data-pane=rooms], .peek),
+  body[data-tab=me] [data-pane]:not([data-pane=me], .peek),
+  body[data-tab=talk] [data-pane]:not([data-pane=talk], .peek) { display: none; }
   body:not([data-tab=room]) #tabs { display: flex; }
   @media (max-width: 899px) { body:not([data-tab=room]) { padding-bottom: calc(100px + env(safe-area-inset-bottom)); } }
   body.guest #tabs, body.guest #homeFind { display: none !important; }
@@ -605,7 +609,8 @@
 
 <section id="join">
 <p id="joinMsg" role="alert" tabindex="-1" hidden></p>
-<div id="browse" data-pane="home">
+<div data-pane="home">
+<div id="browse">
   <form id="homeFind" role="search">
     <input id="hq" maxlength="100" autocomplete="off" enterkeyhint="search" placeholder="Найти фильм, например: nosferatu" aria-label="Поиск фильма">
     <button id="hqClear" type="button" class="ghost" aria-label="Очистить поиск" hidden>✕</button>
@@ -615,14 +620,23 @@
   <div id="banner" class="banner" hidden></div>
   <div id="shelves" aria-live="polite"></div>
 </div>
-<div class="hero">
-  <p class="tagline" data-pane="home">Смотрите фильм вместе, даже когда вы далеко. Пауза, перемотка и чат — сразу у всех.</p>
-  <div id="installBox" class="card" data-pane="home" hidden>
+  <p class="tagline">Смотрите фильм вместе, даже когда вы далеко. Пауза, перемотка и чат — сразу у всех.</p>
+  <div id="installBox" class="card" hidden>
     <button id="install" type="button" class="ghost"><span aria-hidden="true">📲</span> Установить на телефон</button>
   </div>
+  <div class="side">
+  <div id="invited" class="card" hidden>
+    <h2>Вас пригласили посмотреть фильм <span aria-hidden="true">🍿</span></h2>
+    <div id="inviteAuth" hidden>
+      <button type="button" data-auth="register" style="width:100%">Зарегистрироваться</button>
+      <button type="button" data-auth="login" class="ghost" style="width:100%;margin-top:10px">Войти</button>
+    </div>
+    <button id="go" style="width:100%" hidden>Войти в комнату</button>
+  </div>
+  </div>
 </div>
-<div class="side">
-  <div class="card" data-pane="me">
+<div class="side" data-pane="me">
+  <div class="card">
     <div id="meBox" hidden>
       <div id="meTop">
       <span id="meAvaWrap">
@@ -650,39 +664,45 @@
     </div>
   </div>
 
-  <div id="invited" class="card" data-pane="home" hidden>
-    <h2>Вас пригласили посмотреть фильм <span aria-hidden="true">🍿</span></h2>
-    <div id="inviteAuth" hidden>
-      <button type="button" data-auth="register" style="width:100%">Зарегистрироваться</button>
-      <button type="button" data-auth="login" class="ghost" style="width:100%;margin-top:10px">Войти</button>
-    </div>
-    <button id="go" style="width:100%" hidden>Войти в комнату</button>
-  </div>
+<footer>
+  <details>
+    <summary>Правила и конфиденциальность</summary>
+    <p>Смотреть можно только с аккаунтом: на сервере хранятся ник, имя, фото и пароль в виде необратимого хэша — чтобы входить с любого устройства. Оценки и отзывы о фильмах хранятся на сервере и видны всем вместе с вашим именем; при удалении аккаунта удаляются и они. Личные переписки с друзьями, вместе с голосовыми, хранятся на сервере, пока вы не удалите сообщение; при удалении аккаунта любого из двоих переписка удаляется у обоих. Сквозного шифрования нет: владелец сайта технически может прочитать переписку. Сообщения, фото и голосовые в комнатах лежат в памяти сервера, пока комната открыта, и пропадают через 10 минут после того, как все вышли, или при перезапуске сервера. Фильмы загружаются из Internet Archive через наш сервер. Аккаунт, в который не заходили 90 дней, скрывается от друзей и поиска (заход возвращает всё), а через 180 дней удаляется вместе с оценками, отзывами, друзьями, историями и переписками. Рекламы и сторонних счётчиков нет.</p>
+    <p id="delBox" hidden><button type="button" class="link" id="delAccount">Удалить мой аккаунт и фото</button></p>
+    <p>Не отправляйте в чат незаконное и оскорбительное.</p>
+    <p>Анимированные эмодзи: <a href="https://googlefonts.github.io/noto-emoji-animation/" target="_blank" rel="noopener noreferrer">Noto Emoji</a> © Google, лицензия CC BY 4.0.</p><!-- лицензия требует указать автора: не удалять -->
+  </details>
+  <p>HiKi — смотрите вместе</p>
+</footer>
+</div>
 
-  <div id="create">
-    <div class="card" data-pane="rooms">
+  <div id="create" class="side" data-pane="rooms">
+    <div class="card">
       <h2><span aria-hidden="true">👥</span> Комната по приглашению</h2>
       <button id="newPrivate" style="width:100%">Создать и пригласить</button>
     </div>
-    <div class="card" data-pane="rooms">
+    <div class="card">
       <h2><span aria-hidden="true">🌍</span> Открытая комната</h2>
       <div class="row"><input id="title" maxlength="40" placeholder="Название, например: Ужасы в пятницу" aria-label="Название открытой комнаты"><button id="newPublic">Открыть</button></div>
     </div>
-    <div class="card" data-pane="rooms">
+    <div class="card">
       <h2>Открытые комнаты сейчас</h2>
       <div id="publicRooms" class="note">Загрузка…</div>
     </div>
   </div>
 
-  <div id="chats" class="card" data-pane="chats">
+  <div class="side" data-pane="chats">
+  <div id="chats" class="card">
     <div id="chatsHead">
       <h2 id="chatsTitle">Чаты</h2>
       <button type="button" id="newChat" aria-label="Новое сообщение"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4H7a4 4 0 0 0-4 4v9a4 4 0 0 0 4 4h9a4 4 0 0 0 4-4v-5"/><path d="M18.4 2.9a2 2 0 0 1 2.8 2.8L12.5 14.4 9 15l.6-3.5z"/></svg></button>
     </div>
     <div id="chatList"></div>
   </div>
+  </div>
 
-  <div id="talk" class="card" data-pane="talk">
+  <div class="side" data-pane="talk">
+  <div id="talk" class="card">
     <div id="talkList">
       <h2><span aria-hidden="true">🎞️</span> Мои фильмы</h2>
       <div id="myFilms"></div>
@@ -786,17 +806,6 @@
   </div>
 </section>
 
-<footer data-pane="me">
-  <details>
-    <summary>Правила и конфиденциальность</summary>
-    <p>Смотреть можно только с аккаунтом: на сервере хранятся ник, имя, фото и пароль в виде необратимого хэша — чтобы входить с любого устройства. Оценки и отзывы о фильмах хранятся на сервере и видны всем вместе с вашим именем; при удалении аккаунта удаляются и они. Личные переписки с друзьями, вместе с голосовыми, хранятся на сервере, пока вы не удалите сообщение; при удалении аккаунта любого из двоих переписка удаляется у обоих. Сквозного шифрования нет: владелец сайта технически может прочитать переписку. Сообщения, фото и голосовые в комнатах лежат в памяти сервера, пока комната открыта, и пропадают через 10 минут после того, как все вышли, или при перезапуске сервера. Фильмы загружаются из Internet Archive через наш сервер. Аккаунт, в который не заходили 90 дней, скрывается от друзей и поиска (заход возвращает всё), а через 180 дней удаляется вместе с оценками, отзывами, друзьями, историями и переписками. Рекламы и сторонних счётчиков нет.</p>
-    <p id="delBox" hidden><button type="button" class="link" id="delAccount">Удалить мой аккаунт и фото</button></p>
-    <p>Не отправляйте в чат незаконное и оскорбительное.</p>
-    <p>Анимированные эмодзи: <a href="https://googlefonts.github.io/noto-emoji-animation/" target="_blank" rel="noopener noreferrer">Noto Emoji</a> © Google, лицензия CC BY 4.0.</p><!-- лицензия требует указать автора: не удалять -->
-  </details>
-  <p>HiKi — смотрите вместе</p>
-</footer>
-
 <dialog id="auth" aria-labelledby="authTitle">
   <button type="button" id="authClose" aria-label="Закрыть">✕</button>
   <form id="authForm" novalidate>
@@ -823,7 +832,7 @@
       <svg viewBox="0 0 240 64" preserveAspectRatio="xMidYMid meet">
         <path id="slBand" d="M24 20 Q120 20 216 20" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
         <circle class="post" cx="24" cy="20" r="7"/><circle class="post" cx="216" cy="20" r="7"/>
-        <g id="slBall"><circle cx="106" cy="20" r="5"/><circle cx="120" cy="20" r="5"/><circle cx="134" cy="20" r="5"/></g>
+        <g id="slBall"></g>
         <circle id="slRing" cx="120" cy="32" r="22" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100" opacity="0"/>
       </svg>
     </div>
@@ -1182,6 +1191,19 @@ const tween = (from, to, ms, fn) => new Promise((done) => {
 function setPull(p) { // резинка провисает вниз на p (0 — прямая, 1 — оттянута), снаряд сидит посередине
   $('slBand').setAttribute('d', `M24 20 Q120 ${20 + p * 34} 216 20`);
   $('slBall').style.transform = `translateY(${p * 17}px)`;
+  for (const c of $('slBall').children) { // точки лежат вдоль дуги, а не по прямой
+    const t = (c.cx.baseVal.value - 24) / 192;
+    c.setAttribute('cy', 20 + p * 17 * (4 * t * (1 - t) - 1));
+  }
+}
+function setDots(n) { // точек столько же, сколько знаков в поле; в длинном пароле они мельче и ближе
+  const gap = Math.min(14, 160 / Math.max(n - 1, 1));
+  $('slBall').replaceChildren(...Array.from({ length: n }, (_, i) => {
+    const c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    c.setAttribute('cx', 120 + (i - (n - 1) / 2) * gap);
+    c.setAttribute('r', Math.min(5, gap * 0.36));
+    return c;
+  }));
 }
 function paintSling() { // живая подсказка при наборе: чем длиннее пароль, тем сильнее оттянута резинка
   const v = $('aPass').value;
@@ -1191,6 +1213,7 @@ function paintSling() { // живая подсказка при наборе: ч
   $('slBand').style.opacity = $('slBall').style.opacity = '';
   $('slBall').getAnimations().forEach((a) => a.cancel());
   $('sling').className = authMode === 'register' && v.length >= 8 ? (weakReason(v) ? 'weak' : 'ok') : '';
+  setDots(v.length);
   setPull(Math.min(v.length / 8, 1));
 }
 $('aPass').addEventListener('input', () => {
@@ -1202,6 +1225,7 @@ $('aPass').addEventListener('input', () => {
 });
 async function fling(len) { // пароль (len знаков) улетает
   const ball = $('slBall');
+  setDots(len); // поле уже пустое
   $('sling').className = 'weak';
   SND.fling();
   await tween(Math.min(len / 8, 1), 1, 150, setPull);
@@ -1693,11 +1717,11 @@ $('newPrivate').onclick = withAccount(() => join(randomCode(16), 'private')); //
 $('newPublic').onclick = withAccount(() => join(randomCode(10), 'public', $('title').value.trim()));
 
 // Вкладки снизу (телефон): какой раздел стартового экрана показать. В комнате — 'room', меню скрыто.
-function tab(name) {
+function tab(name, slide) {
   const { dataset } = document.body;
   const order = [...$('tabs').children].map((b) => b.dataset.go);
   const [from, to] = [order.indexOf(dataset.tab), order.indexOf(name)]; // -1 — комната: в неё и из неё вбок не едем
-  if (from !== to) dataset.slide = from < 0 || to < 0 ? '' : to > from ? 'next' : 'prev';
+  if (from !== to) dataset.slide = slide ?? (from < 0 || to < 0 ? '' : to > from ? 'next' : 'prev');
   dataset.tab = name;
   for (const b of $('tabs').children) {
     if (b.dataset.go === name) b.setAttribute('aria-current', 'page');
@@ -1711,52 +1735,101 @@ function movePill() {
   $('tabPill').style.width = b.offsetWidth + 'px';
   $('tabPill').style.transform = `translateX(${b.offsetLeft}px)`;
 }
-function goTab(name) {
-  tab(name);
+function loadTab(name) {
   if (name === 'talk') renderTalk();
   if (name === 'me' || name === 'chats') loadSocial();
-  scrollTo(0, 0);
 }
 $('tabs').onclick = (e) => {
   const b = e.target.closest('[data-go]');
-  if (b) goTab(b.dataset.go);
+  if (!b) return;
+  tab(b.dataset.go);
+  loadTab(b.dataset.go);
+  scrollTo(0, 0);
 };
 // Вкладки появились, экран повернули, «Комнаты» скрылись — ширина кнопок другая.
 const pillWatch = new ResizeObserver(movePill);
 for (const b of $('tabs').querySelectorAll('[data-go]')) pillWatch.observe(b);
 
-// Разделы листаются пальцем вбок, как в Инстаграме. Края экрана оставляем жесту «назад» телефона, ряды постеров листаются сами.
+// Разделы тянутся за пальцем, как в Инстаграме: соседний выезжает рядом с текущим. Края экрана оставляем жесту «назад» телефона, ряды постеров листаются сами.
+const pageOf = (name) => document.querySelector(`[data-pane=${name}]`);
+const logo = document.querySelector('h1');
 let swipe = null;
-const paneShift = (dx) => document.querySelectorAll(`[data-pane=${document.body.dataset.tab}]`).forEach((p) => { p.style.translate = dx ? dx + 'px' : ''; });
+let settling = []; // разделы доезжают до места, когда палец отпустили
+function dropSwipe() { // всё на свои места
+  swipe = null;
+  for (const a of settling.splice(0)) a.cancel();
+  document.body.classList.remove('swiping');
+  for (const p of document.querySelectorAll('[data-pane], h1')) {
+    p.classList.remove('peek');
+    p.style.translate = p.style.top = '';
+  }
+}
 document.addEventListener('touchstart', (e) => {
-  if (swipe) paneShift(0); // второй палец: это уже не листание
+  dropSwipe(); // новое касание или второй палец
   const { clientX: x, clientY: y } = e.touches[0];
   const free = e.touches.length === 1 && x > 24 && x < innerWidth - 24 && $('tabs').offsetWidth && !e.target.closest('dialog, #tabs, .rail, input, textarea');
-  swipe = free ? { x, y, dx: 0 } : null;
+  if (free) swipe = { x, y, dx: 0, speed: 0, time: e.timeStamp };
 }, { passive: true });
 document.addEventListener('touchmove', (e) => {
   if (!swipe) return;
-  const dx = e.touches[0].clientX - swipe.x;
-  const dy = e.touches[0].clientY - swipe.y;
-  if (!swipe.dx) {
-    if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) return (swipe = null); // обычная прокрутка вниз
-    if (Math.abs(dx) < 12) return;
+  const s = swipe;
+  const { clientX: x, clientY: y } = e.touches[0];
+  if (!s.page) {
+    const [dx, dy] = [Math.abs(x - s.x), Math.abs(y - s.y)];
+    if (dy > 10 && dy >= dx) return (swipe = null); // обычная прокрутка вниз
+    if (dx < 12) return;
     const shown = [...$('tabs').querySelectorAll('[data-go]:not([hidden])')].map((b) => b.dataset.go);
-    const at = shown.indexOf(document.body.dataset.tab);
-    swipe.prev = shown[at - 1];
-    swipe.next = shown[at + 1];
+    s.name = document.body.dataset.tab;
+    s.prev = shown[shown.indexOf(s.name) - 1];
+    s.next = shown[shown.indexOf(s.name) + 1];
+    s.page = pageOf(s.name);
+    s.top = s.page.offsetTop;
+    s.scroll = scrollY;
+    s.logo = scrollY > logo.offsetTop + logo.offsetHeight; // логотип прокручен за экран: выезжает вместе с соседним разделом
+    s.x = x; // отсчёт отсюда: раздел не прыгает под пальцем
+    document.body.classList.add('swiping');
   }
-  swipe.dx = dx;
-  paneShift((dx < 0 ? swipe.next : swipe.prev) ? dx : dx / 5); // дальше разделов нет: экран «упирается»
+  const dx = x - s.x;
+  if (e.timeStamp > s.time) s.speed = (dx - s.dx) / (e.timeStamp - s.time);
+  s.dx = dx;
+  s.time = e.timeStamp;
+  s.to = dx < 0 ? s.next : dx > 0 ? s.prev : undefined;
+  const near = s.to ? pageOf(s.to) : null;
+  if (near !== s.near) {
+    s.near?.classList.remove('peek');
+    s.near = near;
+    if (near) {
+      near.style.top = `${s.top + s.scroll}px`; // страница прокручена, а соседний раздел виден с начала
+      near.classList.add('peek');
+      loadTab(s.to);
+    }
+  }
+  s.at = near ? dx : dx / 5; // дальше разделов нет: экран «упирается»
+  s.off = Math.sign(-dx) * document.body.offsetWidth;
+  s.page.style.translate = `${s.at}px`;
+  if (near) near.style.translate = `${s.at + s.off}px`;
+  if (s.logo) logo.style.translate = near ? `${s.at + s.off}px ${s.scroll}px` : '';
 }, { passive: true });
 const swipeEnd = (e) => {
-  if (!swipe?.dx) return (swipe = null);
-  const { dx, prev, next } = swipe;
+  const s = swipe;
   swipe = null;
-  const to = dx < 0 ? next : prev;
-  paneShift(0);
-  if (to && Math.abs(dx) > 60 && e.type === 'touchend') return goTab(to);
-  if (!still()) document.querySelectorAll(`[data-pane=${document.body.dataset.tab}]`).forEach((p) => p.animate({ translate: [`${to ? dx : dx / 5}px`, '0px'] }, { duration: 200, easing: 'ease-out' }));
+  if (!s?.page) return;
+  if (document.body.dataset.tab !== s.name) return dropSwipe(); // пока тянули, открылось другое
+  const speed = e.timeStamp - s.time < 100 ? s.speed * Math.sign(s.dx) : 0; // точек в мс; меньше нуля — палец уже вёл обратно
+  const go = s.near && e.type === 'touchend' && (speed > 0.3 || (speed > -0.3 && Math.abs(s.dx) > Math.abs(s.off) * 0.35));
+  if (go) { // раздел сменился сразу, старый только доезжает за край
+    s.page.style.top = `${s.top - s.scroll}px`;
+    s.page.classList.add('peek');
+    tab(s.to, 'drag');
+    s.near.classList.remove('peek');
+    scrollTo(0, 0);
+  }
+  const end = go ? -s.off : 0;
+  const move = (el, off, y = 0) => settling.push(el.animate({ translate: [`${s.at + off}px ${y}px`, `${end + off}px ${y}px`] }, { duration: still() ? 0 : 260, easing: 'cubic-bezier(.2, .8, .3, 1)', fill: 'forwards' }));
+  move(s.page, 0);
+  if (s.near) move(s.near, s.off);
+  if (s.near && s.logo) move(logo, s.off, go ? 0 : s.scroll);
+  settling[0].onfinish = dropSwipe;
 };
 document.addEventListener('touchend', swipeEnd);
 document.addEventListener('touchcancel', swipeEnd);

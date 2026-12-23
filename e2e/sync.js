@@ -377,6 +377,10 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.ok(await host.isHidden('#codeView'));
     await host.fill('#aPass', 'long-password');
     assert.strictEqual(await host.getAttribute('#sling', 'class'), 'ok'); // сильный пароль: резинка зелёная
+    for (const pass of ['абв123', '', 'x'.repeat(128), 'long-password']) { // точек на резинке столько же, сколько знаков в поле
+      await host.fill('#aPass', pass);
+      assert.strictEqual(await host.locator('#slBall circle').count(), pass.length);
+    }
     await host.fill('#aPass', 'long-password');
     await host.click('#authGo');
     await host.waitForSelector('#codeView:not([hidden])'); // код восстановления показывается один раз
@@ -503,6 +507,7 @@ test('два телефона смотрят синхронно', async (t) => {
 
   await t.test('вкладки: подсветка едет к нажатой, экран въезжает с нужной стороны, разделы листаются пальцем', async () => {
     const p = await phone('Galaxy S9+');
+    await p.route('**/api/browse', (r) => r.fulfill({ json: [] })); // без рядов постеров: палец не попадёт на них случайно
     await p.goto(app);
     await signUp(p, 'tabby');
     await p.waitForSelector('#tabs');
@@ -527,25 +532,56 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.deepStrictEqual(await now(), ['rooms', 'prev']);
 
     const cdp = await p.context().newCDPSession(p);
-    const drag = async (x1, y1, x2, y2) => {
-      const at = (x, y) => [{ x, y }];
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(x1, y1) });
-      for (let i = 1; i <= 6; i++) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(x1 + (x2 - x1) * i / 6, y1 + (y2 - y1) * i / 6) });
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+    const drag = async (x1, y1, x2, y2, hold = 0) => {
+      await touch('touchStart', x1, y1);
+      for (let i = 1; i <= 6; i++) await touch('touchMove', x1 + (x2 - x1) * i / 6, y1 + (y2 - y1) * i / 6);
+      if (hold) await p.waitForTimeout(hold);
+      await touch('touchEnd');
     };
+    const pages = () => p.evaluate(() => ['rooms', 'talk'].map((n) => document.querySelector(`[data-pane=${n}]`).getBoundingClientRect().toJSON()));
+    const calm = () => p.waitForFunction(() => !document.querySelector('.swiping, .peek') && [...document.querySelectorAll('[data-pane], h1')].every((e) => !e.style.translate && !e.style.top));
+    // Палец ещё на экране: текущий раздел уехал за ним, соседний стоит вплотную рядом.
+    await p.waitForTimeout(400); // раздел после нажатия доехал
+    const [rest] = await pages();
+    await touch('touchStart', 250, 400);
+    for (const x of [230, 200, 130]) await touch('touchMove', x, 402);
+    await p.waitForFunction((left) => Math.round(document.querySelector('[data-pane=rooms]').getBoundingClientRect().left - left) === -100, rest.left); // 230 → 130
+    const [mine, near] = await pages();
+    assert.strictEqual(Math.round(near.left - mine.left), await p.evaluate(() => innerWidth));
+    assert.strictEqual(Math.round(near.top), Math.round(rest.top));
+    for (const x of [180, 225]) await touch('touchMove', x, 402); // передумал и повёл обратно
+    await touch('touchEnd');
+    await calm();
+    assert.strictEqual((await now())[0], 'rooms');
+
     await drag(250, 400, 90, 410); // палец влево — следующий раздел
-    assert.deepStrictEqual(await now(), ['talk', 'next']);
+    assert.deepStrictEqual(await now(), ['talk', 'drag']);
+    await calm();
     await pillAt('talk');
     await drag(90, 400, 250, 410);
     assert.strictEqual((await now())[0], 'rooms');
-    await drag(200, 400, 160, 400); // чуть сдвинул — остаёмся
+    await drag(200, 400, 150, 400, 150); // чуть сдвинул и остановился — остаёмся
     await drag(200, 420, 180, 200); // прокрутка вниз — не листание
     assert.strictEqual((await now())[0], 'rooms');
     await drag(90, 400, 250, 410);
     assert.strictEqual((await now())[0], 'home');
     await drag(90, 400, 250, 410); // левее главной ничего нет
     assert.strictEqual((await now())[0], 'home');
-    assert.ok(await p.evaluate(() => [...document.querySelectorAll('[data-pane]')].every((e) => !e.style.translate))); // экран вернулся на место
+    await calm(); // экран вернулся на место
+    // Главная прокручена вниз: соседний раздел едет с начала, вместе с логотипом, и после смены ничего не прыгает.
+    await p.evaluate(() => { document.getElementById('browse').style.minHeight = '3000px'; scrollTo(0, 900); });
+    await touch('touchStart', 280, 400);
+    for (const x of [260, 200, 100]) await touch('touchMove', x, 400);
+    const tops = () => p.evaluate(() => ['h1', '[data-pane=rooms]'].map((q) => Math.round(document.querySelector(q).getBoundingClientRect().top)));
+    await p.waitForFunction(() => document.querySelector('[data-pane=home]').style.translate === '-160px');
+    const before = await tops();
+    await touch('touchEnd');
+    assert.strictEqual((await now())[0], 'rooms');
+    await calm();
+    assert.deepStrictEqual(await tops(), before);
+    assert.strictEqual(await p.evaluate(() => scrollY), 0);
+    await p.click('#tabs [data-go=home]');
     await p.evaluate(() => { const r = document.createElement('div'); r.className = 'rail'; r.id = 'railT'; r.style.height = '200px'; document.getElementById('browse').prepend(r); });
     const rail = await p.locator('#railT').boundingBox();
     await drag(250, rail.y + 50, 90, rail.y + 50); // ряд постеров листается сам
@@ -589,7 +625,7 @@ test('два телефона смотрят синхронно', async (t) => {
     await sent;
     await d.waitForFunction(() => /Неверный ник или пароль/.test(document.getElementById('authMsg').textContent));
     await passIs('');
-    await d.waitForFunction(() => document.getElementById('slBall').getAnimations().length > 0); // летит
+    await d.waitForFunction(() => document.getElementById('slBall').getAnimations().length > 0 && document.getElementById('slBall').childElementCount === 8); // летят все восемь точек
     assert.ok(await d.evaluate(() => window.beeps) >= 4); // набор, кольцо, щелчок и свист
     await d.route('**/api/login', (r) => r.abort());
     await d.fill('#aPass', 'long-password');
