@@ -504,14 +504,13 @@ test('два телефона смотрят синхронно', async (t) => {
     await d.waitForFunction(() => document.body.classList.contains('guest'));
     assert.ok(await d.isHidden('#tabs'));
 
-    // Рогатка на входе: неподошедший пароль улетает, при обрыве связи остаётся; звук выключается кнопкой и помнит выбор.
-    const countSounds = () => d.evaluate(() => {
+    // Рогатка на входе: неподошедший пароль улетает, при обрыве связи остаётся; у анимаций есть звуки.
+    await d.evaluate(() => {
       window.beeps = 0;
       const real = AudioContext.prototype.createOscillator;
       AudioContext.prototype.createOscillator = function () { window.beeps++; return real.call(this); };
     });
     const passIs = (v) => d.waitForFunction((x) => document.getElementById('aPass').value === x, v);
-    await countSounds();
     const sent = d.waitForRequest('**/api/login');
     await logIn(d, 'zoya', '12345678'); // слабый, но на входе силу не судим: запрос уходит
     await sent;
@@ -526,15 +525,8 @@ test('два телефона смотрят синхронно', async (t) => {
     await d.waitForFunction(() => /Нет связи/.test(document.getElementById('authMsg').textContent));
     assert.strictEqual(await d.inputValue('#aPass'), 'long-password');
     await d.unroute('**/api/login');
-    await d.click('#sndBtn');
-    assert.strictEqual(await d.getAttribute('#sndBtn', 'aria-pressed'), 'false');
-    await d.reload();
-    await d.waitForFunction(() => document.body.classList.contains('guest'));
-    assert.strictEqual(await d.getAttribute('#sndBtn', 'aria-pressed'), 'false');
-    await countSounds();
-    await logIn(d, 'zoya');
+    await d.click('#authGo');
     await d.waitForSelector('#tabs');
-    assert.strictEqual(await d.evaluate(() => window.beeps), 0);
 
     await tab(d, 'me');
     await d.click('summary'); // кнопка удаления лежит в «Правилах и конфиденциальности»

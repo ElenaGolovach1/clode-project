@@ -157,9 +157,7 @@
   #authClose { position: absolute; top: 12px; right: 12px; min-width: 44px; min-height: 44px; padding: 0; background: var(--field); }
   #authMsg, #gMsg { color: #fca5a5; margin: 10px 0 0; }
   /* Вход и регистрация: резинка-рогатка под полем пароля. Плохой пароль она выбрасывает, хороший сворачивается в кольцо. */
-  #slingBox { display: flex; align-items: center; gap: 8px; margin: 6px 0 0; }
-  #sndBtn { flex: none; min-width: 44px; min-height: 44px; padding: 0; }
-  #sling { flex: 1; min-width: 0; height: 64px; color: var(--muted); transition: color .25s; }
+  #sling { height: 64px; margin: 6px 0 0; color: var(--muted); transition: color .25s; }
   #sling.weak { color: #f87171; } #sling.ok { color: #34d399; }
   #sling svg { display: block; width: 100%; height: 100%; overflow: visible; }
   #sling .post, #slBall circle { fill: currentColor; }
@@ -773,16 +771,13 @@
     </div>
     <label for="aPass" id="aPassLabel">Пароль</label>
     <input id="aPass" type="password" maxlength="128" autocomplete="current-password" required>
-    <div id="slingBox" hidden>
-    <div id="sling" aria-hidden="true">
+    <div id="sling" aria-hidden="true" hidden>
       <svg viewBox="0 0 240 64" preserveAspectRatio="xMidYMid meet">
         <path id="slBand" d="M24 20 Q120 20 216 20" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
         <circle class="post" cx="24" cy="20" r="7"/><circle class="post" cx="216" cy="20" r="7"/>
         <g id="slBall"><circle cx="106" cy="20" r="5"/><circle cx="120" cy="20" r="5"/><circle cx="134" cy="20" r="5"/></g>
         <circle id="slRing" cx="120" cy="32" r="22" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100" opacity="0"/>
       </svg>
-    </div>
-    <button type="button" id="sndBtn" class="ghost" aria-label="Звук"></button>
     </div>
     <p id="authMsg" role="alert" hidden></p>
     <button id="authGo">Войти</button>
@@ -1018,7 +1013,7 @@ function openAuth(mode) {
   $('authSwitch').textContent = m.other || '';
   $('authMsg').hidden = true;
   $('aPass').removeAttribute('aria-invalid');
-  $('slingBox').hidden = !slingOn();
+  $('sling').hidden = !slingOn();
   paintSling();
   if (!$('auth').open) $('auth').showModal();
   (noLogin ? $('aPass') : $('aLogin')).focus();
@@ -1085,9 +1080,7 @@ $('auth').addEventListener('close', tgStop);
 
 // Звуки рогатки собираем в браузере (Web Audio): без файлов. Не умеет или запретил — окно работает молча.
 let actx;
-let soundOn = store.get('sound') !== '0';
 function beep(from, to, ms, type, vol, delay = 0) {
-  if (!soundOn) return;
   try {
     actx ||= new (window.AudioContext || window.webkitAudioContext)();
     if (actx.state !== 'running') actx.resume().catch(() => {});
@@ -1113,12 +1106,6 @@ const SND = {
   curl: () => beep(260, 780, 560, 'sine', 0.07),
   open: () => { beep(784, 784, 160, 'sine', 0.08); beep(1175, 1175, 320, 'sine', 0.08, 110); },
 };
-function paintSound() {
-  $('sndBtn').textContent = soundOn ? '🔊' : '🔇';
-  $('sndBtn').setAttribute('aria-pressed', soundOn);
-}
-paintSound();
-$('sndBtn').onclick = () => { soundOn = !soundOn; store.set('sound', soundOn ? '1' : '0'); paintSound(); SND.pull(8); };
 $('auth').addEventListener('close', () => setTimeout(() => { if (!$('auth').open) actx?.suspend().catch(() => {}); }, 800)); // дозвучало — не держим звук включённым, пока смотрят фильм
 
 // Рогатка есть на входе и при регистрации. Регистрация: слабый пароль улетает и не отправляется. Вход: улетает тот, который не подошёл; силу не судим, со старым паролем должны пускать.
