@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="HiKi">
-<meta name="theme-color" content="#0c0a1d">
+<meta name="theme-color" content="#0a0d0f">
 <link rel="manifest" href="/manifest.json">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192">
@@ -26,9 +26,12 @@
 <meta name="twitter:card" content="summary_large_image">
 <style>
   :root {
-    --bg: #0c0a1d; --card: #17142e; --field: #221e3d; --line: #2f2a52;
-    --text: #f4f2ff; --muted: #a29dc4; --accent: #7c3aed; --accent2: #c084fc; --ok: #34d399;
-    --fill1: #7c3aed; --fill2: #5b21b6; /* заливка под белым текстом: контраст ≥ 4.5 по всей ширине */
+    /* 60/30/10, как цветокоррекция в кино: 60 % — тьма зала, 30 % — сине-зелёные тени, 10 % — тёплый свет.
+       --accent только для главного действия на экране (button.main) и выбранного: если залить им всё, он перестанет вести взгляд. */
+    --bg: #0a0d0f;
+    --card: #10242a; --field: #19373f; --line: #29505a; --teal: #1f5f6b; --tint: #7cc9d2;
+    --accent: #f5a13c; --on-accent: #1c1003;
+    --text: #f5f1ea; --soft: #cdd8d9; --muted: #9db3b8; --ok: #4ade80;
     color-scheme: dark;
   }
   * { -webkit-tap-highlight-color: transparent; }
@@ -39,24 +42,25 @@
     padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
     font: 16px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif;
     color: var(--text);
-    background: radial-gradient(120% 480px at 50% -80px, #3b1a78, var(--bg)) no-repeat, var(--bg);
+    background: radial-gradient(90% 230px at 50% -110px, #17414b, var(--bg)) no-repeat, var(--bg);
   }
   h1 { font-size: 26px; font-weight: 800; letter-spacing: -.02em; margin: 8px 0 18px; }
   h1 { display: flex; align-items: center; gap: 10px; }
-  h1 span { background: linear-gradient(90deg, #c084fc, #a78bfa, #f0abfc, #c084fc) 0 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 8s linear infinite; }
+  h1 span { background: linear-gradient(90deg, var(--accent), #ffd9a0, #ff8a4c, var(--accent)) 0 0 / 300% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 8s linear infinite; }
   h1 img { border-radius: 9px; animation: clap .9s .2s backwards; }
   h2 { font-size: 17px; font-weight: 700; margin: 0 0 6px; }
   label { display: block; margin-top: 12px; color: var(--muted); font-size: 14px; }
   [hidden] { display: none !important; } /* иначе label { display: block } пересиливает hidden */
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 16px; margin: 12px 0; box-shadow: 0 10px 30px #0006; }
   input, button, select { box-sizing: border-box; max-width: 100%; font: inherit; padding: 12px 14px; border-radius: 14px; border: 1px solid transparent; background: var(--field); color: var(--text); }
-  input:focus-visible, select:focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
-  input::placeholder { color: #9a96b8; }
-  button { background: linear-gradient(135deg, var(--fill1), var(--fill2)); color: #fff; font-weight: 600; border: 0; cursor: pointer; transition: transform .1s, filter .2s; }
+  input:focus-visible, select:focus-visible { outline: 2px solid var(--tint); outline-offset: 2px; }
+  input::placeholder { color: var(--muted); }
+  button { background: var(--teal); color: #fff; font-weight: 600; border: 0; cursor: pointer; transition: transform .1s, filter .2s; }
   button:active { transform: scale(.96); }
   button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   button.ghost { background: var(--field); font-weight: 400; }
+  button.main, button.play { background: var(--accent); color: var(--on-accent); }
   .row { display: flex; gap: 8px; margin: 8px 0 0; }
   .row input { flex: 1; min-width: 0; }
   video { display: block; width: 100%; max-height: 70vh; margin-top: 12px; background: #000; border-radius: 16px; box-shadow: 0 12px 40px #000a; }
@@ -67,14 +71,14 @@
   #status::before { content: "● " / ""; }
   #status.err { color: #fca5a5; }
   #status:focus { outline: none; }
-  #toast { position: fixed; z-index: 10; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); margin: 0; padding: 12px 16px; border-radius: 14px; background: #2a1830; border: 1px solid #fca5a5; color: #fff; box-shadow: 0 10px 30px #000a; }
+  #toast { position: fixed; z-index: 10; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); margin: 0; padding: 12px 16px; border-radius: 14px; background: #2b1614; border: 1px solid #fca5a5; color: #fff; box-shadow: 0 10px 30px #000a; }
   .pick { display: block; width: 100%; margin-top: 8px; text-align: left; background: var(--field); border: 1px solid var(--line); font-weight: 500; }
   .pick.movie { display: flex; align-items: center; gap: 12px; padding: 8px 12px 8px 8px; }
   .cover { position: relative; flex: none; width: 52px; height: 72px; border-radius: 8px; overflow: hidden; background: var(--line); display: grid; place-items: center; }
   .cover::before { content: "🎬"; font-size: 22px; opacity: .6; }
   .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   textarea { box-sizing: border-box; width: 100%; margin-top: 6px; font: inherit; padding: 12px 14px; border-radius: 14px; border: 1px solid transparent; background: var(--field); color: var(--text); resize: vertical; }
-  textarea:focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
+  textarea:focus-visible { outline: 2px solid var(--tint); outline-offset: 2px; }
   h2.gap { margin-top: 22px; }
   .film { display: flex; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line); }
   .film:first-child { border-top: 0; padding-top: 4px; }
@@ -84,16 +88,16 @@
   .filmActs button { padding: 8px 12px; font-size: 14px; }
   .pick .note { display: block; margin: 2px 0 0; }
   .stars { display: flex; gap: 2px; }
-  .stars button { width: 44px; height: 44px; padding: 0; background: none; color: #8a86b8; font-size: 26px; line-height: 1; }
-  .stars button.on { color: #fbbf24; }
+  .stars button { width: 44px; height: 44px; padding: 0; background: none; color: var(--muted); font-size: 26px; line-height: 1; }
+  .stars button.on { color: var(--accent); }
   .filmHead { display: flex; align-items: center; gap: 12px; }
   .filmHead h2 { margin: 0; }
-  #filmAvg { margin: 10px 0 4px; color: #fbbf24; font-weight: 600; }
+  #filmAvg { margin: 10px 0 4px; color: var(--accent); font-weight: 600; }
   .review { display: flex; gap: 10px; padding: 12px 0; border-top: 1px solid var(--line); }
   .review > div { min-width: 0; }
   .review b { display: block; font-size: 14px; }
   .review .when { color: var(--muted); font-size: 12px; font-weight: 400; }
-  .review .rated { color: #fbbf24; font-size: 14px; letter-spacing: 1px; }
+  .review .rated { color: var(--accent); font-size: 14px; letter-spacing: 1px; }
   .review p { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .review > div { flex: 1; }
   .reviewActs { display: flex; gap: 16px; margin-top: 6px; }
@@ -108,7 +112,7 @@
   #qualityBox, #audioBox { flex: 1 1 140px; min-width: 0; }
   .row:has(#qualityBox) { flex-wrap: wrap; }
   .note { color: var(--muted); font-size: 14px; margin: 4px 0 8px; }
-  .tagline { margin: -8px 0 14px; color: var(--muted); font-size: 15px; }
+  .tagline { margin: 4px 0 14px; color: var(--muted); font-size: 15px; }
   #install { width: 100%; background: transparent; border: 1px solid var(--line); color: var(--text); }
   footer { margin: 28px 0 0; text-align: center; color: var(--muted); font-size: 13px; }
   footer details { text-align: left; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 0 16px; }
@@ -116,8 +120,8 @@
   footer details p { margin: 0 0 12px; font-size: 14px; }
   video:not([src]) { display: none; } /* пустой плеер показывает значок «сломанного» видео */
   #name { width: 100%; margin-top: 6px; }
-  #joinMsg { color: #fbbf24; }
-  button.link { padding: 0; background: none; color: var(--accent2); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+  #joinMsg { color: var(--accent); }
+  button.link { padding: 0; background: none; color: var(--tint); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
   @media (pointer: coarse) { button.link { min-height: 44px; } }
   #meBox { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-bottom: 14px; }
   #meTop { flex: 1 0 100%; display: flex; align-items: center; gap: 12px; }
@@ -128,7 +132,7 @@
   #meAvaWrap { position: relative; flex: none; margin: 5px; }
   #meAvaBtn, #meAdd { padding: 0; background: none; border-radius: 50%; }
   #meAvaBtn { display: block; min-height: 0; }
-  #meAdd { position: absolute; right: -6px; bottom: -6px; display: grid; place-items: center; min-width: 26px; min-height: 26px; width: 26px; height: 26px; background: var(--accent); border: 2px solid var(--card); font-size: 17px; line-height: 1; }
+  #meAdd { position: absolute; right: -6px; bottom: -6px; display: grid; place-items: center; min-width: 26px; min-height: 26px; width: 26px; height: 26px; background: var(--accent); color: var(--on-accent); border: 2px solid var(--card); font-size: 17px; line-height: 1; }
   @media (pointer: coarse) { #meAdd::after { content: ""; position: absolute; inset: -9px; } } /* область нажатия 44 px при значке 26 */
   #editBtn { position: relative; flex: none; min-width: 32px; width: 32px; min-height: 32px; height: 32px; padding: 0; border-radius: 50%; font-size: 15px; line-height: 1; }
   #editBtn::after { content: ""; position: absolute; inset: -6px; } /* область нажатия 44 px при значке 32 */
@@ -145,7 +149,7 @@
   #auth input, #nickGate input { width: 100%; margin-top: 6px; }
   #authGo, #gGo { width: 100%; margin-top: 16px; }
   #authSwitch, #authForgot, #gOut { display: block; margin: 14px auto 0; }
-  #tgLink { display: block; box-sizing: border-box; text-align: center; text-decoration: none; padding: 12px 14px; border-radius: 14px; color: #fff; font-weight: 600; background: linear-gradient(135deg, var(--fill1), var(--fill2)); }
+  #tgLink { display: block; box-sizing: border-box; text-align: center; text-decoration: none; padding: 12px 14px; border-radius: 14px; color: #fff; font-weight: 600; background: var(--teal); }
   #tgBox { margin-top: 12px; }
   #tgLink[aria-disabled=true] { opacity: .5; pointer-events: none; }
   #tgLink:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
@@ -160,29 +164,34 @@
      Плохой пароль резинка выбрасывает, у хорошего точки сменяются кольцом. */
   #auth input { outline-offset: -1px; }
   #passBox { position: relative; margin: 6px 0 22px; } /* снизу — место, куда прогибается линия */
-  #auth #aPass { position: relative; display: block; margin: 0; outline: none; background: none; }
+  #auth #aPass { position: relative; display: block; margin: 0; padding-right: 46px; outline: none; background: none; }
   #passBox.dots #aPass { -webkit-text-fill-color: transparent; caret-color: var(--text); } /* точки рисуем сами: родные стоят по прямой */
   #aPass:-webkit-autofill { transition: background-color 1s 99999s; } /* сохранённый пароль: Chrome закрасил бы поле поверх контура */
   #sling { position: absolute; inset: 0; color: transparent; pointer-events: none; transition: color .25s; }
-  #sling.weak { color: #f87171; } #sling.ok { color: #34d399; }
+  #sling.weak { color: #f87171; } #sling.ok { color: var(--ok); }
   #sling svg { display: block; width: 100%; height: 100%; overflow: visible; }
   #slBox { fill: var(--field); stroke: transparent; stroke-width: 2; }
-  #passBox:focus-within #slBox { stroke: var(--accent2); }
+  #passBox:focus-within #slBox { stroke: var(--tint); }
   #sling.curl #slBox { stroke: currentColor; } /* пароль проверяется: зелёный весь контур */
   #slBand, #slRing { fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; }
   #slBall { fill: var(--text); }
   #slBall text { text-anchor: middle; dominant-baseline: central; }
   #slRing, #slBall { transform-box: fill-box; transform-origin: center; }
   #sling.curl + #aPass { caret-color: transparent; }
+  #passEye { position: absolute; inset: 0 0 0 auto; width: 46px; padding: 0; display: grid; place-items: center; background: none; color: var(--muted); }
+  #passEye svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  #passBox.shown #passEye { color: var(--tint); }
+  #passBox.shown .slash, #sling.curl ~ #passEye { display: none; }
+  #passBox.shown :is(input, text) { font-family: ui-monospace, Menlo, Consolas, monospace; } /* знаки одной ширины: буквы вдоль изгиба и курсор совпадают */
   #share { width: 100%; }
   #chat { max-height: max(36dvh, 240px); overflow-y: auto; margin: 8px -4px 0; padding: 0 4px; }
   .line { display: flex; gap: 8px; align-items: flex-end; margin: 6px 0; }
-  .msg { width: fit-content; max-width: 78%; margin: 0; padding: 8px 12px; border-radius: 18px 18px 18px 6px; background: #262633; overflow-wrap: anywhere; }
+  .msg { width: fit-content; max-width: 78%; margin: 0; padding: 8px 12px; border-radius: 18px 18px 18px 6px; background: var(--field); overflow-wrap: anywhere; }
   .line.mine { flex-direction: row-reverse; }
-  .msg.mine { background: linear-gradient(135deg, var(--fill1), var(--fill2)); border-radius: 18px 18px 6px 18px; }
+  .msg.mine { background: var(--teal); border-radius: 18px 18px 6px 18px; }
   .msg.big { background: none; padding: 0 4px; font-size: 40px; line-height: 1.15; }
-  .quote { display: block; width: 100%; margin: 2px 0 6px; padding: 4px 8px; text-align: left; font-size: 13px; font-weight: 400; border-radius: 8px; border-left: 3px solid var(--accent2); background: #0000002e; color: inherit; }
-  .quote b, #composeWho { display: block; color: var(--accent2); font-size: 12px; }
+  .quote { display: block; width: 100%; margin: 2px 0 6px; padding: 4px 8px; text-align: left; font-size: 13px; font-weight: 400; border-radius: 8px; border-left: 3px solid var(--tint); background: #0000002e; color: inherit; }
+  .quote b, #composeWho { display: block; color: var(--tint); font-size: 12px; }
   .msg.mine .quote, .msg.mine .quote b { border-color: #fff; color: #fff; }
   .msg.mine .quote { background: #0006; }
   .quote span, #composeText { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; opacity: .85; }
@@ -217,11 +226,11 @@
   @keyframes nod { 0%, 100% { transform: none; } 25%, 75% { transform: translateY(-8px) rotate(-8deg); } 50% { transform: translateY(2px); } }
   @keyframes bump { 0% { transform: scale(.6); } 60% { transform: scale(1.25); } 100% { transform: none; } }
   .msg.big .meta { float: none; display: block; font-size: 11px; line-height: 1; }
-  .tick.seen { color: #a7f3d0; opacity: 1; }
+  .tick.seen { color: #ffd9a0; opacity: 1; }
   .msg.deleted { background: transparent; border: 1px dashed var(--line); color: var(--muted); font-style: italic; }
   .line.flash .msg { animation: flash 1.2s; }
-  @keyframes flash { 0%, 40% { box-shadow: 0 0 0 3px var(--accent2); } 100% { box-shadow: none; } }
-  #composeBox { display: flex; gap: 8px; align-items: center; margin-top: 8px; padding: 6px 6px 6px 12px; border-left: 3px solid var(--accent2); border-radius: 10px; background: var(--field); font-size: 14px; }
+  @keyframes flash { 0%, 40% { box-shadow: 0 0 0 3px var(--tint); } 100% { box-shadow: none; } }
+  #composeBox { display: flex; gap: 8px; align-items: center; margin-top: 8px; padding: 6px 6px 6px 12px; border-left: 3px solid var(--tint); border-radius: 10px; background: var(--field); font-size: 14px; }
   #composeBox > div { flex: 1; min-width: 0; }
   #composeCancel { padding: 6px 10px; background: transparent; color: var(--muted); }
   .msg b { display: block; font-size: 12px; color: var(--muted); font-weight: 600; }
@@ -251,7 +260,7 @@
   .photo { display: block; max-width: min(240px, 100%); max-height: 320px; border-radius: 12px; }
   .voice { display: flex; align-items: center; gap: 10px; min-width: 190px; }
   .voice .play:disabled { opacity: .4; }
-  .voice .play { flex: none; width: 36px; height: 36px; padding: 0; border-radius: 50%; background: #ffffff26; font-size: 14px; }
+  .voice .play { flex: none; width: 36px; height: 36px; padding: 0; border-radius: 50%; background: #ffffff26; color: inherit; font-size: 14px; }
   .voice .bar { flex: 1; height: 4px; border-radius: 2px; background: #ffffff33; overflow: hidden; }
   .voice .bar i { display: block; width: 0; height: 100%; background: currentColor; }
   .voice .dur { font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -265,7 +274,7 @@
     .react { min-height: 36px; }
   }
   .ava { position: relative; flex: none; width: 32px; height: 32px; border-radius: 50%; display: inline-grid; place-items: center; font-weight: 700; font-size: 14px; color: #fff; box-shadow: 0 0 0 2px var(--card); }
-  .ava i { position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%; background: #8d8aa8; border: 2px solid var(--card); }
+  .ava i { position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%; background: #83989d; border: 2px solid var(--card); }
   .ava.on i { background: var(--ok); } /* зелёная точка — в сети */
   #people { display: flex; flex-wrap: wrap; gap: 12px; margin: 6px 0; font-size: 14px; color: var(--muted); }
   .person { display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; border-radius: 999px; background: var(--field); }
@@ -279,9 +288,9 @@
   body::before {
     content: ""; position: fixed; inset: -20vmax; z-index: -1; pointer-events: none;
     background:
-      radial-gradient(30vmax 30vmax at 20% 15%, #7c3aed40, transparent 70%),
-      radial-gradient(26vmax 26vmax at 85% 55%, #c084fc26, transparent 70%),
-      radial-gradient(24vmax 24vmax at 35% 95%, #5b21b638, transparent 70%);
+      radial-gradient(30vmax 30vmax at 20% 15%, #1f5f6b21, transparent 70%),
+      radial-gradient(26vmax 26vmax at 85% 55%, #f5a13c12, transparent 70%),
+      radial-gradient(24vmax 24vmax at 35% 95%, #1f5f6b21, transparent 70%);
     animation: drift 26s ease-in-out infinite alternate;
   }
   section:not([hidden]) .card:not([hidden]) { animation: rise .55s cubic-bezier(.2, .8, .2, 1) backwards; }
@@ -308,19 +317,18 @@
   #browse { grid-column: 1 / -1; min-width: 0; }
   .banner { position: relative; overflow: hidden; isolation: isolate; display: flex; align-items: flex-end; min-height: 300px; margin: 4px 0 8px; border-radius: 20px; background: var(--card); }
   .banner .bg { position: absolute; inset: -24px; width: calc(100% + 48px); height: calc(100% + 48px); object-fit: cover; filter: blur(16px) saturate(1.3) brightness(.75); z-index: -2; }
-  .banner::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(0deg, #0c0a1dee 0, #0c0a1d99 38%, transparent 80%), linear-gradient(90deg, #0c0a1d88, transparent 70%); }
+  .banner::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(0deg, #0a0d0fee 0, #0a0d0f99 38%, transparent 80%), linear-gradient(90deg, #0a0d0f88, transparent 70%); }
   .bannerBody { padding: 168px 18px 18px; max-width: 620px; }
   .banner .front { position: absolute; z-index: -1; top: 20px; left: 50%; width: 180px; aspect-ratio: 180 / 124; transform: translateX(-50%); border-radius: 12px; object-fit: cover; box-shadow: 0 10px 30px #000a; }
-  .banner .tag { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--accent2); }
+  .banner .tag { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
   .banner h2 { margin: 2px 0 4px; font-size: 26px; line-height: 1.1; letter-spacing: -.02em; text-shadow: 0 2px 12px #000a; overflow-wrap: anywhere; }
-  .banner .meta { color: #cfc9ee; font-size: 14px; }
-  .banner .desc { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 8px 0 0; color: #e4e0fa; font-size: 14px; }
+  .banner .meta { float: none; margin: 0; color: var(--soft); font-size: 14px; }
+  .banner .desc { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 8px 0 0; color: var(--soft); font-size: 14px; }
   .banner .acts, .sheetActs { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
   .banner .acts button, .sheetActs button { padding: 12px 18px; }
   .banner .acts button { flex: 1 1 0; white-space: nowrap; }
   .sheetActs #sheetPlay { flex: 1 1 100%; }
   .sheetActs .ghost { flex: 1 1 0; white-space: nowrap; }
-  .play { background: #fff; color: #0c0a1d; }
   #homeFind { display: flex; gap: 8px; margin: 0 0 10px; }
   #homeFind input { flex: 1; min-width: 0; }
   #homeFind .ghost { flex: none; padding-inline: 14px; }
@@ -337,7 +345,7 @@
   .tile b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 6px; font-size: 13px; line-height: 1.25; overflow-wrap: anywhere; }
   .tile small { display: block; color: var(--muted); font-size: 12px; }
   .tile .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: #0008; }
-  .tile .bar i { display: block; height: 100%; background: #ef4444; }
+  .tile .bar i { display: block; height: 100%; background: var(--accent); }
   .skel .cover::before { content: none; }
   .skel .cover, .skel b { background: linear-gradient(90deg, var(--card), var(--field), var(--card)) 0 0 / 200% 100%; animation: shimmer 1.6s linear infinite; }
   .skel b { height: 12px; width: 70%; border-radius: 6px; }
@@ -364,8 +372,8 @@
   .sheetPic::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, var(--card), transparent 55%); }
   .sheetBody { padding: 0 20px 22px; }
   .sheetBody h2 { font-size: 24px; letter-spacing: -.02em; margin: 6px 0 2px; overflow-wrap: anywhere; }
-  #sheetRate { color: #fbbf24; font-weight: 600; margin: 4px 0 0; }
-  #sheetDesc { color: #d6d1f0; font-size: 15px; margin: 14px 0 0; }
+  #sheetRate { color: var(--accent); font-weight: 600; margin: 4px 0 0; }
+  #sheetDesc { color: var(--soft); font-size: 15px; margin: 14px 0 0; }
   #sheetClose { position: absolute; z-index: 2; top: 12px; right: 12px; min-width: 44px; min-height: 44px; padding: 0; background: #0009; }
   /* Разделы стартового экрана одинаковы на телефоне и компьютере: показываем только выбранный во вкладках (снизу на телефоне, сверху на компьютере) */
   #join { position: relative; display: flex; flex-direction: column; }
@@ -380,21 +388,21 @@
   body.guest #tabs, body.guest #homeFind { display: none !important; }
   body.guest:not([data-tab=room]) { padding-bottom: 16px !important; }
   /* Плавающая капсула, как в Телеграме и Инстаграме; #tabPill — подсветка, которая скользит к выбранной вкладке */
-  #tabs { --pill: #3b2a78; display: none; position: fixed; z-index: 5; left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); max-width: 480px; margin-inline: auto; padding: 5px; border: 1px solid var(--line); border-radius: 34px; background: #17132ff0; box-shadow: 0 10px 30px #000a; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
-  #tabPill { position: absolute; top: 5px; bottom: 5px; left: 0; width: 0; border-radius: 28px; background: var(--pill); pointer-events: none; transition: transform .38s cubic-bezier(.3, 1.25, .5, 1), width .3s; }
-  #tabs button { position: relative; flex: 1; display: grid; justify-items: center; gap: 3px; padding: 6px 4px 5px; border-radius: 28px; background: none; color: #a29dc4; font-size: 11px; font-weight: 500; transition: transform .1s, color .2s; }
+  #tabs { display: none; position: fixed; z-index: 5; left: max(12px, env(safe-area-inset-left)); right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); max-width: 480px; margin-inline: auto; padding: 5px; border: 1px solid var(--line); border-radius: 34px; background: #10242af0; box-shadow: 0 10px 30px #000a; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+  #tabPill { position: absolute; top: 5px; bottom: 5px; left: 0; width: 0; border-radius: 28px; background: var(--field); pointer-events: none; transition: transform .38s cubic-bezier(.3, 1.25, .5, 1), width .3s; }
+  #tabs button { position: relative; flex: 1; display: grid; justify-items: center; gap: 3px; padding: 6px 4px 5px; border-radius: 28px; background: none; color: var(--muted); font-size: 11px; font-weight: 500; transition: transform .1s, color .2s; }
   #tabs [aria-current] > :first-child { animation: tabPop .42s cubic-bezier(.2, .9, .3, 1.2); }
   @keyframes tabPop { 0% { transform: scale(.72); } 55% { transform: scale(1.18) translateY(-2px); } 100% { transform: none; } }
-  #tabs [aria-current] { color: #fff; }
+  #tabs [aria-current] { color: var(--accent); }
   #tabs svg { width: 28px; height: 28px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   #tabs .f { fill: transparent; transition: fill .25s; }
   #tabs [aria-current] .f { fill: currentColor; } /* выбранная — залитая, как в приложениях */
-  #tabs [aria-current] .c { fill: var(--pill); stroke: var(--pill); }
+  #tabs [aria-current] .c { fill: var(--field); stroke: var(--field); }
   #tabs .dot { fill: currentColor; }
   #tabAva { width: 28px; height: 28px; font-size: 12px; box-shadow: none; }
-  #tabAva svg { color: #a29dc4; } /* человечок, пока не вошли: цвет как у остальных вкладок */
-  #tabs [aria-current] #tabAva svg { color: #fff; }
-  #tabs [aria-current] #tabAva { box-shadow: 0 0 0 2px var(--pill), 0 0 0 3.5px #fff; } /* кольцо вокруг аватарки, как в Инстаграме */
+  #tabAva svg { color: var(--muted); } /* человечок, пока не вошли: цвет как у остальных вкладок */
+  #tabs [aria-current] #tabAva svg { color: var(--accent); }
+  #tabs [aria-current] #tabAva { box-shadow: 0 0 0 2px var(--field), 0 0 0 3.5px var(--accent); } /* кольцо вокруг аватарки, как в Инстаграме */
   @media (min-width: 900px) { /* компьютер: шире, вкладки сверху */
     body { max-width: 1120px; padding-inline: 32px; }
     .banner { min-height: 400px; }
@@ -408,7 +416,7 @@
     .tile b { font-size: 14px; }
     .shelf h3 { font-size: 20px; }
     #filmSheet, .sheet { margin: auto; border-radius: 22px; }
-    .shelf .arrow { display: grid; place-items: center; position: absolute; z-index: 2; top: 50px; width: 44px; height: 118px; padding: 0; border-radius: 12px; background: #0c0a1dcc; font-size: 26px; opacity: 0; transition: opacity .2s; }
+    .shelf .arrow { display: grid; place-items: center; position: absolute; z-index: 2; top: 50px; width: 44px; height: 118px; padding: 0; border-radius: 12px; background: #0a0d0fcc; font-size: 26px; opacity: 0; transition: opacity .2s; }
     .shelf:hover .arrow, .shelf .arrow:focus-visible { opacity: 1; }
     .shelf .arrow.l { left: -22px; }
     .shelf .arrow.r { right: -22px; }
@@ -452,7 +460,7 @@
   #stage.fs .cTile { width: 140px; }
   #stage.calling:not(.film) { min-height: 190px; border-radius: 16px; background: #000; }
   #stage.calling:not(.film) #callTiles { position: static; flex-direction: row; flex-wrap: wrap; justify-content: center; padding: 64px 8px 12px; }
-  #ring { position: absolute; top: 60px; left: 50%; z-index: 6; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; width: max-content; max-width: 94%; padding: 10px 12px; border-radius: 16px; background: #1b1840f2; border: 1px solid var(--line); box-shadow: 0 10px 30px #000b; }
+  #ring { position: absolute; top: 60px; left: 50%; z-index: 6; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; width: max-content; max-width: 94%; padding: 10px 12px; border-radius: 16px; background: #19373ff2; border: 1px solid var(--line); box-shadow: 0 10px 30px #000b; }
   #ring[hidden], #callNote[hidden] { display: none; }
   #ring b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #ring button { flex: none; min-height: 44px; padding: 8px 14px; }
@@ -461,7 +469,7 @@
   #stage.fs { position: fixed; inset: 0; z-index: 60; width: 100%; height: 100dvh; margin: 0; background: #000; }
   #stage.fs > video { position: absolute; inset: 0; width: 100%; height: 100%; max-height: none; border-radius: 0; object-fit: contain; box-shadow: none; }
   #stage.fs { --chatW: 320px; }
-  #stage.fs #chatCard { position: absolute; right: 0; top: var(--vvt, 0px); height: var(--vvh, 100%); z-index: 3; box-sizing: border-box; display: flex; flex-direction: column; width: var(--chatW); margin: 0; padding: 10px 10px 10px 26px; border: 0; border-radius: 0; background: #0b0a1de8; backdrop-filter: blur(8px); overflow: hidden; visibility: hidden; transform: translateX(100%); transition: transform .25s, visibility 0s .25s; }
+  #stage.fs #chatCard { position: absolute; right: 0; top: var(--vvt, 0px); height: var(--vvh, 100%); z-index: 3; box-sizing: border-box; display: flex; flex-direction: column; width: var(--chatW); margin: 0; padding: 10px 10px 10px 26px; border: 0; border-radius: 0; background: #0a0d0fe8; backdrop-filter: blur(8px); overflow: hidden; visibility: hidden; transform: translateX(100%); transition: transform .25s, visibility 0s .25s; }
   #stage.fs.chat #chatCard { visibility: visible; transform: none; transition-delay: 0s; }
   #stage.fs.chat #stageBar, #stage.fs.chat #callTiles { right: calc(var(--chatW) + 8px); }
   #stage.fs #chatCard .callGo { display: none; }
@@ -478,12 +486,12 @@
   /* Друзья и истории в профиле */
   .socRow { display: flex; gap: 8px; margin: 14px 0 0; }
   .socRow button { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; }
-  .socRow b { color: var(--accent2); }
+  .socRow b { color: var(--tint); }
   #reqDot, #tabAva.dot::after { width: 10px; height: 10px; border-radius: 50%; background: #ef4444; border: 2px solid var(--card); box-sizing: content-box; }
   #reqDot { position: absolute; top: -5px; right: -5px; }
   #tabAva.dot::after { content: ""; position: absolute; top: -3px; right: -3px; }
   .ava.ring { isolation: isolate; }
-  .ava.ring::before { content: ""; position: absolute; inset: -6px; z-index: -1; border-radius: 50%; background: conic-gradient(#f9ce34, #ee2a7b, #6228d7, #f9ce34); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); } /* кольцо-«бублик»: аватарка внутри не закрыта */
+  .ava.ring::before { content: ""; position: absolute; inset: -6px; z-index: -1; border-radius: 50%; background: conic-gradient(#ffd9a0, var(--accent), #e4572e, #ffd9a0); -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px)); } /* кольцо-«бублик»: аватарка внутри не закрыта */
   .sheet { box-sizing: border-box; width: 100%; max-width: 560px; margin: auto auto 0; padding: 20px 18px 24px; border: 1px solid var(--line); border-radius: 22px 22px 0 0; background: var(--card); color: var(--text); box-shadow: 0 -10px 60px #000c; overflow: hidden auto; max-height: 92dvh; }
   .sheet::backdrop { background: #000b; }
   .sheet[open] { animation: sheetUp .32s cubic-bezier(.2, .8, .3, 1); }
@@ -508,7 +516,7 @@
   #addPerson { flex: none; min-width: 44px; min-height: 44px; padding: 0; background: var(--field); }
   #frTabs { display: flex; margin: 10px 0 8px; border-bottom: 1px solid var(--line); }
   #frTabs button { flex: 1; min-height: 44px; padding: 8px 2px; background: none; border-radius: 0; border-bottom: 2px solid transparent; color: var(--muted); font-size: 13px; white-space: nowrap; }
-  #frTabs button[aria-pressed=true] { color: #fff; border-color: #fff; }
+  #frTabs button[aria-pressed=true] { color: #fff; border-color: var(--accent); }
   #frSearch { width: 100%; box-sizing: border-box; margin: 4px 0 6px; }
   #pfTop { display: grid; justify-items: center; gap: 4px; margin: 8px 0 16px; text-align: center; }
   #pfTop h2 { margin: 6px 0 0; overflow-wrap: anywhere; }
@@ -638,10 +646,10 @@
   <div id="invited" class="card" hidden>
     <h2>Вас пригласили посмотреть фильм <span aria-hidden="true">🍿</span></h2>
     <div id="inviteAuth" hidden>
-      <button type="button" data-auth="register" style="width:100%">Зарегистрироваться</button>
+      <button type="button" data-auth="register" class="main" style="width:100%">Зарегистрироваться</button>
       <button type="button" data-auth="login" class="ghost" style="width:100%;margin-top:10px">Войти</button>
     </div>
-    <button id="go" style="width:100%" hidden>Войти в комнату</button>
+    <button id="go" class="main" style="width:100%" hidden>Войти в комнату</button>
   </div>
   </div>
 </div>
@@ -669,7 +677,7 @@
       <p id="socNote" class="note" role="status"></p>
     </div>
     <div id="authLinks" hidden>
-      <button type="button" data-auth="register" style="width:100%">Зарегистрироваться</button>
+      <button type="button" data-auth="register" class="main" style="width:100%">Зарегистрироваться</button>
       <button type="button" data-auth="login" class="ghost" style="width:100%;margin-top:10px">Войти</button>
     </div>
   </div>
@@ -689,7 +697,7 @@
   <div id="create" class="side" data-pane="rooms">
     <div class="card">
       <h2><span aria-hidden="true">👥</span> Комната по приглашению</h2>
-      <button id="newPrivate" style="width:100%">Создать и пригласить</button>
+      <button id="newPrivate" class="main" style="width:100%">Создать и пригласить</button>
     </div>
     <div class="card">
       <h2><span aria-hidden="true">🌍</span> Открытая комната</h2>
@@ -730,7 +738,7 @@
         <div id="myStars"></div>
         <label for="reviewText">Ваш отзыв</label>
         <textarea id="reviewText" maxlength="1000" rows="3" placeholder="Что понравилось, а что нет?"></textarea>
-        <button id="reviewSend" style="width:100%;margin-top:10px">Сохранить</button>
+        <button id="reviewSend" class="main" style="width:100%;margin-top:10px">Сохранить</button>
         <p id="reviewMsg" class="note" role="status"></p>
       </form>
       <div id="reviews"></div>
@@ -746,7 +754,7 @@
     <span id="dmAva" hidden></span>
     <p id="status" role="status" tabindex="-1"></p>
   </div>
-  <button id="share">Пригласить друзей</button>
+  <button id="share" class="main">Пригласить друзей</button>
   </div>
 
   <div class="card" id="filmCard">
@@ -770,7 +778,7 @@
       <button type="button" id="fsBtn" aria-label="На весь экран">⛶</button>
     </div>
     <div id="callTiles"></div>
-    <div id="ring" role="alert" hidden><b id="ringWho"></b><button type="button" id="ringYes">Принять</button><button type="button" id="ringNo" class="ghost">Отклонить</button></div>
+    <div id="ring" role="alert" hidden><b id="ringWho"></b><button type="button" id="ringYes" class="main">Принять</button><button type="button" id="ringNo" class="ghost">Отклонить</button></div>
     <p id="callNote" role="status" hidden></p>
   </div>
   <div id="playerBar" hidden>
@@ -799,7 +807,7 @@
     <button type="button" id="emojiBtn" class="ghost" aria-label="Смайлики" aria-expanded="false" aria-controls="emojis">😊</button>
     <label id="photoBtn" class="ghost"><span aria-hidden="true">📷</span><input id="photoInput" type="file" accept="image/*" aria-label="Отправить фото"></label>
     <input id="text" maxlength="500" autocomplete="off" enterkeyhint="send" placeholder="Сообщение…" aria-label="Сообщение">
-    <button id="send" aria-label="Отправить">➤</button>
+    <button id="send" class="main" aria-label="Отправить">➤</button>
     <button type="button" id="mic" hidden aria-label="Записать голосовое">🎤</button>
   </form>
   <div id="emojis" role="group" hidden aria-label="Смайлики"></div>
@@ -841,10 +849,11 @@
       <div id="sling" aria-hidden="true">
         <svg><path id="slBox"/><path id="slBand"/><g id="slBall"></g><circle id="slRing" r="14" pathLength="100" stroke-dasharray="0 100" opacity="0"/></svg>
       </div>
-      <input id="aPass" type="password" maxlength="128" autocomplete="current-password" required>
+      <input id="aPass" type="password" maxlength="128" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+      <button type="button" id="passEye" aria-label="Показать пароль" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="slash" d="M4 4l16 16"/></svg></button>
     </div>
     <p id="authMsg" role="alert" hidden></p>
-    <button id="authGo">Войти</button>
+    <button id="authGo" class="main">Войти</button>
     <button type="button" id="authForgot" class="link">Забыли пароль?</button>
     <button type="button" id="authSwitch" class="link">Нет аккаунта? Зарегистрироваться</button>
   </form>
@@ -853,7 +862,7 @@
     <p class="note">Если забудете пароль, войти можно будет только с этим кодом. Сделайте скриншот или запишите его — больше он не покажется.</p>
     <p id="codeOut"></p>
     <button type="button" id="codeCopy" class="ghost">Скопировать код</button>
-    <button type="button" id="codeDone">Я сохранил код</button>
+    <button type="button" id="codeDone" class="main">Я сохранил код</button>
   </div>
 </dialog>
 <dialog id="nickGate" aria-labelledby="gateTitle">
@@ -862,7 +871,7 @@
     <label for="gNick">Ник</label>
     <input id="gNick" maxlength="20" placeholder="например: anna_1" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false">
     <p id="gMsg" role="alert" hidden></p>
-    <button id="gGo">Сохранить</button>
+    <button id="gGo" class="main">Сохранить</button>
     <button type="button" id="gOut" class="link">Выйти из аккаунта</button>
   </form>
 </dialog>
@@ -901,7 +910,7 @@
 <dialog id="friendSheet" class="sheet" aria-labelledby="pfName">
   <button type="button" class="sheetX" aria-label="Закрыть">✕</button>
   <div id="pfTop"><span id="pfAva"></span><h2 id="pfName"></h2><p id="pfNick" class="note"></p></div>
-  <div class="socRow"><button type="button" id="pfWrite">Написать</button><button type="button" id="pfDel" class="ghost">Убрать из друзей</button></div>
+  <div class="socRow"><button type="button" id="pfWrite" class="main">Написать</button><button type="button" id="pfDel" class="ghost">Убрать из друзей</button></div>
 </dialog>
 <dialog id="fwdSheet" class="sheet" aria-labelledby="fwdTitle">
   <button type="button" class="sheetX" aria-label="Закрыть">✕</button>
@@ -925,7 +934,7 @@
   <label class="addPreview" for="storyFile" aria-label="Выбрать другое фото"><img id="addPic" alt="Предпросмотр истории"><p id="addOverlay" class="svText"></p></label>
   <label for="addText" style="margin-top:12px">Текст на фото</label>
   <input id="addText" maxlength="120" placeholder="Например: Смотрю Носферату" autocomplete="off">
-  <button type="button" id="addGo" style="width:100%;margin-top:12px" disabled>Опубликовать</button>
+  <button type="button" id="addGo" class="main" style="width:100%;margin-top:12px" disabled>Опубликовать</button>
   <p id="addMsg" class="note" role="status"></p>
 </dialog>
 <dialog id="storyView" aria-label="История">
@@ -1078,7 +1087,7 @@ function openAuth(mode) {
   $('authMsg').hidden = true;
   $('aPass').removeAttribute('aria-invalid');
   if (!$('auth').open) $('auth').showModal();
-  paintSling(); // после открытия: у закрытого окна нет размеров
+  showPass(false); // после открытия: у закрытого окна нет размеров
   (noLogin ? $('aPass') : $('aLogin')).focus();
 }
 document.querySelectorAll('[data-auth]').forEach((b) => { b.onclick = () => openAuth(b.dataset.auth); });
@@ -1196,7 +1205,9 @@ const tween = (from, to, ms, fn) => new Promise((done) => {
 });
 let pull = 0; // насколько прогнута нижняя линия поля: 0 — прямая, 1 — оттянута
 let gap = 12; // место под один знак
-let bullet = 0; // ширина родной точки: у браузеров разная, поэтому меряем
+let bullet = 0; // ширина родного знака: у браузеров разная, поэтому меряем
+let shown = false; // пароль показан «глазом»
+const EYE = 46; // место под «глаз» справа
 let lastTimer;
 function bulletWidth() {
   const probe = $('aPass').cloneNode();
@@ -1225,21 +1236,21 @@ function setPull(p) {
   [...$('slBall').children].forEach((d, i) => {
     const at = x(i + 0.5);
     d.setAttribute('transform', `translate(${at} ${h / 2 + dip(at)})`);
-    d.style.opacity = at < 8 || at > w - 8 ? 0 : ''; // очень длинный пароль прокручен внутри поля
+    d.style.opacity = at < 8 || at > w - EYE ? 0 : ''; // очень длинный пароль прокручен внутри поля
   });
   a.style.transform = `translateY(${dip(x(a.selectionEnd))}px)`; // самого поля не видно, сдвигается только курсор
 }
-function setDots(n, last = '') { // точек столько же, сколько знаков; last — последний знак, пока его видно
+function setDots(n, seen = '') { // точек столько же, сколько знаков; seen — конец пароля, который видно буквами
   clearTimeout(lastTimer);
   const a = $('aPass');
   bullet ||= bulletWidth();
-  gap = Math.max(5, Math.min(12, (a.clientWidth - 30) / n)); // длинный пароль: точки мельче и ближе
+  gap = Math.max(shown ? 10 : 5, Math.min(12, (a.clientWidth - 14 - EYE) / n)); // длинный пароль: точки мельче и ближе
   a.style.letterSpacing = `${gap - bullet}px`; // невидимые родные точки стоят ровно под нашими: курсор и нажатие попадают куда надо
   $('passBox').classList.toggle('dots', n > 0);
   $('slBall').replaceChildren(...Array.from({ length: n }, (_, i) => {
-    const seen = last && i === n - 1;
-    const d = document.createElementNS('http://www.w3.org/2000/svg', seen ? 'text' : 'circle');
-    if (seen) d.textContent = last;
+    const ch = seen[i - n + seen.length];
+    const d = document.createElementNS('http://www.w3.org/2000/svg', ch ? 'text' : 'circle');
+    if (ch) d.textContent = ch;
     else d.setAttribute('r', Math.min(4, gap * 0.34));
     return d;
   }));
@@ -1252,7 +1263,7 @@ function paintSling(last) { // живая подсказка при наборе
   $('slBall').style.opacity = '';
   $('slBall').getAnimations().forEach((a) => a.cancel());
   $('sling').className = authMode === 'register' && v.length >= 8 ? (weakReason(v) ? 'weak' : 'ok') : '';
-  setDots(v.length, last);
+  setDots(v.length, shown ? v : last);
   setPull(slingOn() ? Math.min(v.length / 8, 1) : 0);
 }
 $('aPass').addEventListener('input', () => {
@@ -1266,6 +1277,20 @@ $('aPass').addEventListener('input', () => {
   $('authMsg').hidden = true; // пароль меняют: прежняя ошибка уже не про него
   $('aPass').removeAttribute('aria-invalid');
 });
+function showPass(on) {
+  const a = $('aPass');
+  const { selectionStart, selectionEnd } = a;
+  shown = on;
+  bullet = 0; // у букв другая ширина
+  $('passBox').classList.toggle('shown', on);
+  $('passEye').setAttribute('aria-pressed', on);
+  a.type = on ? 'text' : 'password';
+  a.setSelectionRange(selectionStart, selectionEnd); // смена type сбрасывает курсор
+  paintSling();
+  if (selectionEnd === a.value.length) a.scrollLeft = a.scrollWidth; // длинный пароль: конец с курсором на виду
+}
+$('passEye').onmousedown = (e) => e.preventDefault(); // клавиатура телефона не прячется
+$('passEye').onclick = () => showPass(!shown);
 $('aPass').addEventListener('scroll', () => setPull(pull));
 document.addEventListener('selectionchange', () => { if (document.activeElement === $('aPass')) setPull(pull); }); // курсор передвинули
 new ResizeObserver(() => { if (!$('sling').classList.contains('curl')) paintSling(); }).observe($('passBox'));
@@ -1299,6 +1324,7 @@ const openRing = () => {
 $('authForm').onsubmit = async (e) => {
   e.preventDefault();
   $('authGo').disabled = true;
+  if (shown) showPass(false);
   let curled;
   try {
     if (authMode === 'register') {
@@ -3297,7 +3323,7 @@ function paintFilm(d) {
     const a = document.createElement('span');
     a.className = 'ava';
     a.setAttribute('aria-hidden', 'true');
-    a.style.backgroundColor = 'var(--fill2)';
+    a.style.backgroundColor = 'var(--teal)';
     a.textContent = ([...r.name][0] || '?').toUpperCase();
     setPhoto(a, r.ava);
     const box = document.createElement('div');
@@ -3778,7 +3804,7 @@ function renderShelves() {
     $('banner').hidden = true;
     const p = document.createElement('div');
     p.className = 'card loginHint';
-    p.innerHTML = '<h2>Фильмы ждут вас <span aria-hidden="true">🍿</span></h2><p class="note">Войдите в аккаунт, чтобы открыть каталог и смотреть вместе с друзьями.</p><button type="button" data-open="register" style="width:100%">Зарегистрироваться</button><button type="button" data-open="login" class="ghost" style="width:100%;margin-top:10px">Войти</button>';
+    p.innerHTML = '<h2>Фильмы ждут вас <span aria-hidden="true">🍿</span></h2><p class="note">Войдите в аккаунт, чтобы открыть каталог и смотреть вместе с друзьями.</p><button type="button" data-open="register" class="main" style="width:100%">Зарегистрироваться</button><button type="button" data-open="login" class="ghost" style="width:100%;margin-top:10px">Войти</button>';
     p.querySelectorAll('[data-open]').forEach((b) => { b.onclick = () => openAuth(b.dataset.open); });
     return box.replaceChildren(p);
   }

@@ -382,27 +382,42 @@ test('два телефона смотрят синхронно', async (t) => {
       assert.strictEqual(await host.locator('#slBall circle').count(), pass.length);
     }
     // Прогибается нижняя линия самого поля: точки в середине ниже крайней левой и стоят там же, где родные знаки (иначе курсор был бы мимо).
-    const bend = await host.evaluate(() => {
+    const bendOf = () => host.evaluate(() => {
       const box = (e) => e.getBoundingClientRect();
       const [field, line] = ['aPass', 'slBand'].map((id) => box(document.getElementById(id)));
-      const dots = [...document.querySelectorAll('#slBall circle')].map(box);
+      const dots = [...document.querySelectorAll('#slBall > *')].map(box);
+      const mid = (d) => d.left + d.width / 2;
       const probe = document.getElementById('aPass').cloneNode();
       probe.value = 'x'.repeat(100);
       probe.style.cssText += 'width:20px;padding:0;border:0';
       document.getElementById('aPass').after(probe);
       const step = probe.scrollWidth / 100;
       probe.remove();
-      return { left: line.left - field.left, right: field.right - line.right, sag: line.height, first: dots[0].top, last: dots.at(-1).top, drift: dots[1].left - dots[0].left - step };
+      return { left: line.left - field.left, right: field.right - line.right, sag: line.height, first: dots[0].top, last: dots.at(-1).top, drift: mid(dots[1]) - mid(dots[0]) - step };
     });
+    const bend = await bendOf();
     assert.ok(Math.abs(bend.left) < 8 && Math.abs(bend.right) < 8 && bend.sag > 12, `линия не на поле: ${JSON.stringify(bend)}`);
     assert.ok(bend.last > bend.first + 5 && Math.abs(bend.drift) < 0.1, `точки не вдоль линии: ${JSON.stringify(bend)}`);
     await host.fill('#aPass', '');
     await host.locator('#aPass').pressSequentially('ab'); // телефон: последний знак видно около секунды, потом точка
     assert.strictEqual(await host.textContent('#slBall'), 'b');
     await host.waitForFunction(() => document.querySelectorAll('#slBall circle').length === 2);
+    // «Глаз» показывает пароль буквами вдоль той же линии; второе нажатие прячет, курсор остаётся в поле на своём месте.
+    await host.fill('#aPass', 'iW-Кино8');
+    await host.evaluate(() => document.getElementById('aPass').setSelectionRange(3, 3));
+    await host.click('#passEye');
+    assert.deepStrictEqual(await host.evaluate(() => { const a = document.getElementById('aPass'); return [a.type, document.getElementById('slBall').textContent, a.selectionStart, document.activeElement === a]; }), ['text', 'iW-Кино8', 3, true]);
+    assert.strictEqual(await host.getAttribute('#passEye', 'aria-pressed'), 'true');
+    const letters = await bendOf();
+    assert.ok(letters.last > letters.first + 5 && Math.abs(letters.drift) < 0.6, `буквы не там, где курсор: ${JSON.stringify(letters)}`);
+    await host.click('#passEye');
+    assert.strictEqual(await host.getAttribute('#aPass', 'type'), 'password');
+    assert.strictEqual(await host.locator('#slBall circle').count(), 8);
+    await host.click('#passEye'); // показанный пароль при отправке прячется сам
     await host.fill('#aPass', 'long-password');
     await host.click('#authGo');
     await host.waitForSelector('#codeView:not([hidden])'); // код восстановления показывается один раз
+    assert.strictEqual(await host.getAttribute('#aPass', 'type'), 'password');
     const code = await host.textContent('#codeOut');
     assert.match(code, /^\w{4}-\w{4}-\w{4}-\w{4}$/);
     await host.keyboard.press('Escape');
