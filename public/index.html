@@ -156,6 +156,13 @@
   #codeLink { justify-self: start; margin-top: 4px; font-size: 14px; }
   #authClose { position: absolute; top: 12px; right: 12px; min-width: 44px; min-height: 44px; padding: 0; background: var(--field); }
   #authMsg, #gMsg { color: #fca5a5; margin: 10px 0 0; }
+  /* Регистрация: резинка-рогатка под полем пароля. Слабый пароль она выбрасывает, сильный сворачивается в кольцо. */
+  #sling { height: 64px; margin: 6px 0 0; color: var(--muted); transition: color .25s; }
+  #sling.weak { color: #f87171; } #sling.ok { color: #34d399; }
+  #sling svg { display: block; width: 100%; height: 100%; overflow: visible; }
+  #sling .post, #slBall circle { fill: currentColor; }
+  #slRing, #slBall { transform-box: fill-box; transform-origin: center; }
+  #sling .post { transition: opacity .2s; } #sling.curl .post { opacity: 0; }
   #share { width: 100%; }
   #chat { max-height: max(36dvh, 240px); overflow-y: auto; margin: 8px -4px 0; padding: 0 4px; }
   .line { display: flex; gap: 8px; align-items: flex-end; margin: 6px 0; }
@@ -764,6 +771,14 @@
     </div>
     <label for="aPass" id="aPassLabel">Пароль</label>
     <input id="aPass" type="password" maxlength="128" autocomplete="current-password" required>
+    <div id="sling" aria-hidden="true" hidden>
+      <svg viewBox="0 0 240 64" preserveAspectRatio="xMidYMid meet">
+        <path id="slBand" d="M24 20 Q120 20 216 20" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
+        <circle class="post" cx="24" cy="20" r="7"/><circle class="post" cx="216" cy="20" r="7"/>
+        <g id="slBall"><circle cx="106" cy="20" r="5"/><circle cx="120" cy="20" r="5"/><circle cx="134" cy="20" r="5"/></g>
+        <circle id="slRing" cx="120" cy="32" r="22" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100" opacity="0"/>
+      </svg>
+    </div>
     <p id="authMsg" role="alert" hidden></p>
     <button id="authGo">Войти</button>
     <button type="button" id="authForgot" class="link">Забыли пароль?</button>
@@ -998,6 +1013,8 @@ function openAuth(mode) {
   $('authSwitch').textContent = m.other || '';
   $('authMsg').hidden = true;
   $('aPass').removeAttribute('aria-invalid');
+  $('sling').hidden = mode !== 'register';
+  paintSling();
   if (!$('auth').open) $('auth').showModal();
   (noLogin ? $('aPass') : $('aLogin')).focus();
 }
@@ -1061,10 +1078,77 @@ async function tgCheck() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden && tgPoll) tgCheck(); });
 $('auth').addEventListener('close', tgStop);
 
+// Пароль при регистрации: слабый «выбрасывается рогаткой» и не отправляется, сильный сворачивается в кольцо.
+// shortcut: силу проверяет только браузер, сервер по-прежнему берёт любой пароль от 8 знаков; для настоящей границы нужна такая же проверка в accounts.js.
+const COMMON_PASS = new Set(['12345678', '123456789', '1234567890', '12341234', '11111111', '00000000', '88888888', 'password', 'password1', 'qwertyui', 'qwerty123', 'qwertyuiop', '1q2w3e4r', 'abc12345', 'iloveyou', 'йцукенгш', 'йцукенгшщ']);
+function weakReason(p) {
+  if (p.length < 8) return 'Пароль — от 8 знаков';
+  if (/^(.)\1*$/su.test(p)) return 'Слабый пароль: один и тот же знак';
+  if (/^\d+$/.test(p)) return 'Слабый пароль: одни цифры';
+  if (p.length < 12 && /^\p{L}+$/u.test(p)) return 'Слабый пароль: одни буквы, добавьте цифру или знак';
+  if (COMMON_PASS.has(p.toLowerCase())) return 'Слабый пароль: его знают все';
+  return '';
+}
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const tween = (from, to, ms, fn) => new Promise((done) => {
+  if (still()) { fn(to); return done(); }
+  const t0 = performance.now();
+  const step = (t) => {
+    const k = Math.min((t - t0) / ms, 1);
+    fn(from + (to - from) * (1 - (1 - k) ** 3));
+    k < 1 ? requestAnimationFrame(step) : done();
+  };
+  requestAnimationFrame(step);
+});
+function setPull(p) { // резинка провисает вниз на p (0 — прямая, 1 — оттянута), снаряд сидит посередине
+  $('slBand').setAttribute('d', `M24 20 Q120 ${20 + p * 34} 216 20`);
+  $('slBall').style.transform = `translateY(${p * 17}px)`;
+}
+function paintSling() { // живая подсказка при наборе: чем длиннее пароль, тем сильнее оттянута резинка
+  const v = $('aPass').value;
+  const ring = $('slRing');
+  ring.getAnimations().forEach((a) => a.cancel());
+  ring.setAttribute('opacity', '0');
+  $('slBand').style.opacity = $('slBall').style.opacity = '';
+  $('slBall').getAnimations().forEach((a) => a.cancel());
+  $('sling').className = v.length >= 8 ? (weakReason(v) ? 'weak' : 'ok') : '';
+  setPull(Math.min(v.length / 8, 1));
+}
+$('aPass').addEventListener('input', () => {
+  if (authMode !== 'register') return;
+  paintSling();
+  $('authMsg').hidden = true; // пароль меняют: прежняя ошибка уже не про него
+  $('aPass').removeAttribute('aria-invalid');
+});
+async function fling(len) { // слабый пароль (len знаков) улетает
+  const ball = $('slBall');
+  $('sling').className = 'weak';
+  await tween(Math.min(len / 8, 1), 1, 150, setPull);
+  if (still()) return paintSling();
+  const fly = ball.animate([{ transform: 'translate(0,17px)', opacity: 1 }, { transform: 'translate(50px,-200px) rotate(200deg)', opacity: 1, offset: 0.7 }, { transform: 'translate(75px,-300px) rotate(300deg)', opacity: 0 }], { duration: 650, easing: 'cubic-bezier(.2,.7,.4,1)', fill: 'forwards' });
+  await tween(1, -0.4, 120, setPull);
+  await tween(-0.4, 0, 200, setPull);
+  await fly.finished.catch(() => {});
+}
+const curl = () => { // сильный: линия сворачивается в кольцо
+  $('sling').className = 'ok curl';
+  if (still()) return Promise.resolve();
+  $('slBall').style.opacity = 0;
+  $('slBand').style.opacity = 0;
+  $('slRing').setAttribute('opacity', '1');
+  return $('slRing').animate([{ strokeDasharray: '0 100', transform: 'scale(.5)' }, { strokeDasharray: '100 0', transform: 'scale(1)' }], { duration: 600, easing: 'ease-in-out', fill: 'forwards' }).finished.catch(() => {});
+};
+const openRing = () => (still() ? Promise.resolve() : $('slRing').animate([{ transform: 'scale(1)', opacity: 1 }, { transform: 'scale(7)', opacity: 0 }], { duration: 380, easing: 'ease-in', fill: 'forwards' }).finished.catch(() => {}));
+
 $('authForm').onsubmit = async (e) => {
   e.preventDefault();
   $('authGo').disabled = true;
+  let curled;
   try {
+    if (authMode === 'register') {
+      const why = weakReason($('aPass').value);
+      if (why) throw Object.assign(new Error(why), { weak: true }); // слабый пароль на сервер не уходит
+    }
     const body = authMode === 'code' || authMode === 'delete' ? { password: $('aPass').value }
       : { login: $('aLogin').value, tg: tgToken, password: $('aPass').value, code: $('aCode').value, name: $('name').value.trim(), nick: $('aNick').value };
     if (authMode === 'delete') {
@@ -1073,7 +1157,9 @@ $('authForm').onsubmit = async (e) => {
       $('auth').close();
       return showAccount(null);
     }
+    if (authMode === 'register') curled = curl();
     const { user, code } = await authApi(authMode, body);
+    if (curled) { await curled; await openRing(); }
     $('aPass').value = '';
     $('aCode').value = '';
     $('aNick').value = '';
@@ -1094,6 +1180,12 @@ $('authForm').onsubmit = async (e) => {
     $('aPass').removeAttribute('aria-invalid');
     $((authMode === 'register' && /ник/i.test(err.message) ? 'aNick' : 'aPass')).setAttribute('aria-invalid', 'true');
     setTimeout(() => { $('authMsg').textContent = err.message; $('authMsg').hidden = false; }, 50);
+    if (err.weak) {
+      const n = $('aPass').value.length;
+      $('aPass').value = '';
+      $('aPass').focus();
+      fling(n).then(paintSling);
+    } else if (curled) paintSling(); // ошибка сервера: кольцо снова линия
   } finally {
     $('authGo').disabled = false;
   }

@@ -349,6 +349,13 @@ test('два телефона смотрят синхронно', async (t) => {
     await host.fill('#aPass', '123');
     await host.click('#authGo');
     await host.waitForFunction(() => /от 8/.test(document.getElementById('authMsg').textContent));
+    await host.fill('#aPass', '12345678'); // слабый: рогатка выбрасывает пароль, запрос не уходит
+    await host.click('#authGo');
+    await host.waitForFunction(() => /одни цифры/.test(document.getElementById('authMsg').textContent));
+    await host.waitForFunction(() => document.getElementById('aPass').value === ''); // поле очистилось
+    assert.ok(await host.isHidden('#codeView'));
+    await host.fill('#aPass', 'long-password');
+    assert.strictEqual(await host.getAttribute('#sling', 'class'), 'ok'); // сильный пароль: резинка зелёная
     await host.fill('#aPass', 'long-password');
     await host.click('#authGo');
     await host.waitForSelector('#codeView:not([hidden])'); // код восстановления показывается один раз
@@ -1005,6 +1012,8 @@ test('два телефона смотрят синхронно', async (t) => {
     await a.click('#fsBtn');
     await a.waitForSelector('#stage:not(.fs)');
     assert.ok(await a.evaluate(() => document.getElementById('chatCard').closest('#stage') === null)); // чат вернулся на своё место
+
+    await a.waitForFunction(() => !document.fullscreenElement); // браузер выходит из полного экрана не мгновенно
 
     // iPhone: настоящего полного экрана у элемента нет — сцена просто закрывает весь экран, Esc выходит.
     await a.evaluate(() => { delete Element.prototype.requestFullscreen; delete Element.prototype.webkitRequestFullscreen; });
