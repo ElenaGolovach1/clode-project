@@ -1156,8 +1156,9 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && tg
 $('auth').addEventListener('close', tgStop);
 
 // Звуки рогатки собираем в браузере (Web Audio): без файлов. Не умеет или запретил — окно работает молча.
+// Уровень 0.5 — вровень с обычным видео (около −14 LUFS): тише или громче делает только телефон.
 let actx;
-function beep(from, to, ms, type, vol, delay = 0) {
+function beep(from, to, ms, type, delay = 0) {
   try {
     actx ||= new (window.AudioContext || window.webkitAudioContext)();
     if (actx.state !== 'running') actx.resume().catch(() => {});
@@ -1169,7 +1170,7 @@ function beep(from, to, ms, type, vol, delay = 0) {
     osc.frequency.setValueAtTime(from, t);
     osc.frequency.exponentialRampToValueAtTime(to, end);
     gain.gain.setValueAtTime(0.0001, t); // плавные края, иначе щёлкает
-    gain.gain.exponentialRampToValueAtTime(vol, t + Math.min(0.02, ms / 4000));
+    gain.gain.exponentialRampToValueAtTime(0.5, t + Math.min(0.02, ms / 4000));
     gain.gain.exponentialRampToValueAtTime(0.0001, end);
     osc.connect(gain);
     gain.connect(actx.destination);
@@ -1178,10 +1179,10 @@ function beep(from, to, ms, type, vol, delay = 0) {
   } catch { /* без звука */ }
 }
 const SND = {
-  pull: (n) => beep(110 + n * 22, 130 + n * 26, 60, 'triangle', 0.05),
-  fling: () => { beep(320, 70, 110, 'square', 0.07, 150); beep(500, 2200, 480, 'sine', 0.06, 170); }, // щелчок и свист: резинка срывается через 150 мс
-  curl: () => beep(260, 780, 560, 'sine', 0.07),
-  open: () => { beep(784, 784, 160, 'sine', 0.08); beep(1175, 1175, 320, 'sine', 0.08, 110); },
+  pull: (n) => beep(110 + n * 22, 130 + n * 26, 60, 'triangle'),
+  fling: () => { beep(320, 70, 110, 'square', 150); beep(500, 2200, 480, 'sine', 170); }, // щелчок и свист: резинка срывается через 150 мс
+  curl: () => beep(260, 780, 560, 'sine'),
+  open: () => { beep(784, 784, 160, 'sine'); beep(1175, 1175, 320, 'sine', 110); },
 };
 $('auth').addEventListener('close', () => setTimeout(() => { if (!$('auth').open) actx?.suspend().catch(() => {}); }, 800)); // дозвучало — не держим звук включённым, пока смотрят фильм
 

@@ -660,6 +660,19 @@ test('два телефона смотрят синхронно', async (t) => {
     await passIs('');
     await d.waitForFunction(() => document.getElementById('slBall').getAnimations().length > 0 && document.getElementById('slBall').childElementCount === 8); // летят все восемь точек
     assert.ok(await d.evaluate(() => window.beeps) >= 4); // набор, кольцо, щелчок и свист
+    // Звуки не приглушены (громкость задаёт телефон) и не хрипят: пик каждого между 0,3 и 1.
+    const peaks = await d.evaluate(async () => {
+      const was = actx;
+      const list = [];
+      for (const play of Object.values(SND)) {
+        actx = new OfflineAudioContext(1, 57600, 48000);
+        play(8);
+        list.push((await actx.startRendering()).getChannelData(0).reduce((m, x) => Math.max(m, Math.abs(x)), 0));
+      }
+      actx = was;
+      return list;
+    });
+    assert.ok(peaks.length === 4 && peaks.every((x) => x > 0.3 && x < 1), `громкость звуков: ${peaks}`);
     await d.route('**/api/login', (r) => r.abort());
     await d.fill('#aPass', 'long-password');
     assert.strictEqual(await d.getAttribute('#sling', 'class'), ''); // на входе без красного и зелёного
