@@ -14,7 +14,7 @@ const social = require('./social');
 const PAGE_SCRIPT = /<script>([\s\S]*?)<\/script>/.exec(fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8'))[1];
 const SCRIPT_HASH = crypto.createHash('sha256').update(PAGE_SCRIPT).digest('base64');
 const PAGE_HEADERS = {
-  'content-security-policy': `default-src 'self'; script-src 'self' 'sha256-${SCRIPT_HASH}'; style-src 'unsafe-inline'; img-src 'self' blob: data:; media-src http: https: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
+  'content-security-policy': `default-src 'self'; script-src 'self' 'sha256-${SCRIPT_HASH}'; style-src 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
   'referrer-policy': 'no-referrer', // код комнаты из адреса не утекает на сайты с видео
   'x-content-type-options': 'nosniff',
   'strict-transport-security': 'max-age=31536000', // браузер больше не откроет сайт по незащищённому http
@@ -113,26 +113,45 @@ function announceViewers(r) {
   for (const c of r.clients) send(c, { type: 'viewers', n: list.length, mode: r.mode, title: r.title, members: list, epoch: r.epoch });
 }
 
+// Фильм в комнате — только с нашего сайта: хозяин чужого адреса узнал бы IP всех зрителей и показал бы им что угодно.
+const videoPath = (id, file) => `/video?${new URLSearchParams({ id, file })}`;
+function filmPath(raw) {
+  let u;
+  try { u = new URL(raw, 'http://localhost'); } catch { return null; }
+  const id = u.searchParams.get('id') || '', file = u.searchParams.get('file');
+  return u.pathname === '/video' && ID.test(id) && isVideoPath(file) ? videoPath(id, file) : null;
+}
+
 function parseState(body, prev) {
   let s;
   try { s = JSON.parse(body); } catch { return null; }
   if (!s || typeof s.playing !== 'boolean' || !Number.isFinite(s.time) || s.time < 0) return null;
-  let url = prev ? prev.url : '';
-  if (s.url !== undefined) {
-    if (typeof s.url !== 'string' || s.url.length > 2000 || !/^https?:\/\//i.test(s.url)) return null;
-    url = s.url;
-  }
+  const url = s.url === undefined ? prev?.url || '' : filmPath(s.url);
+  if (url === null) return null;
   return { playing: s.playing, time: s.time, url, at: Date.now() };
 }
 
 // Поиск свободных фильмов Internet Archive идёт через наш сервер: телефону не нужен прямой доступ к archive.org.
 const IA = 'https://archive.org';
 
+// Чужой ответ читаем не длиннее max байт (иначе null): archive.org размер заранее обычно не присылает, а память у нас одна на всех.
+async function bodyOf(r, max) {
+  const parts = [];
+  let size = 0;
+  for await (const c of r.body ?? []) { // выход из цикла сам обрывает загрузку
+    size += c.length;
+    if (size > max) return null;
+    parts.push(c);
+  }
+  return Buffer.concat(parts);
+}
+
 async function iaJson(path) {
   const r = await fetch(IA + path, { signal: AbortSignal.timeout(10000) });
   if (!r.ok) throw new Error(`archive.org ${r.status}`);
-  if (Number(r.headers.get('content-length')) > 5e6) throw new Error('archive.org: слишком большой ответ'); // память сервера
-  return r.json();
+  const body = await bodyOf(r, 5e6);
+  if (!body) throw new Error('archive.org: слишком большой ответ');
+  return JSON.parse(body.toString('utf8'));
 }
 
 async function searchMovies(q, n = 5) {
@@ -185,7 +204,8 @@ function browse() {
 
 // Описание фильма для карточки: год, длительность, жанры и текст без разметки.
 const abouts = new Map(); // id → Promise<object>
-const plain = (v, max) => String(Array.isArray(v) ? v[0] : v ?? '').replace(/<[^>]*>/g, ' ').replace(/https?:\/\/\S+/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
+// [^<>], а не [^>]: на описании из одних «<» старый вариант занимал сервер на секунды для всех
+const plain = (v, max) => String(Array.isArray(v) ? v[0] : v ?? '').replace(/<[^<>]*>/g, ' ').replace(/https?:\/\/\S+/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&')
   .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, ' ')
   .replace(/\s+/g, ' ').trim().slice(0, max);
 function about(id) {
@@ -213,12 +233,11 @@ function notoEmoji(code) {
       const r = await fetch(`${NOTO}${c}/lottie.json`, { signal: AbortSignal.timeout(10000) });
       if (r.status === 404) return null;
       if (!r.ok) throw new Error(`fonts.gstatic.com ${r.status}`);
-      if (Number(r.headers.get('content-length')) > 1e6) return null;
-      return Buffer.from(await r.arrayBuffer());
+      return bodyOf(r, 1e6);
     };
     // ❤️ у Google может лежать и как 2764_fe0f, и как 2764
     const job = get(code).then((b) => b || (code.includes('_fe0f') ? get(code.replaceAll('_fe0f', '')) : null))
-      .then((b) => b && b.length <= 1e6 ? { body: b, gz: zlib.gzipSync(b) } : null);
+      .then((b) => b && { body: b, gz: zlib.gzipSync(b) });
     job.catch(() => emojiCache.delete(code)); // сбой сети не запоминаем
     emojiCache.set(code, job);
     if (emojiCache.size > 300) emojiCache.delete(emojiCache.keys().next().value); // ~300 × 50 КБ памяти максимум
@@ -234,12 +253,12 @@ function poster(id) {
   if (!posters.has(id)) {
     const job = fetch(`${IA}/services/img/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(10000) }).then(async (r) => {
       const type = (r.headers.get('content-type') || '').split(';')[0];
-      if (!r.ok || !POSTER_TYPES.includes(type) || Number(r.headers.get('content-length')) > 300e3) {
+      if (!r.ok || !POSTER_TYPES.includes(type)) {
         r.body?.cancel();
-        return null; // не картинка или слишком большая
+        return null; // не картинка
       }
-      const body = Buffer.from(await r.arrayBuffer());
-      return body.length <= 300e3 ? { type, body } : null;
+      const body = await bodyOf(r, 300e3);
+      return body && { type, body };
     });
     job.catch(() => posters.delete(id)); // сбой сети не запоминаем
     posters.set(id, job);
@@ -282,7 +301,7 @@ async function movieOptions(id) {
     pick,
     subs,
     options: list.map(({ h, f }) => ({
-      url: `/video?${new URLSearchParams({ id, file: f.name })}`,
+      url: videoPath(id, f.name),
       label: [h ? `${h}p` : f.format, sizeLabel(f.size)].filter(Boolean).join(' · '),
     })),
   };
@@ -296,9 +315,9 @@ function subtitles(id, file) {
   const key = `${id}/${file}`;
   if (!subCache.has(key)) {
     const job = fetch(`${IA}/download/${encodeURIComponent(id)}/${encodeURIComponent(file)}`, { signal: AbortSignal.timeout(10000) }).then(async (r) => {
-      if (!r.ok || Number(r.headers.get('content-length')) > SUB_MAX) { r.body?.cancel(); return null; }
-      const text = (await r.text()).replace(/^\uFEFF/, '');
-      if (text.length > SUB_MAX) return null;
+      if (!r.ok) { r.body?.cancel(); return null; }
+      const text = (await bodyOf(r, SUB_MAX))?.toString('utf8').replace(/^\uFEFF/, '');
+      if (!text) return null;
       if (/^WEBVTT/.test(text)) return text;
       return 'WEBVTT\n\n' + text.replace(/\r\n?/g, '\n').replace(/(\d\d:\d\d:\d\d)[,.](\d{1,3})(?!\d)/g, (_, t, ms) => `${t}.${ms.padEnd(3, '0')}`) // у archive.org бывает «45,77»: WebVTT требует ровно три цифры;
     });
@@ -316,30 +335,39 @@ const PLAYABLE = { mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', w
 const ext = (name) => (/\.(\w+)$/.exec(name) || [])[1]?.toLowerCase();
 
 function isVideoPath(name) {
-  // до 200 символов: закодированная ссылка (кириллица ×6) должна уложиться в лимит 2000 у parseState
+  // до 200 символов: закодированная ссылка (кириллица ×6) должна уложиться в 4 КБ запроса /state
   return typeof name === 'string' && name.length <= 200 && Object.hasOwn(PLAYABLE, ext(name))
     && !name.split('/').some((s) => s === '' || s === '.' || s === '..');
 }
 
 // Видео идёт через наш сервер: у части зрителей archive.org не открывается напрямую.
-// shortcut: весь трафик фильмов проходит через сервер и тратит лимит трафика хостинга; при частом просмотре нужен свой CDN или прямые ссылки.
+// Бесплатный Render отдаёт 5 ГБ в месяц на весь сайт, а потом выключает его до следующего месяца: один человек не должен потратить всё за вечер.
+// shortcut: 5 ГБ — это несколько фильмов на всех; при частом просмотре нужен платный тариф или фильмы прямо с archive.org.
+const FILM_DAY = 3e9; // фильмы на человека в сутки: полнометражный в хорошем качестве с перемотками
+const OUT_DAY = 500e6; // всё остальное: страницы, фото, голосовые
 const MAX_STREAMS = 20; // несколько пар зрителей; браузер держит 1–2 потока на видео
 let streams = 0;
 
-// Сколько соединений держит один адрес: один человек не займёт все потоки видео или все места в комнатах.
-const perIp = new Map();
+// Кто пришёл: аккаунт, а без входа — адрес. По одному адресу судить нельзя: у мобильных операторов он один на сотни людей.
+const whoOf = (req) => accounts.uidFrom(req) || accounts.ipOf(req);
+
+// Сколько соединений держит один человек: он не займёт все потоки видео или все места в комнатах.
+const held = new Map();
 function hold(req, res, kind, max) {
-  const key = `${kind}:${accounts.ipOf(req)}`;
-  const n = perIp.get(key) || 0;
+  const key = `${kind}:${whoOf(req)}`;
+  const n = held.get(key) || 0;
   if (n >= max) return false;
-  perIp.set(key, n + 1);
-  res.on('close', () => (perIp.get(key) > 1 ? perIp.set(key, perIp.get(key) - 1) : perIp.delete(key)));
+  held.set(key, n + 1);
+  res.on('close', () => (held.get(key) > 1 ? held.set(key, held.get(key) - 1) : held.delete(key)));
   return true;
 }
 
 function proxyVideo(req, res, id, file) {
+  const day = `film:${whoOf(req)}`;
+  if (accounts.overDay(day, FILM_DAY)) return res.writeHead(429).end();
   if (streams >= MAX_STREAMS || !hold(req, res, 'video', 6)) return res.writeHead(503).end();
   streams++;
+  res.film = true;
   const ctrl = new AbortController();
   res.on('close', () => {
     streams--;
@@ -366,7 +394,9 @@ function proxyVideo(req, res, id, file) {
       const out = { 'content-type': PLAYABLE[ext(file)], 'accept-ranges': 'bytes' };
       for (const h of ['content-length', 'content-range']) if (r.headers.has(h)) out[h] = r.headers.get(h);
       res.writeHead(r.status, out);
-      Readable.fromWeb(r.body).on('error', (e) => {
+      const film = Readable.fromWeb(r.body);
+      film.on('data', (c) => { if (accounts.overDay(day, FILM_DAY, c.length)) film.destroy(new Error('суточный запас зрителя исчерпан')); });
+      film.on('error', (e) => {
         if (!res.destroyed) console.error('video proxy stream:', id, JSON.stringify(file), e.message);
         res.destroy();
       }).pipe(res);
@@ -391,11 +421,13 @@ function replyJson(res, job) {
 const MAX_MSGS = 200;
 const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
 const parseJson = (body) => { try { return JSON.parse(body) || {}; } catch { return {}; } };
-// Без управляющих символов и «переворачивающих» текст (RLO и т. п.); склейку смайликов (ZWJ) не трогаем.
+// Без управляющих символов, половинок смайликов (их не примет база) и «переворачивающих» текст (RLO и т. п.); склейку смайликов (ZWJ) не трогаем.
 const chatText = (t) => {
-  const s = typeof t === 'string' ? t.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, '').trim() : '';
+  const s = typeof t === 'string' ? t.replace(/[\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069]/gu, '').trim() : '';
   return s.length <= 500 ? s : '';
 };
+// Цитата: начало сообщения. Смайлик на границе не режем пополам: половину база не принимает, и ответ не сохранялся.
+const quoteOf = (t) => t.slice(0, 100).replace(/\p{Cs}/gu, '');
 
 // Сообщение так, как его видит зритель c: «моё», прочитано ли, какие реакции его.
 function chatEvent(m, c) {
@@ -427,11 +459,18 @@ function persist(r, op) {
     }
   });
 }
-const saveMsg = (r, m, buf) => r.dm && persist(r, () => social.saveMsg(r.dm, {
-  n: m.id, author: m.uid, at: new Date(m.at).toISOString(), text: m.text, type: m.media?.type ?? null, dur: m.media?.dur ?? null, reply: m.reply ?? null,
-  reacts: Object.fromEntries([...m.reacts].map(([emoji, who]) => [emoji, [...who]])), edited: Boolean(m.edited), deleted: Boolean(m.deleted), seen: Boolean(m.seen),
-  ...(m.deleted ? { voice: null } : buf && { voice: buf.toString('base64') }), // при правке и реакции поля voice нет: запись остаётся как была
-}));
+function saveMsg(r, m, buf) {
+  if (!r.dm || m.queued) return; // запись уже ждёт очереди и возьмёт самое новое состояние: 20 правок подряд не станут тысячами записей
+  m.queued = true;
+  persist(r, () => {
+    m.queued = false;
+    return social.saveMsg(r.dm, {
+      n: m.id, author: m.uid, at: new Date(m.at).toISOString(), text: m.text, type: m.media?.type ?? null, dur: m.media?.dur ?? null, reply: m.reply ?? null,
+      reacts: Object.fromEntries([...m.reacts].map(([emoji, who]) => [emoji, [...who]])), edited: Boolean(m.edited), deleted: Boolean(m.deleted), seen: Boolean(m.seen),
+      ...(m.deleted ? { voice: null } : buf && { voice: buf.toString('base64') }), // при правке и реакции поля voice нет: запись остаётся как была
+    });
+  });
+}
 const fromRow = (x) => ({
   id: x.n, uid: x.author, pid: pidOf(x.author), name: x.user?.name || 'Гость', ava: accounts.avatarUrl(x.author, x.user), at: Date.parse(x.at), text: x.text, reply: x.reply,
   reacts: new Map(Object.entries(x.reacts).map(([emoji, who]) => [emoji, new Set(who)])), edited: x.edited, deleted: x.deleted, seen: x.seen,
@@ -444,7 +483,7 @@ function addMsg(r, from, fields, reply) {
   if (reply !== undefined && !q) return false;
   r.lastMsg = Math.max((r.lastMsg || 0) + 1, r.dm ? Date.now() : 0); // в личном чате номер — время: старый и новый сервер при обновлении сайта не выдадут одинаковый
   const msg = { id: r.lastMsg, pid: from.pid, ...(r.dm && { uid: from.uid }), name: from.name, ...(from.ava && { ava: from.ava }), at: Date.now(), reacts: new Map(), ...fields };
-  if (q) msg.reply = { id: q.id, name: q.name, text: q.deleted ? '' : q.media ? mediaLabel(q) : q.text.slice(0, 100) }; // цитата на момент ответа
+  if (q) msg.reply = { id: q.id, name: q.name, text: q.deleted ? '' : q.media ? mediaLabel(q) : quoteOf(q.text) }; // цитата на момент ответа
   r.msgs.set(msg.id, msg);
   if (r.msgs.size > MAX_MSGS) {
     const oldest = r.msgs.values().next().value;
@@ -466,6 +505,7 @@ function addMsg(r, from, fields, reply) {
 const MAX_FILE = 2 * 1024 * 1024;
 const ROOM_MEDIA = 20 * 1024 * 1024;
 const ALL_MEDIA = 150 * 1024 * 1024; // бесплатный Render даёт 512 МБ памяти на всё
+const VOICE_DAY = 30e6; // голосовых в личных чатах на человека в сутки: это больше часа записи
 const MEDIA_TYPES = { photo: ['image/jpeg'], voice: ['audio/mp4', 'audio/x-m4a', 'audio/aac', 'audio/webm', 'audio/ogg', 'audio/mpeg'] };
 let uploading = 0; // байты загрузок, которые ещё идут: тоже занимают память
 const totalMedia = () => uploading + [...rooms.values()].reduce((sum, r) => sum + r.mediaBytes, 0);
@@ -508,7 +548,7 @@ function chatAction(r, from, action, body) {
     m.text = text;
     m.edited = true;
     saveMsg(r, m);
-    for (const o of r.msgs.values()) if (o.reply?.id === m.id) { o.reply.text = text.slice(0, 100); saveMsg(r, o); }
+    for (const o of r.msgs.values()) if (o.reply?.id === m.id) { o.reply.text = quoteOf(text); saveMsg(r, o); }
     for (const c of r.clients) send(c, { type: 'edit', msg: m.id, text });
     return true;
   }
@@ -545,6 +585,7 @@ function tooBig(req, res) {
   res.on('finish', () => req.destroy());
 }
 
+let trustUntil = 0;
 function handle(req, res) {
   let u;
   try { u = new URL(req.url, 'http://localhost'); } catch { return res.writeHead(400).end(); }
@@ -561,8 +602,19 @@ function handle(req, res) {
     }).end(gzip ? f.gz : f.body);
   }
 
+  // Аккаунт из cookie сервер ещё не видел (перезапускался): спрашиваем базу, есть ли он и тот ли у него пароль.
+  // База не ответила — полминуты верим одной подписи, чтобы фильмы шли и без неё.
+  const uid = accounts.uidFrom(req);
+  if (uid && accounts.cached(uid) === undefined && !req.userLoaded && Date.now() > trustUntil) {
+    req.userLoaded = true;
+    accounts.load(uid).catch((e) => { trustUntil = Date.now() + 30e3; console.error('аккаунт:', e.message); }).finally(() => { if (!res.destroyed) serve(req, res); });
+    return;
+  }
+  // Один человек не завалит запросами сервер, базу и archive.org: самый активный вечер с фильмом, поиском и чатом — до ~1500 за 10 минут.
+  if (accounts.tooMany(`all:${whoOf(req)}`, 3000)) return accounts.fail(res, 429, 'Слишком много запросов. Подождите 10 минут.');
+
   // Поиск и фильмы через наш сервер — только вошедшим, как и комнаты: cookie SameSite=Lax чужой сайт не пришлёт.
-  if (accounts.required && ['/search', '/movie', '/video', '/poster', '/sub', '/api/browse', '/api/about'].includes(u.pathname) && !accounts.uidFrom(req)) return res.writeHead(401).end();
+  if (accounts.required && ['/search', '/movie', '/video', '/poster', '/sub', '/api/browse', '/api/about'].includes(u.pathname) && !uid) return res.writeHead(401).end();
 
   if (req.method === 'GET' && u.pathname === '/search') {
     const q = (u.searchParams.get('q') || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim(); // спецсимволы ломают язык запросов archive.org
@@ -646,18 +698,11 @@ function handle(req, res) {
   const r = rooms.get(name);
   // Действовать в комнате может только тот, кто в ней, и с того же аккаунта: один секретный id без cookie ничего не даст.
   const found = r && [...r.clients].find((c) => c.id === id);
-  const from = found && (!found.uid || found.uid === accounts.uidFrom(req)) ? found : undefined;
+  const from = found && (!found.uid || found.uid === uid) ? found : undefined;
 
   if (req.method === 'GET' && u.pathname === '/events') {
-    // Вошёл в аккаунт: в комнате его имя и фото из аккаунта. Нет в памяти (сервер перезапускался) — сначала спросим базу.
-    const uid = accounts.uidFrom(req);
     if (!uid && accounts.required) return res.writeHead(401).end(); // cookie подписан сервером: подделать нельзя
-    if (uid && accounts.cached(uid) === undefined && !req.userLoaded) {
-      req.userLoaded = true;
-      accounts.load(uid).catch((e) => console.error('аккаунт:', e.message)).finally(() => { if (!res.destroyed) handle(req, res); });
-      return;
-    }
-    const user = uid && accounts.cached(uid);
+    const user = uid && accounts.cached(uid); // вошёл в аккаунт: в комнате его имя и фото оттуда
     const peer = u.searchParams.get('with') || '';
     if (name.startsWith('dm-')) { // личный чат: только двое друзей, имя комнаты сверяем с парой
       if (!uid) return res.writeHead(401).end();
@@ -669,7 +714,7 @@ function handle(req, res) {
           if (!ok) return res.writeHead(403).end();
           req.friendOk = true;
           req.past = past;
-          handle(req, res);
+          serve(req, res);
         }, (e) => {
           console.error('личный чат:', e.message);
           if (!res.destroyed) res.writeHead(502).end();
@@ -677,7 +722,7 @@ function handle(req, res) {
         return;
       }
     }
-    if (!hold(req, res, 'events', 12)) return res.writeHead(429).end(); // соединений с комнатами с одного адреса
+    if (!hold(req, res, 'events', 12)) return res.writeHead(429).end(); // соединений с комнатами у одного человека
     const room = getRoom(name, u.searchParams.get('mode'), u.searchParams.get('title'));
     if (!room) return res.writeHead(503).end(); // слишком много комнат
     res.writeHead(200, {
@@ -705,7 +750,10 @@ function handle(req, res) {
     if (room.state) send(res, snapshot(room.state));
     announceViewers(room);
     for (const m of room.msgs.values()) send(res, chatEvent(m, res)); // история чата для вошедшего
-    const ping = setInterval(() => res.write(': ping\n\n'), 25000); // хостинги рвут молчащие соединения
+    const ping = setInterval(() => {
+      if (uid && accounts.uidFrom(req) !== uid) return res.end(); // пароль сменили или аккаунт удалили: этот вход больше не действует
+      res.write(': ping\n\n'); // хостинги рвут молчащие соединения
+    }, 25000);
     req.on('close', () => {
       clearInterval(ping);
       room.clients.delete(res);
@@ -733,6 +781,8 @@ function handle(req, res) {
   if (req.method !== 'POST') return res.writeHead(404).end();
   if (!from) return res.writeHead(400).end();
   if (!allow(from)) return res.writeHead(429).end();
+  // Личная переписка остаётся в базе, а места там 500 МБ на весь сайт.
+  if (r.dm && ['/chat', '/upload'].includes(u.pathname) && accounts.overDay(`dm:${uid}`, 3000, 1)) return res.writeHead(429).end();
 
   if (u.pathname === '/upload') {
     const kind = u.searchParams.get('kind');
@@ -760,7 +810,7 @@ function handle(req, res) {
       settle();
       if (!buf.length || !r.clients.has(from)) return res.writeHead(400).end();
       if (kind === 'photo' && !(buf[0] === 0xff && buf[1] === 0xd8)) return res.writeHead(400).end(); // не JPEG
-      if (totalMedia() + buf.length > ALL_MEDIA) return res.writeHead(507).end();
+      if (totalMedia() + buf.length > ALL_MEDIA || (r.dm && accounts.overDay(`voice:${uid}`, VOICE_DAY, buf.length))) return res.writeHead(507).end();
       const media = { kind, type, buf };
       if (kind === 'voice') media.dur = Math.round(Math.min(Math.max(Number(u.searchParams.get('dur')) || 0, 0), 600));
       const replyTo = u.searchParams.get('reply');
@@ -808,7 +858,7 @@ function handle(req, res) {
   }, u.pathname === '/signal' ? 24576 : 4096);
 }
 
-const server = http.createServer((req, res) => {
+function serve(req, res) {
   try {
     handle(req, res);
   } catch (e) { // одна ошибка в запросе не должна ронять все комнаты
@@ -816,6 +866,14 @@ const server = http.createServer((req, res) => {
     if (!res.headersSent) res.writeHead(500).end();
     else res.destroy();
   }
+}
+const server = http.createServer((req, res) => {
+  if (req.headers['cf-connecting-ip']) { // без адреса зрителя приходят только проверки самого Render: их не считаем
+    const day = `out:${whoOf(req)}`, was = req.socket.bytesWritten;
+    if (accounts.overDay(day, OUT_DAY)) return accounts.fail(res, 429, 'Слишком много загрузок за сутки. Попробуйте завтра.');
+    res.on('close', () => { if (!res.film) accounts.overDay(day, OUT_DAY, req.socket.bytesWritten - was); });
+  }
+  serve(req, res);
 });
 
 if (require.main === module) {

@@ -1421,6 +1421,7 @@ const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 let feed = []; // ответ /api/stories: мои и друзей, первыми мои
 const socGet = async (path) => {
   const r = await fetch(path).catch(() => { throw new Error('Нет связи с сервером. Проверьте интернет.'); });
+  if (r.status === 401 && account) showAccount(null); // пароль сменили на другом устройстве или аккаунт удалён — снова экран входа
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(d.error || 'Не получилось. Попробуйте ещё раз.');
   return d;
@@ -1990,9 +1991,10 @@ function join(code, mode = '', title = '', dm = null) {
     }
   };
   es.onerror = () => {
+    if (es.readyState !== EventSource.CLOSED) return status('Связь потеряна, переподключаемся…', true);
     // CLOSED: сервер отказал (например, слишком много комнат) — браузер сам больше не пробует
-    if (es.readyState === EventSource.CLOSED) status('Не удалось подключиться. Обновите страницу через минуту.', true);
-    else status('Связь потеряна, переподключаемся…', true);
+    status('Не удалось подключиться. Обновите страницу через минуту.', true);
+    if (dm) socGet('/api/dm?with=' + dm.id).catch((e) => { if (dmWith === dm) status(e.message, true); }); // причину знает сервер: например, больше не друзья
   };
 }
 
@@ -3511,8 +3513,7 @@ async function openMovie(m, from = 0) {
     const { options, pick, subs } = await r.json();
     fillSubs(subs);
     if (!options.length) return findStatus('У этого фильма нет видео в формате для телефона, выберите другой');
-    // сервер даёт путь /video?..., второму телефону нужен полный адрес
-    $('quality').replaceChildren(...options.map((o, i) => new Option(o.label, new URL(o.url, location.href).href, false, i === pick)));
+    $('quality').replaceChildren(...options.map((o, i) => new Option(o.label, o.url, false, i === pick)));
     $('qualityBox').hidden = false;
     findStatus(`«${m.title}» открыт у всех`);
     watched(m.id, m.title);
@@ -3554,7 +3555,7 @@ v.addEventListener('loadedmetadata', sync);
 v.addEventListener('error', () => {
   const code = v.error?.code;
   const text = code === 2 ? 'Видео перестало загружаться: проблема с сетью. Нажмите ▶ ещё раз или выберите другое качество.'
-    : 'Видео не открывается: файл недоступен или его формат не поддерживается. Выберите другой фильм.';
+    : 'Видео не открывается: файл недоступен, его формат не поддерживается или вы посмотрели больше 3 ГБ за сутки. Выберите другой фильм или качество.';
   status(text, true);
   toast(text);
 });

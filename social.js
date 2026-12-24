@@ -248,7 +248,8 @@ function route(req, res, u) {
     return body(1024, async (b) => {
       const id = String(b.id || '');
       if (!UUID.test(id)) return fail(res, 400, 'Неверный запрос');
-      const ok = (await db.delEdge(uid, id)) || (await db.delEdge(id, uid));
+      const ok = (await Promise.all([db.delEdge(uid, id), db.delEdge(id, uid)])).some(Boolean); // обе строки: они есть, если заявки отправили одновременно
+      for (const c of liveRooms.get(dmRoom(uid, id))?.clients || []) c.end(); // открытый чат закрываем сразу, а не когда бывший друг сам выйдет
       ok ? res.writeHead(204).end() : fail(res, 404, 'Не найдено');
     });
   }

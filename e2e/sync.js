@@ -2,27 +2,24 @@
 // Запуск: npm run test:e2e (один раз до этого: npm install && npx playwright install chromium)
 const test = require('node:test');
 const assert = require('node:assert');
-const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium, devices } = require('playwright');
 const server = require('../server');
 
 const video = fs.readFileSync(path.join(__dirname, 'video.webm'));
-// Отдаёт видео по частям (Range): без этого браузер не умеет перематывать.
-const videoServer = http.createServer((req, res) => {
-  if (req.url !== '/video.webm') return res.writeHead(404).end();
-  const m = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '');
+// «archive.org» отдаёт фильм по частям (Range): без этого браузер не умеет перематывать.
+const archive = (url, range) => {
+  if (url.endsWith('/nope.mp4')) return new Response('', { status: 404 });
+  const m = /bytes=(\d+)-(\d*)/.exec(range || '');
   const start = m ? +m[1] : 0;
   const end = m && m[2] ? +m[2] : video.length - 1;
-  res.writeHead(m ? 206 : 200, {
-    'content-type': 'video/webm',
-    'accept-ranges': 'bytes',
-    'content-length': end - start + 1,
-    ...(m && { 'content-range': `bytes ${start}-${end}/${video.length}` }),
+  return new Response(video.subarray(start, end + 1), {
+    status: m ? 206 : 200,
+    headers: { 'content-length': end - start + 1, ...(m && { 'content-range': `bytes ${start}-${end}/${video.length}` }) },
   });
-  res.end(video.subarray(start, end + 1));
-});
+};
+const FILM = '/video?id=film-1&file=video.webm'; // фильм идёт через наш сервер, как у людей
 
 const listen = (s) => new Promise((ok) => s.listen(0, () => ok(`http://localhost:${s.address().port}`)));
 const state = (p) => p.evaluate(() => {
@@ -33,7 +30,7 @@ const near = (a, b, d) => assert.ok(Math.abs(a - b) < d, `расхождение
 
 test('два телефона смотрят синхронно', async (t) => {
   const app = await listen(server);
-  // Название фильма сервер берёт у archive.org — подменяем только этот запрос сервера, с самого начала:
+  // Название и сам фильм сервер берёт у archive.org — подменяем только эти запросы сервера, с самого начала:
   // иначе настоящий ответ «такого нет» запомнится раньше подмены.
   const realFetch = globalThis.fetch;
   Object.assign(process.env, { TELEGRAM_BOT_TOKEN: '123:TEST', TELEGRAM_WEBHOOK_SECRET: 'test-secret', PUBLIC_URL: 'https://hiki.test' });
@@ -41,10 +38,10 @@ test('два телефона смотрят синхронно', async (t) => {
     if (/^https:\/\/api\.telegram\.org\/bot123:TEST\//.test(String(url))) { // «Telegram»: бот на месте, сообщения людям никуда не уходят
       return Promise.resolve(Response.json({ ok: true, result: String(url).endsWith('/getMe') ? { username: 'hiki_test_bot' } : true }));
     }
+    if (String(url).startsWith('https://archive.org/download/')) return Promise.resolve(archive(String(url), opts.headers.range));
     return /archive\.org\/metadata\/film-1\/metadata\/title$/.test(String(url))
       ? Promise.resolve(Response.json({ result: 'Nosferatu' })) : realFetch(url, opts);
   };
-  const media = await listen(videoServer);
   // Ненастоящий микрофон: для проверки голосовых.
   const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
   t.after(async () => {
@@ -53,7 +50,6 @@ test('два телефона смотрят синхронно', async (t) => {
     await browser.close();
     server.closeAllConnections();
     server.close();
-    videoServer.close();
   });
 
   let ipN = 0;
@@ -121,7 +117,7 @@ test('два телефона смотрят синхронно', async (t) => {
     await p.click('#go');
   }
   await iphone.waitForFunction(() => document.getElementById('status').textContent.includes('2'));
-  await galaxy.evaluate((u) => shareUrl(u), `${media}/video.webm`);
+  await galaxy.evaluate((u) => shareUrl(u), FILM);
   await iphone.waitForFunction(() => document.getElementById('v').readyState > 0);
 
   await t.test('установка на телефон: на Android окно установки, на iPhone кнопки нет, без сети открывается сохранённая страница', async () => {
@@ -454,6 +450,12 @@ test('два телефона смотрят синхронно', async (t) => {
     await tab(other, 'me');
     assert.strictEqual(await other.textContent('#meLogin'), 'mila_m');
     await other.context().close();
+    // Новый пароль отменяет старый вход: первый телефон сам показывает экран входа.
+    await tab(host, 'chats');
+    await host.waitForFunction(() => document.body.classList.contains('guest'));
+    await logIn(host, 'mila', 'brand-new-pass', 'mila_m');
+    await host.waitForSelector('#tabs');
+    await tab(host, 'me');
 
     // Фото 1200×800 обрезается в квадрат 256 px из середины.
     const png = await host.evaluate(() => {
@@ -625,6 +627,7 @@ test('два телефона смотрят синхронно', async (t) => {
   await t.test('компьютер: вкладки сверху; новый код, выход и удаление аккаунта только с паролем', async () => {
     const d = await phone('desktop');
     await d.goto(app);
+    await d.waitForFunction(() => document.body.classList.contains('guest')); // ответ «кто вошёл» приходит чуть позже страницы
     assert.ok(await d.isHidden('#tabs'));
     await signUp(d, 'zoya');
     await d.waitForSelector('#tabs');
@@ -895,6 +898,17 @@ test('два телефона смотрят синхронно', async (t) => {
     await b.click('#back');
     await b.waitForSelector('#chatsDot', { state: 'hidden' });
     assert.ok(!(await b.locator('#tabAva.dot').count()));
+
+    // Аня убрала Борю из друзей, пока у него открыт чат: чат закрывается сам и объясняет почему.
+    await b.click('#tabs [data-go=chats]');
+    await b.click('#chatList .chRow');
+    await b.waitForSelector('#chat .line:has-text("последнее")', { state: 'attached' });
+    await a.click('#tabs [data-go=me]');
+    await a.click('#friendsBtn');
+    await a.click('#frList .frRow:has-text("Боря") .frName');
+    a.once('dialog', (d) => d.accept());
+    await a.click('#pfDel');
+    await b.waitForFunction(() => /только друзьям/.test(document.getElementById('status').textContent));
     for (const p of [a, b, c]) await p.context().close();
   });
 
@@ -924,7 +938,7 @@ test('два телефона смотрят синхронно', async (t) => {
     await tab(p, 'rooms'); // «Комната по приглашению» теперь на вкладке «Комнаты», а не на главной
     await p.click('#newPrivate');
     await p.waitForSelector('#watch:not([hidden])');
-    await p.evaluate((u) => shareUrl(u), `${media}/video.webm`);
+    await p.evaluate((u) => shareUrl(u), FILM);
     await p.click('#back');
     await p.waitForSelector('#join:not([hidden])');
     assert.ok(await p.isVisible('#tabs'));
@@ -963,11 +977,8 @@ test('два телефона смотрят синхронно', async (t) => {
   });
 
   await t.test('поиск: подсказки при вводе, фильм открывается у обоих, качество меняется у обоих', async () => {
-    // Запросы страницы к нашим /search, /movie и /video подменяем; серверную часть проверяет server.test.js.
+    // Запросы страницы к нашим /search и /movie подменяем; серверную часть проверяет server.test.js.
     const queries = [];
-    for (const p of [galaxy, iphone]) {
-      await p.route(/\/video\?/, (r) => r.fulfill({ body: video, contentType: 'video/webm' }));
-    }
     await galaxy.route(/\/search\?/, (r) => {
       queries.push(new URL(r.request().url()).searchParams.get('q'));
       r.fulfill({ json: [{ id: 'film-1', title: '<b>Носферату</b>', year: '1922' }] });
@@ -987,7 +998,7 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.strictEqual(await galaxy.textContent('.pick'), '<b>Носферату</b> (1922)'); // HTML из названия не выполняется
 
     await galaxy.click('.pick');
-    const sd = `${app}/video?id=film-1&file=sd.mp4`;
+    const sd = '/video?id=film-1&file=sd.mp4';
     await iphone.waitForFunction((u) => sharedUrl === u, sd); // по умолчанию 480p
     await iphone.waitForFunction(() => document.getElementById('v').readyState > 0); // видео через /video реально загрузилось
     assert.strictEqual(await galaxy.inputValue('#quality'), sd);
@@ -995,7 +1006,7 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.ok(await galaxy.isVisible('#qualityBox'));
 
     await galaxy.selectOption('#quality', { index: 0 });
-    await iphone.waitForFunction((u) => sharedUrl === u, `${app}/video?id=film-1&file=hd.mp4`);
+    await iphone.waitForFunction((u) => sharedUrl === u, '/video?id=film-1&file=hd.mp4');
 
     assert.ok(await galaxy.isHidden('#audioBox')); // в Chrome нет выбора звуковой дорожки, пустой список не показываем
     assert.strictEqual(await galaxy.locator('#chat .msg').count(), chatBefore); // в чат поиск ничего не пишет
@@ -1010,7 +1021,7 @@ test('два телефона смотрят синхронно', async (t) => {
   });
 
   await t.test('видео не открывается: показывается подсказка', async () => {
-    await galaxy.evaluate((u) => shareUrl(u), `${media}/nope.mp4`);
+    await galaxy.evaluate((u) => shareUrl(u), '/video?id=film-1&file=nope.mp4');
     await galaxy.waitForFunction(() => document.getElementById('status').textContent.includes('не открывается'));
   });
 
@@ -1068,7 +1079,7 @@ test('два телефона смотрят синхронно', async (t) => {
     const films = [{ id: 'film-1', title: 'Nosferatu', year: '1922' }, { id: 'film-2', title: 'Metropolis', year: '1927' }];
     await galaxy.route('**/api/browse', (r) => r.fulfill({ json: [{ title: 'Популярное', films }, { title: 'Комедии', films: [films[1]] }] }));
     await galaxy.route(/\/api\/about\?/, (r) => r.fulfill({ json: { id: 'film-1', title: 'Nosferatu', year: '1922', runtime: '01:34:00', desc: 'Страшно <i>очень</i>', genres: ['horror'] } }));
-    await galaxy.route(/\/movie\?id=/, (r) => r.fulfill({ json: { pick: 0, options: [{ url: `${media}/video.webm`, label: '480p' }] } }));
+    await galaxy.route(/\/movie\?id=/, (r) => r.fulfill({ json: { pick: 0, options: [{ url: FILM, label: '480p' }] } }));
     await galaxy.evaluate(() => { catalog = null; localStorage.removeItem('mylist'); localStorage.removeItem('resume'); renderBrowse(); });
     await tab(galaxy, 'home');
     await galaxy.waitForSelector('#banner:not([hidden]) h2');
@@ -1092,7 +1103,7 @@ test('два телефона смотрят синхронно', async (t) => {
     await galaxy.click('#sheetPlay');
     await galaxy.waitForSelector('#watch:not([hidden])');
     await galaxy.waitForFunction(() => document.getElementById('findStatus').textContent.includes('«Nosferatu» открыт'));
-    assert.ok((await galaxy.evaluate(() => document.getElementById('v').src)).endsWith('/video.webm'));
+    assert.ok((await galaxy.evaluate(() => document.getElementById('v').src)).endsWith(FILM));
 
     // Вышли и вернулись: фильм с позицией — в ряду «Продолжить просмотр», кнопка продолжает с того же места.
     await galaxy.click('#back');
@@ -1109,7 +1120,7 @@ test('два телефона смотрят синхронно', async (t) => {
     const [nos, dra, vam, hum] = [f('film-1', 'Nosferatu', '1922'), f('film-3', 'Dracula'), f('film-4', 'Vampyr'), f('film-5', 'Humor')];
     await galaxy.route('**/api/browse', (r) => r.fulfill({ json: [{ title: 'Популярное', films: [nos, hum] }, { title: 'Ужасы', films: [nos, dra, vam] }, { title: 'Комедии', films: [hum] }] }));
     await galaxy.route(/\/search\?/, (r) => r.fulfill({ json: [dra, vam] }));
-    await galaxy.route(/\/movie\?id=/, (r) => r.fulfill({ json: { pick: 0, options: [{ url: `${media}/video.webm`, label: '480p' }], subs: [{ url: '/sub?id=film-1&file=a.srt', label: 'English (авто)' }] } }));
+    await galaxy.route(/\/movie\?id=/, (r) => r.fulfill({ json: { pick: 0, options: [{ url: FILM, label: '480p' }], subs: [{ url: '/sub?id=film-1&file=a.srt', label: 'English (авто)' }] } }));
     await galaxy.route(/\/sub\?/, (r) => r.fulfill({ contentType: 'text/vtt', body: 'WEBVTT\n\n00:00:00.000 --> 00:00:30.000\nПривет\n' }));
     await galaxy.evaluate(() => { catalog = null; localStorage.setItem('mylist', JSON.stringify([{ id: 'film-1', title: 'Nosferatu', year: '1922' }])); localStorage.removeItem('resume'); renderBrowse(); });
     await tab(galaxy, 'home');
@@ -1155,7 +1166,7 @@ test('два телефона смотрят синхронно', async (t) => {
       await signUp(p, login, name);
       await p.click('#go');
     }
-    await a.evaluate((u) => shareUrl(u), `${media}/video.webm`);
+    await a.evaluate((u) => shareUrl(u), FILM);
     await b.waitForFunction(() => document.getElementById('v').readyState > 0);
     await a.waitForSelector('#fsBtn');
 

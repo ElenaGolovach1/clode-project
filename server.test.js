@@ -35,6 +35,10 @@ async function tgVerify(base, phone, { id = ++tgUser, share = phone } = {}) {
   await new Promise((ok) => setTimeout(ok, 20)); // бот отвечает после ответа Telegram'у
   return token;
 }
+// Вход для тестов с подставной базой — подписанная cookie, как в accounts.js: секрет выводится из ключа базы, метка — из хэша пароля.
+const secret = crypto.createHmac('sha256', 'sb_secret_test').update('hiki-session').digest();
+const sign = (v) => crypto.createHmac('sha256', secret).update(v).digest('base64url');
+const session = (id, pass) => { const v = `${id}.${Date.now() + 864e5}.${sign(`pw:${pass}`).slice(0, 16)}`; return `hiki=${v}.${sign(v)}`; };
 const pid = (id) => crypto.createHash('sha256').update(id).digest('hex').slice(0, 32);
 const guest = (id) => ({ pid: pid(id), name: 'Гость' });
 
@@ -75,9 +79,13 @@ test('синхронизация: второй получает действие
   assert.deepStrictEqual(await b(), { type: 'viewers', n: 1, mode: 'private', title: '', members: [guest('b')] }); // по умолчанию — для двоих
 
   // Управлять фильмом может только тот, кто в комнате (раньше хватало знать код комнаты).
-  assert.strictEqual((await post({ playing: true, time: 1, url: 'https://evil.example/x.mp4' }, 'r1', 'a')).status, 400);
+  assert.strictEqual((await post({ playing: true, time: 1, url: '/video?id=film-1&file=a.mp4' }, 'r1', 'a')).status, 400);
 
-  assert.strictEqual((await post({ playing: true, time: 10, url: 'https://e.com/a.mp4' })).status, 204);
+  // Фильм — только с нашего сайта, из любого вида адреса остаётся путь; чужой адрес увидел бы IP всех зрителей.
+  for (const url of ['https://evil.example/x.mp4', '/video?id=../x&file=a.mp4', '/video?id=film-1&file=../a.mp4', '/video?id=film-1&file=a.exe', '/media?id=film-1&file=a.mp4', 5, '']) {
+    assert.strictEqual((await post({ playing: true, time: 1, url })).status, 400, String(url));
+  }
+  assert.strictEqual((await post({ playing: true, time: 10, url: 'https://evil.example/video?id=film-1&file=a.mp4&x=1' })).status, 204);
 
   assert.strictEqual((await post({ playing: true, time: 1, url: 'javascript:alert(1)' })).status, 400);
   assert.strictEqual((await post({ playing: 'yes', time: 1 })).status, 400);
@@ -85,13 +93,13 @@ test('синхронизация: второй получает действие
 
   const c = reader(await fetch(`${base}/events?room=r1&id=c`));
   const s = await c();
-  assert.strictEqual(s.url, 'https://e.com/a.mp4'); // новичок получает текущий фильм и место
+  assert.strictEqual(s.url, '/video?id=film-1&file=a.mp4'); // новичок получает текущий фильм и место
   assert.strictEqual(s.playing, true);
   assert.ok(s.time >= 10 && s.time < 11);
   assert.deepStrictEqual(await c(), { type: 'viewers', n: 2, mode: 'private', title: '', members: [guest('b'), guest('c')] });
 
   // Русская буква разрезана между двумя кусками тела запроса.
-  const url = 'https://e.com/фильм.mp4';
+  const url = '/video?id=film-1&file=фильм.mp4';
   const body = Buffer.from(JSON.stringify({ playing: false, time: 0, url }));
   const cut = body.indexOf(Buffer.from('ф')) + 1;
   const status = await new Promise((done, fail) => {
@@ -101,7 +109,7 @@ test('синхронизация: второй получает действие
     setTimeout(() => req.end(body.subarray(cut)), 50);
   });
   assert.strictEqual(status, 204);
-  assert.strictEqual((await c()).url, url);
+  assert.strictEqual((await c()).url, `/video?${new URLSearchParams({ id: 'film-1', file: 'фильм.mp4' })}`);
 
   // Чат: доходит всем в комнате, отправитель видит своё сообщение как «моё».
   const chat = (text, room = 'r1') =>
@@ -396,6 +404,11 @@ test('защита: сервер не падает, комнаты живут п
     sock.on('close', () => done(out));
   });
   assert.match(raw, /^HTTP\/1\.1 400/);
+  // Мусор вместо данных: ответ 400, а не вечно висящий запрос.
+  for (const body of ['null', '{"password":{"toString":1,"valueOf":1}}']) {
+    const r = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(3000) });
+    assert.strictEqual(r.status, 400, body);
+  }
   const ctrl = new AbortController();
   const a = await join({ room: 'safe', id: 'a', mode: 'public' }, ctrl.signal);
   await a();
@@ -593,7 +606,7 @@ test('аккаунты: регистрация, вход, фото в комна
   const reg = await api('register', { tg: await tgVerify(base, tel('Anya')), password: 'secret-pass', name: 'Аня', nick: 'Anya_A' });
   assert.strictEqual(reg.status, 200);
   assert.match(reg.headers.get('set-cookie'), /HttpOnly; SameSite=Lax/);
-  const me = cookieOf(reg);
+  let me = cookieOf(reg);
   const { user, code } = await reg.json();
   assert.deepStrictEqual({ ...user, id: 'x' }, { id: 'x', name: 'Аня', avatar_v: 0, nick: 'anya_a', has_code: true, ava: '' });
   assert.match(code, /^[A-HJ-NP-Z2-9]{4}(-[A-HJ-NP-Z2-9]{4}){3}$/); // код восстановления показывается один раз
@@ -629,6 +642,12 @@ test('аккаунты: регистрация, вход, фото в комна
   const reset = await api('reset', { login: tel('anya'), code: code.toLowerCase().replaceAll('-', ' '), password: 'new-secret' });
   assert.strictEqual(reset.status, 200);
   const code2 = (await reset.json()).code;
+  // Новый пароль отменяет вход на всех устройствах: украденная cookie больше не работает, у сменившего пароль — новая.
+  const whoami = async (cookie) => (await (await fetch(`${base}/api/me`, { headers: { cookie } })).json()).user;
+  assert.strictEqual(await whoami(me), null);
+  assert.strictEqual((await fetch(`${base}/api/friends`, { headers: { cookie: me } })).status, 401);
+  me = cookieOf(reset);
+  assert.strictEqual((await whoami(me)).id, user.id);
   assert.notStrictEqual(code2, code);
   assert.strictEqual((await api('reset', { login: tel('anya'), code, password: 'new-secret-2' })).status, 401); // старый код сгорел
   assert.strictEqual((await api('login', { login: tel('anya'), password: 'secret-pass' })).status, 401); // старый пароль тоже
@@ -636,7 +655,9 @@ test('аккаунты: регистрация, вход, фото в комна
   assert.strictEqual((await api('code', { password: 'wrong-pass' }, me)).status, 401); // новый код — только с паролем
   const code3 = (await (await api('code', { password: 'new-secret' }, me)).json()).code;
   assert.strictEqual((await api('reset', { login: tel('anya'), code: code2, password: 'secret-pass' })).status, 401);
-  assert.strictEqual((await api('reset', { login: tel('anya'), code: code3, password: 'secret-pass' })).status, 200);
+  const reset2 = await api('reset', { login: tel('anya'), code: code3, password: 'secret-pass' });
+  assert.strictEqual(reset2.status, 200);
+  me = cookieOf(reset2);
   assert.strictEqual((await fetch(`${base}/api/register`, { method: 'POST', body: '{}' })).status, 415); // не JSON — не принимаем
 
   assert.strictEqual((await (await fetch(`${base}/api/me`, { headers: { cookie: me } })).json()).user.name, 'Аня');
@@ -648,11 +669,11 @@ test('аккаунты: регистрация, вход, фото в комна
   assert.strictEqual((await api('login', { login: tel('ANYA'), password: 'secret-pass' })).status, 200);
   // Логин — ник (любой регистр, можно с @); неверный ник — та же ошибка, что и неверный пароль.
   const byNick = (login, password) => fetch(`${base}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.9' }, body: JSON.stringify({ login, password }) }); // свой адрес: лимит по адресу общий с тестами выше
-  for (const nick of ['anya_a', 'ANYA_A', '@Anya_A']) assert.strictEqual((await byNick(nick, 'secret-pass')).status, 200, nick);
+  for (const nick of ['nora_n', 'NORA_N', '@Nora_N']) assert.strictEqual((await byNick(nick, 'secret-pass')).status, 200, nick);
   const badNick = await byNick('nobody_n', 'secret-pass');
   assert.strictEqual(badNick.status, 401);
   assert.strictEqual((await badNick.json()).error, 'Неверный ник или пароль');
-  assert.strictEqual((await byNick('anya_a', 'wrong-pass')).status, 401);
+  assert.strictEqual((await byNick('nora_n', 'wrong-pass')).status, 401);
 
   const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]);
   const ava = (body, cookie = me, type = 'image/jpeg') => fetch(`${base}/api/avatar`, { method: 'POST', headers: { 'content-type': type, cookie }, body });
@@ -683,8 +704,12 @@ test('аккаунты: регистрация, вход, фото в комна
   assert.strictEqual((await api('profile', { name: 'x' })).status, 401);
   assert.match((await api('logout', {}, me)).headers.get('set-cookie'), /^hiki=; .*Max-Age=0/);
 
-  for (let i = 0; i < 9; i++) await api('login', { login: tel('anya'), password: 'wrong-pass' });
-  assert.strictEqual((await api('login', { login: tel('anya'), password: 'secret-pass' })).status, 429); // подбор пароля
+  // Подбор пароля: счёт на аккаунт, как ни пиши логин и с какого адреса ни приходи.
+  const guess = async (i, password) => (await fetch(`${base}/api/login`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': `10.5.0.${i}` }, body: JSON.stringify({ login: [tel('anya'), 'anya_a', '@Anya_A'][i % 3], password }),
+  })).status;
+  for (let i = 0; i < 10; i++) await guess(i, 'wrong-pass');
+  for (let i = 10; i < 13; i++) assert.strictEqual(await guess(i, 'secret-pass'), 429);
 
   // Удалить аккаунт можно только с паролем: одной украденной cookie мало.
   assert.strictEqual((await api('account', {}, me, 'DELETE')).status, 401);
@@ -722,7 +747,7 @@ test('безопасность: CSP по хэшу, комнаты не заби�
   const fresh = new AbortController();
   assert.strictEqual((await fetch(`${base}/events?room=real-room&id=y`, { signal: fresh.signal })).status, 200);
 
-  // Один адрес держит не больше 12 соединений с комнатами.
+  // Один человек (без входа — адрес) держит не больше 12 соединений с комнатами.
   const held = [fresh];
   for (let i = 1; i < 12; i++) {
     const ctrl = new AbortController();
@@ -825,8 +850,11 @@ test('каталог: ряды по жанрам из archive.org, описан�
     if (u === 'https://archive.org/metadata/film-1/metadata') {
       return Response.json({ result: { title: 'Nosferatu', year: '1922', runtime: '01:34:00', subject: 'horror; silent, classic', description: '<p>Граф &amp; кровь <a href="https://x.example/a">ссылка https://x.example/b</a></p>' } });
     }
+    if (u === 'https://archive.org/metadata/evil/metadata') return Response.json({ result: { title: 'x', description: '<'.repeat(80000) } });
+    if (u === 'https://archive.org/metadata/huge/metadata') return new Response(new ReadableStream({ pull(c) { huge += 65536; c.enqueue(new Uint8Array(65536).fill(32)); } })); // без конца и без указания размера
     return realFetch(url, opts);
   };
+  let huge = 0;
   await new Promise((ok) => server.listen(0, ok));
   const accounts = require('./accounts');
   t.after(() => {
@@ -848,6 +876,13 @@ test('каталог: ряды по жанрам из archive.org, описан�
   const about = await (await fetch(`${base}/api/about?id=film-1`)).json();
   assert.deepStrictEqual(about, { id: 'film-1', title: 'Nosferatu', year: '1922', runtime: '01:34:00', desc: 'Граф & кровь ссылка', genres: ['horror', 'silent', 'classic'] });
   assert.strictEqual((await fetch(`${base}/api/about?id=../x`)).status, 400);
+
+  // Вредная запись на archive.org не останавливает сервер (раньше — секунды для всех) и не съедает память.
+  const t0 = Date.now();
+  assert.strictEqual((await fetch(`${base}/api/about?id=evil`)).status, 200);
+  assert.ok(Date.now() - t0 < 1000, `${Date.now() - t0} мс`);
+  assert.strictEqual((await fetch(`${base}/api/about?id=huge`)).status, 502);
+  assert.ok(huge < 6e6, String(huge));
 
   accounts.required = true;
   assert.strictEqual((await fetch(`${base}/api/browse`)).status, 401);
@@ -1087,10 +1122,7 @@ test('друзья в Supabase: таблиц ещё нет — понятное 
   await new Promise((ok) => app.listen(0, ok));
   t.after(() => { app.close(); fake.close(); });
   const base = `http://localhost:${app.address().port}`;
-  // Вход — подписанная cookie; секрет выводится из ключа базы, как в accounts.js.
-  const id = crypto.randomUUID(), exp = Date.now() + 864e5;
-  const secret = crypto.createHmac('sha256', 'sb_secret_test').update('hiki-session').digest();
-  const cookie = `hiki=${id}.${exp}.${crypto.createHmac('sha256', secret).update(`${id}.${exp}`).digest('base64url')}`;
+  const id = crypto.randomUUID(), cookie = session(id, 's1$x');
 
   const friends = await fetch(`${base}/api/friends`, { headers: { cookie } });
   assert.strictEqual(friends.status, 503);
@@ -1252,8 +1284,23 @@ test('личные чаты друзей: комната только для д�
   assert.strictEqual((await up('photo', 'image/jpeg')).status, 415);
   assert.strictEqual((await up('voice', 'audio/webm')).status, 204);
 
-  // После дружбы «до свидания» чат закрывается: заново зайти нельзя.
+  // Смайлик на границе цитаты не режется пополам: половину база не примет, и ответ пропал бы.
+  assert.strictEqual((await act('boris-tab', boris.cookie, '/chat', { text: `${'я'.repeat(99)}😀 конец` })).status, 204);
+  let long; do long = await hist(); while (!long.text.startsWith('яяя'));
+  assert.strictEqual((await act('boris-tab', boris.cookie, '/chat', { text: 'ответ', reply: long.id })).status, 204);
+  assert.strictEqual((await hist()).reply.text, 'я'.repeat(99));
+
+  // Голосовые личных чатов хранятся в базе: больше 30 МБ в сутки от одного человека не берём.
+  accounts.overDay(`voice:${boris.id}`, 30e6, 30e6 - 5);
+  assert.strictEqual((await up('voice', 'audio/webm')).status, 507);
+  assert.strictEqual((await up('voice', 'audio/webm', 'anna-tab', anna.cookie)).status, 204);
+
+  // Удалили из друзей: открытый чат закрывается сразу у обоих, заново зайти нельзя.
+  const live = await open('boris-tab2', boris.cookie, room, `&with=${anna.id}`);
+  const closed = live.text(); // дождётся только закрытого соединения
   await send('/api/friend', { id: boris.id }, anna.cookie, 'DELETE');
+  assert.match(await Promise.race([closed, new Promise((ok) => setTimeout(ok, 2000, 'чат остался открытым').unref())]), /привет, Боря!/);
+  assert.strictEqual((await act('boris-tab', boris.cookie, '/chat', { text: 'я ещё здесь' })).status, 400);
   assert.strictEqual((await open('anna-late', anna.cookie, room, `&with=${boris.id}`)).status, 403);
   assert.strictEqual((await get(`/api/dm?with=${boris.id}`, anna.cookie)).status, 403);
   void conns;
@@ -1261,9 +1308,10 @@ test('личные чаты друзей: комната только для д�
 
 test('переписка в Supabase: переживает перезапуск сервера, правки, голосовое, «прочитано», удаление', async (t) => {
   const [a, b] = [crypto.randomUUID(), crypto.randomUUID()].sort();
-  const users = [{ id: a, name: 'Аня', nick: 'anya_s', avatar_v: 0 }, { id: b, name: 'Боря', nick: 'borya_s', avatar_v: 0 }];
+  const users = [{ id: a, name: 'Аня', nick: 'anya_s', avatar_v: 0, pass: 's1$x' }, { id: b, name: 'Боря', nick: 'borya_s', avatar_v: 0, pass: 's1$x' }];
   const rows = []; // таблица messages
   let broken = 0; // сколько следующих записей база отклонит
+  let writes = 0;
   const fake = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => (body += c));
@@ -1282,6 +1330,7 @@ test('переписка в Supabase: переживает перезапуск 
       assert.ok(u.pathname.endsWith('/messages'), u.pathname);
       if (req.method === 'POST') {
         if (broken > 0) { broken--; return res.writeHead(500).end('{}'); }
+        writes++;
         const x = JSON.parse(body);
         assert.deepStrictEqual([x.a, x.b, q('on_conflict')], [a, b, 'a,b,n']);
         const old = rows.find((y) => y.n === x.n);
@@ -1315,9 +1364,7 @@ test('переписка в Supabase: переживает перезапуск 
     t.after(() => { app.closeAllConnections(); app.close(); });
     return `http://localhost:${app.address().port}`;
   };
-  const secret = crypto.createHmac('sha256', 'sb_secret_test').update('hiki-session').digest();
-  const exp = Date.now() + 864e5;
-  const cookie = (id) => `hiki=${id}.${exp}.${crypto.createHmac('sha256', secret).update(`${id}.${exp}`).digest('base64url')}`;
+  const cookie = (id) => session(id, 's1$x');
   const until = async (ok) => { for (let i = 0; !ok(); i++) { assert.ok(i < 300, 'база не дождалась записи'); await new Promise((r) => setTimeout(r, 10)); } };
   const enter = async (base, uid, peer, tab) => {
     const headers = { cookie: cookie(uid) };
@@ -1339,11 +1386,12 @@ test('переписка в Supabase: переживает перезапуск 
   const m1 = await anya.next('chat');
   assert.strictEqual((await anya.act('/chat', { text: 'второе', reply: m1.id })).status, 204);
   const m2 = await anya.next('chat');
-  assert.strictEqual((await anya.act('/edit', { msg: m1.id, text: 'первое, исправлено' })).status, 204);
+  for (const text of ['раз', 'два', 'три', 'первое, исправлено']) assert.strictEqual((await anya.act('/edit', { msg: m1.id, text })).status, 204);
   assert.strictEqual((await anya.upload(Buffer.from('звук'))).status, 204);
   const m3 = await anya.next('chat');
   assert.ok(m1.id < m2.id && m2.id < m3.id);
   await until(() => rows.length === 3 && rows[1].reply.text === 'первое, исправлено');
+  assert.ok(writes <= 5, `${writes} записей`); // сообщение, которое ещё ждёт записи, второй раз в очередь не встаёт
   assert.deepStrictEqual(rows.map((x) => [x.author, x.text, x.edited, x.type, x.dur]), [[a, 'первое, исправлено', true, null, null], [a, 'второе', false, null, null], [a, '', false, 'audio/webm', 3]]);
 
   // Сервер перезапустился: у Бори три непрочитанных и вся переписка, голосовое играет из базы.
@@ -1375,4 +1423,28 @@ test('переписка в Supabase: переживает перезапуск 
   assert.strictEqual((await again.media(m3.id)).status, 404);
   await until(() => rows[0].deleted && rows[2].deleted);
   assert.deepStrictEqual([rows[0].text, rows[1].reply.text, rows[2].voice], ['', '', null]);
+});
+
+test('трафик: один человек не потратит за сутки месячный запас сайта', async (t) => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => (String(url).startsWith('https://archive.org/download/')
+    ? new Response(new ReadableStream({ pull(c) { c.enqueue(new Uint8Array(65536)); } })) // фильм без конца
+    : realFetch(url, opts));
+  await new Promise((ok) => server.listen(0, ok));
+  t.after(() => { globalThis.fetch = realFetch; server.closeAllConnections(); server.close(); });
+  const get = (path, ip) => fetch(`http://localhost:${server.address().port}${path}`, { headers: ip ? { 'cf-connecting-ip': ip } : {}, signal: AbortSignal.timeout(5000) });
+  const film = '/video?id=film-1&file=a.mp4';
+
+  accounts.overDay('film:10.6.6.1', 3e9, 3e9 - 1e6); // почти 3 ГБ уже посмотрел
+  let got = 0;
+  try { for await (const c of (await get(film, '10.6.6.1')).body) got += c.length; } catch {} // сервер обрывает фильм
+  assert.ok(got > 0 && got < 10e6, String(got));
+  assert.strictEqual((await get(film, '10.6.6.1')).status, 429);
+  assert.strictEqual((await get('/', '10.6.6.1')).status, 200); // сайт и чат остаются
+
+  accounts.overDay('out:10.6.6.2', 500e6, 500e6 - 1000);
+  await (await get('/', '10.6.6.2')).text();
+  assert.strictEqual((await get('/', '10.6.6.2')).status, 429);
+  assert.strictEqual((await get('/', '10.6.6.3')).status, 200);
+  assert.strictEqual((await get('/')).status, 200); // проверки самого Render приходят без адреса зрителя
 });

@@ -29,7 +29,7 @@ const idOf = (s) => {
   return phone ? loginOf(phone) : '';
 };
 
-const COLS = 'id,login,name,avatar_v,recovery,nick';
+const COLS = 'id,login,name,avatar_v,recovery,nick,pass'; // наружу уходит только то, что выбирает pub()
 // Ник — уникальное публичное имя (по нему находят друзей); телефон-логин никому не показывается.
 const NICK = /^[a-z0-9_]{3,20}$/;
 const nickOf = (s) => String(s ?? '').trim().toLowerCase().replace(/^@/, '');
@@ -75,8 +75,8 @@ const pub = (u) => u && { id: u.id, name: u.name, avatar_v: u.avatar_v, nick: u.
 
 // id и логин в запросы попадают только после проверки UUID / LOGIN.
 const db = remote ? {
-  byLogin: async (login) => (await rest('GET', `?login=eq.${login}&select=${COLS},pass`))[0] || null,
-  byNickFull: async (nick) => (await rest('GET', `?nick=eq.${nick}&select=${COLS},pass`))[0] || null,
+  byLogin: async (login) => (await rest('GET', `?login=eq.${login}&select=${COLS}`))[0] || null,
+  byNickFull: async (nick) => (await rest('GET', `?nick=eq.${nick}&select=${COLS}`))[0] || null,
   byId: async (id) => (await rest('GET', `?id=eq.${id}&select=${COLS}`))[0] || null,
   create: async (u) => (await rest('POST', `?select=${COLS}`, u))?.[0] || null,
   update: async (id, f) => (await rest('PATCH', `?id=eq.${id}&select=${COLS}`, f))[0] || null,
@@ -146,8 +146,9 @@ const newCode = () => Array.from({ length: 16 }, (_, i) => (i && i % 4 === 0 ? '
 const hashCode = (code) => hashPass(String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, ''));
 const checkCode = (code, stored) => checkPass(String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), stored);
 
-// Вход хранится в подписанной cookie: id.срок.подпись. Секрет выводится из ключа базы, чтобы пережить перезапуск.
-// shortcut: «Выйти» стирает cookie только в этом браузере, украденную cookie до срока не отозвать; нужна таблица сессий, если понадобится «выйти везде».
+// Вход хранится в подписанной cookie: id.срок.метка.подпись. Секрет выводится из ключа базы, чтобы пережить перезапуск.
+// Метка — от хэша пароля: новый пароль отменяет вход на всех устройствах, и украденная cookie перестаёт работать.
+// shortcut: «Выйти» стирает cookie только в этом браузере; нужна таблица сессий, если понадобится закрывать входы по одному.
 const SECRET = process.env.SESSION_SECRET || (KEY ? crypto.createHmac('sha256', KEY).update('hiki-session').digest() : crypto.randomBytes(32));
 const DAYS = 90;
 const mac = (v) => crypto.createHmac('sha256', SECRET).update(v).digest('base64url');
@@ -155,16 +156,16 @@ const mac = (v) => crypto.createHmac('sha256', SECRET).update(v).digest('base64u
 const same = (a, b) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 function uidFrom(req) {
   const m = /(?:^|;\s*)hiki=([^;]+)/.exec(req.headers.cookie || '');
-  const [id, exp, sig] = m ? m[1].split('.') : [];
-  if (!sig || !UUID.test(id) || !(+exp > Date.now())) return null;
-  const want = mac(`${id}.${exp}`);
-  return same(sig, want) ? id : null;
+  const [id, exp, tag, sig] = m ? m[1].split('.') : [];
+  if (!sig || !UUID.test(id) || !(+exp > Date.now()) || !same(sig, mac(`${id}.${exp}.${tag}`))) return null;
+  const u = cache.get(id); // undefined — базу ещё не спрашивали (это делает handle в server.js) или она не отвечает: верим подписи
+  return u === undefined || u?.tag === tag ? id : null;
 }
-function setSession(req, res, id) {
-  const exp = Date.now() + DAYS * 864e5;
-  const v = id ? `${id}.${exp}.${mac(`${id}.${exp}`)}` : '';
+const tagOf = (u) => mac(`pw:${u.pass}`).slice(0, 16);
+function setSession(req, res, user) {
+  const v = user ? `${user.id}.${Date.now() + DAYS * 864e5}.${tagOf(user)}` : '';
   const secure = req.headers['x-forwarded-proto'] === 'https' || process.env.RENDER ? '; Secure' : '';
-  res.setHeader('set-cookie', `hiki=${v}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${id ? DAYS * 86400 : 0}${secure}`);
+  res.setHeader('set-cookie', `hiki=${v && `${v}.${mac(v)}`}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${user ? DAYS * 86400 : 0}${secure}`);
 }
 
 // Подтверждение номера через Telegram-бота: человек открывает ссылку на бота и жмёт «Поделиться номером» — Telegram сам
@@ -236,10 +237,10 @@ async function tgUpdate(update) {
 }
 
 // Комнатам имя и фото нужны сразу, без похода в базу.
-const cache = new Map(); // id -> { name, avatar_v } или null (аккаунт удалён)
+const cache = new Map(); // id -> { name, avatar_v, nick, tag } или null (аккаунт удалён)
 function remember(u) {
   if (cache.size > 5000) cache.clear();
-  if (u) cache.set(u.id, { name: u.name, avatar_v: u.avatar_v, nick: u.nick });
+  if (u) cache.set(u.id, { name: u.name, avatar_v: u.avatar_v, nick: u.nick, tag: tagOf(u) });
   return u;
 }
 const cached = (id) => cache.get(id);
@@ -283,18 +284,21 @@ async function sweep() {
 }
 const avatarUrl = (id, u) => (u?.avatar_v ? `/avatar/${id}.jpg?v=${u.avatar_v}` : '');
 
-// Подбор пароля: не больше 10 попыток за 10 минут с одного адреса и на один логин.
+// Подбор пароля: не больше 10 попыток за 10 минут с одного адреса и на один аккаунт.
 const tries = new Map();
-function tooMany(key, max = 10) {
+function tooMany(key, max = 10, by = 1, ms = 10 * 60e3) {
   const now = Date.now();
   let t = tries.get(key);
-  if (!t || t.until < now) tries.set(key, (t = { n: 0, until: now + 10 * 60e3 }));
+  if (!t || t.until < now) tries.set(key, (t = { n: 0, until: now + ms }));
   if (tries.size > 10000) { // не clear(): иначе 10 000 мусорных запросов обнуляли бы счётчик подбора пароля
     for (const [k, x] of tries) if (x.until < now) tries.delete(k);
     for (const k of tries.keys()) { if (tries.size <= 8000) break; if (k !== key) tries.delete(k); }
   }
-  return ++t.n > max;
+  return (t.n += by) > max;
 }
+// Суточный запас одного человека: место в базе и трафик бесплатные, но одни на весь сайт. Без by — только спросить, не исчерпан ли.
+// shortcut: счёт в памяти, перезапуск сервера его обнуляет; нужна таблица, если кто-то станет этим пользоваться.
+const overDay = (key, max, by = 0) => tooMany(`day:${key}`, max, by, 864e5);
 // Перед Render стоит Cloudflare: он сам ставит настоящий адрес зрителя, подделать заголовок снаружи нельзя.
 const ipOf = (req) => req.headers['cf-connecting-ip'] || req.socket.remoteAddress;
 
@@ -314,7 +318,13 @@ function readRaw(req, res, max, done) {
     if (!res.headersSent) res.writeHead(413, { connection: 'close' }).end();
     res.on('finish', () => req.destroy());
   });
-  req.on('end', () => { if (!res.headersSent) done(Buffer.concat(parts)); });
+  req.on('end', async () => {
+    if (res.headersSent) return;
+    try { await done(Buffer.concat(parts)); } catch (e) { // мусор вместо данных: отвечаем, а не оставляем запрос висеть
+      console.error('неверный запрос:', e.message);
+      if (!res.headersSent) fail(res, 400, 'Неверный запрос');
+    }
+  });
 }
 
 function route(req, res, u) {
@@ -361,6 +371,7 @@ function route(req, res, u) {
   if (p === '/api/avatar' && req.method === 'POST') {
     if (!uid) return fail(res, 401, 'Войдите в аккаунт');
     if (type !== 'image/jpeg') return fail(res, 415, 'Нужно фото JPEG');
+    if (overDay(`prof:${uid}`, 30, 1)) return fail(res, 429, 'Слишком много изменений за сутки. Попробуйте завтра.');
     return readRaw(req, res, AVATAR_MAX, (b) => {
       if (b[0] !== 0xff || b[1] !== 0xd8 || b[2] !== 0xff) return fail(res, 400, 'Это не фото JPEG');
       db.byId(uid)
@@ -434,34 +445,36 @@ function route(req, res, u) {
           }
           if (typeof user === 'string') { t.busy = false; return fail(res, 409, NICK_TAKEN); } // byNick вернул id: ник занят
           pending.delete(b.tg);
-          setSession(req, res, user.id);
+          setSession(req, res, user);
           done(remember(user), user.recovery ? { code } : {}); // код показываем один раз (и только если он сохранился)
         }, (e) => { t.busy = false; oops(e); });
     }
     // Забыл пароль: логин + код восстановления → новый пароль. Код одноразовый: взамен выдаём новый.
     if (p === '/api/reset') {
       if (badPass) return fail(res, 400, 'Новый пароль — от 8 до 128 символов');
-      if (tooMany(`ip:${ipOf(req)}`) || tooMany(`login:${login}`)) return fail(res, 429, 'Слишком много попыток. Подождите 10 минут.');
+      if (tooMany(`ip:${ipOf(req)}`)) return fail(res, 429, 'Слишком много попыток. Подождите 10 минут.');
       return findForLogin(b.login)
         .then(async (user) => {
+          if (tooMany(`login:${user?.id || login}`)) return fail(res, 429, 'Слишком много попыток. Подождите 10 минут.');
           const good = await checkCode(b.code, user?.recovery || await DUMMY);
           if (!user?.recovery || !good) return fail(res, 401, 'Неверный ник или код восстановления');
           const code = newCode();
           const [hash, recovery] = await Promise.all([hashPass(pass), hashCode(code)]);
           const saved = await db.update(user.id, { pass: hash, recovery });
           if (!saved) return fail(res, 401, 'Аккаунт не найден');
-          setSession(req, res, user.id);
+          setSession(req, res, saved);
           done(remember(saved), saved.recovery ? { code } : {});
         })
         .catch(oops);
     }
     if (p === '/api/login') {
-      if (tooMany(`ip:${ipOf(req)}`) || tooMany(`login:${login}`)) return fail(res, 429, 'Слишком много попыток. Подождите 10 минут.');
+      if (tooMany(`ip:${ipOf(req)}`)) return fail(res, 429, 'Слишком много попыток. Подождите 10 минут.');
       return findForLogin(b.login)
         .then(async (user) => {
+          if (tooMany(`login:${user?.id || login}`)) return fail(res, 429, 'Слишком много попыток. Подождите 10 минут.'); // на аккаунт, а не на то, как его написали: «anna», «@anna» и номер — один счёт
           const good = await checkPass(pass, user?.pass || await DUMMY);
           if (!user || !good) return fail(res, 401, 'Неверный ник или пароль');
-          setSession(req, res, user.id);
+          setSession(req, res, user);
           done(remember(user));
         })
         .catch(oops);
@@ -489,6 +502,7 @@ function route(req, res, u) {
     if (p === '/api/profile') {
       const name = cleanName(b.name);
       if (!name) return fail(res, 400, 'Имя не может быть пустым');
+      if (overDay(`prof:${uid}`, 30, 1)) return fail(res, 429, 'Слишком много изменений за сутки. Попробуйте завтра.');
       return db.update(uid, { name }).then((user) => (user ? done(remember(user)) : fail(res, 401, 'Аккаунт не найден')), oops);
     }
     // Удаление — только с паролем, как новый код: украденная cookie не должна стирать аккаунт.
@@ -517,4 +531,4 @@ const ping = () => remote && rest('GET', '?select=id&limit=1').catch((e) => cons
 // Смотреть только с аккаунтом — когда аккаунты в настоящей базе. В памяти (локально, тесты) они пропадают при перезапуске, там не требуем.
 // Для отзывов (reviews.js): та же база, лимиты и разбор запросов.
 const table = remote ? (name, method, query, body, prefer) => call(method, query, body, name, prefer) : null;
-module.exports = { mac, startBot, route, sweep, touch, isFrozen, uidFrom, cached, load, setNick, byNick: (n) => db.byNick(n), NICK, nickOf, nickError, BAD_NICK, NICK_TAKEN, avatarUrl, enabled, ping, ipOf, tooMany, readRaw, json, fail, table, required: remote };
+module.exports = { mac, startBot, route, sweep, touch, isFrozen, uidFrom, cached, load, setNick, byNick: (n) => db.byNick(n), NICK, nickOf, nickError, BAD_NICK, NICK_TAKEN, avatarUrl, enabled, ping, ipOf, tooMany, overDay, readRaw, json, fail, table, required: remote };
