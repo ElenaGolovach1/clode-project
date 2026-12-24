@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
+const fs = require('node:fs');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const server = require('./server');
@@ -415,6 +416,12 @@ test('защита: сервер не падает, комнаты живут п
     assert.strictEqual(r.status, 200, f);
     assert.ok((await r.arrayBuffer()).byteLength > 0, f);
   }
+  // Приложение для Android: имя пакета на сайте и в сборке одно и то же, иначе появится адресная строка.
+  const links = await fetch(`${base}/.well-known/assetlinks.json`);
+  assert.match(links.headers.get('content-type'), /^application\/json/);
+  const [{ target }] = await links.json();
+  assert.match(target.sha256_cert_fingerprints[0], /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/);
+  assert.ok(fs.readFileSync(`${__dirname}/android/build.gradle`, 'utf8').includes(`applicationId '${target.package_name}'`));
   assert.ok(linked.includes('/og.jpg') && linked.includes('/apple-touch-icon.png'));
   assert.strictEqual((await fetch(`${base}/og.jpg`)).headers.get('cache-control'), 'public, max-age=604800');
   assert.strictEqual((await fetch(`${base}/`)).headers.get('content-security-policy')?.includes("frame-ancestors 'none'"), true);

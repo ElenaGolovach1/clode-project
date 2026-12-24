@@ -1,0 +1,34 @@
+// Приложение для Android: открывает наш сайт на весь экран через Chrome (Trusted Web Activity). Своего кода нет, сайт обновился — приложение тоже.
+plugins {
+    id 'com.android.application' version '8.9.1'
+}
+
+android {
+    namespace 'com.onrender.clode_project.twa'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'com.onrender.clode_project.twa' // менять нельзя: для телефона это будет другое приложение
+        minSdk 26
+        targetSdk 36
+        versionCode 1 // больше на 1 в каждой новой сборке, иначе телефон не обновит приложение
+        versionName '1.0'
+    }
+    signingConfigs {
+        release { // ключ лежит у владельца, в репозитории его нет: репозиторий открытый
+            storeFile file(System.getenv('HIKI_KEYSTORE') ?: 'hiki-android.p12')
+            storePassword System.getenv('HIKI_KEY_PASSWORD')
+            keyAlias 'hiki'
+            keyPassword System.getenv('HIKI_KEY_PASSWORD')
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            signingConfig signingConfigs.release
+        }
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0'
+}

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Рисунок из public/icon.svg; поля вокруг — под круглую и квадратную маску Android. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="768" android:viewportHeight="768">
+    <group android:translateX="150" android:translateY="118">
+        <path android:pathData="M71,214V340M161,214V340M71,277H161M213,254V340M265,214V340M345,214L276,277L350,340M397,254V340"
+            android:strokeColor="#FFFFFF" android:strokeWidth="46" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M200,170v44l38,-22z" android:fillColor="#F5A13C" android:fillAlpha="0.5"
+            android:strokeColor="#F5A13C" android:strokeAlpha="0.5" android:strokeWidth="11" android:strokeLineJoin="round" />
+        <path android:pathData="M384,170v44l38,-22z" android:fillColor="#F5A13C"
+            android:strokeColor="#F5A13C" android:strokeWidth="11" android:strokeLineJoin="round" />
+    </group>
+</vector>

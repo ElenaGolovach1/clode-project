@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.onrender.clode_project.twa",
+      "sha256_cert_fingerprints": ["6A:4F:22:B8:16:CF:7B:38:3B:D9:AA:F1:C7:1A:CC:CA:9A:3B:A8:40:0B:0E:DD:63:70:81:02:ED:47:62:0D:CE"]
+    }
+  }
+]

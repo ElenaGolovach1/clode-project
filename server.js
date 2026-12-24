@@ -25,6 +25,7 @@ for (const [url, file, type] of [
   ['/', 'index.html', 'text/html; charset=utf-8'],
   ['/manifest.json', 'manifest.json', 'application/manifest+json'],
   ['/robots.txt', 'robots.txt', 'text/plain; charset=utf-8'],
+  ['/.well-known/assetlinks.json', 'assetlinks.json', 'application/json'], // Android сверяет ключ приложения и убирает адресную строку
   ['/sw.js', 'sw.js', 'text/javascript; charset=utf-8'],
   ['/lottie.min.js', 'lottie.min.js', 'text/javascript; charset=utf-8'], // плеер анимированных эмодзи, грузится только когда нужен
   ['/icon.svg', 'icon.svg', 'image/svg+xml'],
