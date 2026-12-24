@@ -217,7 +217,7 @@
   }
   footer a { color: inherit; }
   .react.bump { animation: bump .45s cubic-bezier(.2, .9, .3, 1.4); }
-  #emojis button:active, #menu .emo button:active { transform: scale(1.35); }
+  #menu .emo button:active { transform: scale(1.35); }
   @keyframes jelly { 0%, 100% { transform: none; } 30% { transform: scale(1.25, .8); } 50% { transform: scale(.85, 1.15) translateY(-6px); } 70% { transform: scale(1.05, .95); } }
   @keyframes beat { 0%, 40%, 100% { transform: none; } 15% { transform: scale(1.3); } 30% { transform: scale(1.1); } 45% { transform: scale(1.35); } 60% { transform: none; } }
   @keyframes shake { 0%, 100% { transform: none; } 15%, 45%, 75% { transform: rotate(-14deg) scale(1.1); } 30%, 60%, 90% { transform: rotate(14deg) scale(1.1); } }
@@ -244,9 +244,8 @@
   #menu .acts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
   #menu .acts button { padding: 8px 12px; font-size: 14px; background: #ffffff10; font-weight: 500; }
   #menu .acts .danger { color: #fca5a5; }
-  #menu .emo button, #emojis button { padding: 6px; font-size: 24px; line-height: 1; background: transparent; border-radius: 12px; }
-  #emojis { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); margin-top: 8px; padding: 6px; border-radius: 16px; background: var(--field); }
-  #emojiBtn, #photoBtn, #mic, #send { flex: none; padding: 0 12px; font-size: 20px; }
+  #menu .emo button { padding: 6px; font-size: 24px; line-height: 1; background: transparent; border-radius: 12px; }
+  #photoBtn, #mic, #send { flex: none; padding: 0 12px; font-size: 20px; }
   #photoBtn { position: relative; display: grid; place-items: center; margin: 0; border-radius: 14px; background: var(--field); cursor: pointer; }
   #photoBtn:focus-within { outline: 3px solid #fff; outline-offset: 2px; }
   #photoInput { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; } /* прозрачный input на всю кнопку 📷 */
@@ -480,7 +479,7 @@
   body.keys #stage.fs.chat { --w: max(var(--chatW), 50%); }
   body.keys #stage.fs.chat > video { top: var(--vvt, 0px); width: calc(100% - var(--w)); height: var(--vvh, 100%); }
   body.keys #stage.fs #chatCard { padding: 4px 10px 6px; }
-  body.keys #stage.fs :is(#stageBar, #chatGrip, h2, #people, #emojiBtn, #photoBtn, #emojis, .addReact) { display: none; }
+  body.keys #stage.fs :is(#stageBar, #chatGrip, h2, #people, #photoBtn, .addReact) { display: none; }
   body.keys #stage.fs .line { margin: 3px 0; }
   body.keys #stage.fs .msg > b { display: inline; margin-right: 6px; }
   body.keys #stage.fs #chat { margin-top: 0; }
@@ -560,7 +559,6 @@
   body.im #chat { flex: 1; min-height: 0; max-height: none; display: flex; flex-direction: column; margin: 0 -4px; overscroll-behavior: contain; }
   body.im #chat > .line { margin: 3px 0; }
   body.im #chat > .line:first-child { margin-top: auto; } /* мало сообщений — они внизу, у поля ввода */
-  body.im #emojis { flex: none; max-height: 40%; overflow-y: auto; }
   body.im.dm #watch > .card:first-child { flex: none; margin: 0; padding: 8px 68px 8px 12px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: none; box-shadow: none; animation: none; }
   body.dm #roomTop { margin: 0; }
   body.dm #status { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 17px; }
@@ -602,7 +600,7 @@
     .svBar i.cur { animation: none; width: 100%; }
     .sheet[open], .sheet[open]::backdrop { animation: none; }
     .dots i, .line.flash .msg, .recDot, body::before, h1 span, h1 img, .card, .line.pop, .emo.play, .react.bump, .particle { animation: none !important; }
-    #emojis button:active, #menu .emo button:active { transform: none; }
+    #menu .emo button:active { transform: none; }
     button { transition: none; }
   }
 </style>
@@ -813,13 +811,11 @@
   </div>
   <p id="recBox" role="status" hidden><span class="recDot" aria-hidden="true"></span>Идёт запись <span id="recTime" aria-hidden="true">0:00</span>. Нажмите 🎤 ещё раз, чтобы отправить <button type="button" id="recCancel" aria-label="Отменить запись">✕</button></p>
   <form id="say" class="row">
-    <button type="button" id="emojiBtn" class="ghost" aria-label="Смайлики" aria-expanded="false" aria-controls="emojis">😊</button>
     <label id="photoBtn" class="ghost"><span aria-hidden="true">📷</span><input id="photoInput" type="file" accept="image/*" aria-label="Отправить фото"></label>
     <input id="text" maxlength="500" autocomplete="off" enterkeyhint="send" placeholder="Сообщение…" aria-label="Сообщение">
     <button id="send" class="main" aria-label="Отправить">➤</button>
     <button type="button" id="mic" hidden aria-label="Записать голосовое">🎤</button>
   </form>
-  <div id="emojis" role="group" hidden aria-label="Смайлики"></div>
   <div id="menu" hidden role="group" aria-label="Действия с сообщением">
     <div class="emo"></div>
     <div class="acts">
@@ -2967,33 +2963,6 @@ function cancelCompose() {
 }
 $('composeCancel').onclick = cancelCompose;
 $('text').addEventListener('keydown', (e) => { if (e.key === 'Escape' && composing) cancelCompose(); });
-
-// Смайлики в сообщение: вставляются туда, где курсор.
-const EMOJIS = '😀 😂 🤣 😊 😍 🥰 😘 😎 🤔 😮 😱 😢 😭 😡 🥱 😴 👍 👎 👏 🙏 ❤️ 💔 🔥 🍿 🎬 🎉 💯 👀'.split(' ');
-$('emojis').append(...EMOJIS.map((e) => {
-  const b = document.createElement('button');
-  b.type = 'button';
-  b.textContent = e;
-  return b;
-}));
-$('emojiBtn').onclick = () => {
-  const open = $('emojis').hidden;
-  $('emojis').hidden = !open;
-  $('emojiBtn').setAttribute('aria-expanded', open);
-};
-$('emojis').addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape') return;
-  $('emojis').hidden = true;
-  $('emojiBtn').setAttribute('aria-expanded', 'false');
-  $('emojiBtn').focus();
-});
-$('emojis').onclick = (e) => {
-  const b = e.target.closest('button');
-  if (!b) return;
-  const t = $('text');
-  t.setRangeText(b.textContent, t.selectionStart ?? t.value.length, t.selectionEnd ?? t.value.length, 'end');
-  t.dispatchEvent(new Event('input')); // второй увидит «печатает»
-};
 
 // «Печатает…»: сигнал приходит не чаще раза в 2 с, поэтому без нового сигнала прячем через 3,5 с.
 const typers = new Map(); // pid -> { name, timer }

@@ -243,9 +243,7 @@ test('два телефона смотрят синхронно', async (t) => {
     // Анимации Noto подменяем своей (настоящие сервер берёт у Google, это проверяет server.test.js).
     const lottieJson = fs.readFileSync(path.join(__dirname, 'emoji.json'));
     for (const p of [galaxy, iphone]) await p.route(/\/emoji\/1f37f\.json$/, (r) => r.fulfill({ body: lottieJson, contentType: 'application/json' }));
-    assert.ok((await galaxy.locator('#emojiBtn').boundingBox()).width < 80); // кнопка смайликов — маленькая, а не полоса на всю ширину
-    await galaxy.click('#emojiBtn');
-    await galaxy.click('#emojis button:has-text("🍿")');
+    await galaxy.fill('#text', '🍿'); // с клавиатуры телефона: своей кнопки смайликов нет
     await galaxy.click('#send');
     await iphone.waitForSelector('#chat .msg.big:has-text("🍿")'); // одни смайлики показываются крупно
     // Один смайлик — крупная покадровая анимация, как в Telegram; нажал — у второго разлетается «взрыв».
@@ -617,6 +615,7 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.strictEqual(await p.evaluate(() => scrollY), 0);
     await p.click('#tabs [data-go=home]');
     await p.evaluate(() => { const r = document.createElement('div'); r.className = 'rail'; r.id = 'railT'; r.style.height = '200px'; document.getElementById('browse').prepend(r); });
+    await p.waitForFunction(() => !document.querySelector('[data-pane=home]').getAnimations().length); // раздел доехал: иначе палец мимо ряда
     const rail = await p.locator('#railT').boundingBox();
     await drag(250, rail.y + 50, 90, rail.y + 50); // ряд постеров листается сам
     assert.strictEqual((await now())[0], 'home');
