@@ -10,8 +10,8 @@ android {
         applicationId 'com.onrender.clode_project.twa' // менять нельзя: для телефона это будет другое приложение
         minSdk 26
         targetSdk 36
-        versionCode 1 // больше на 1 в каждой новой сборке, иначе телефон не обновит приложение
-        versionName '1.0'
+        versionCode 2 // больше на 1 в каждой новой сборке, иначе телефон не обновит приложение
+        versionName '1.1'
     }
     signingConfigs {
         release { // ключ лежит у владельца, в репозитории его нет: репозиторий открытый
