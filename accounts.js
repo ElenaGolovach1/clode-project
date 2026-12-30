@@ -173,8 +173,9 @@ function setSession(req, res, user) {
 const botToken = () => process.env.TELEGRAM_BOT_TOKEN;
 const HOOK_SECRET = () => process.env.TELEGRAM_WEBHOOK_SECRET || mac('tg-hook');
 async function tgCall(method, body) {
+  const file = body instanceof FormData; // тип содержимого для неё ставит сам fetch
   const r = await fetch(`https://api.telegram.org/bot${botToken()}/${method}`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(8000),
+    method: 'POST', ...(file ? { body } : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }), signal: AbortSignal.timeout(8000),
   });
   const d = await r.json().catch(() => ({}));
   if (!d.ok) throw new Error(`telegram ${method}: ${d.description || r.status}`);
@@ -194,6 +195,22 @@ function bot() {
   return botReady;
 }
 const startBot = () => botToken() && bot().catch((e) => console.error('бот Telegram:', e.message));
+// Жалоба из открытой комнаты: бот пишет владельцу сайта, фото или голосовое прикладывает файлом. В логе сервера она остаётся в любом случае.
+const adminId = () => (process.env.TELEGRAM_ADMIN_ID || '').trim();
+function report(raw, media) {
+  const lines = raw.map((l) => l.replace(/\s+/g, ' ')); // своих строк в жалобу никто не допишет
+  console.log(lines.join(' · '));
+  const chat = adminId();
+  if (!botToken() || !chat) return;
+  const text = lines.join('\n');
+  const form = media?.buf && new FormData();
+  if (form) {
+    form.append('chat_id', chat);
+    form.append('caption', text);
+    form.append('document', new Blob([media.buf], { type: media.type }), `${media.kind}.${media.type.split('/')[1]}`);
+  }
+  (form ? tgCall('sendDocument', form) : tgCall('sendMessage', { chat_id: chat, text })).catch((e) => console.error('жалоба не дошла в Telegram:', e.message));
+}
 
 // Ожидающие подтверждения: токен (его знает только открытая страница) -> { until, from, phone, taken }. Живут 10 минут, в памяти.
 const pending = new Map();
@@ -227,7 +244,10 @@ async function tgUpdate(update) {
     t.taken = Boolean(await db.byLogin(loginOf(phone)));
     return say('Номер подтверждён ✓ Вернитесь на сайт HiKi.', { remove_keyboard: true });
   }
-  const start = /^\/start\s+([\w-]{10,40})$/.exec(String(m.text || '').trim());
+  const text = String(m.text || '').trim();
+  // Свой номер владелец сайта указывает в TELEGRAM_ADMIN_ID.
+  if (text === '/id') return say(`Ваш номер в Telegram: ${from}${String(from) === adminId() ? '\nЖалобы из открытых комнат приходят сюда.' : ''}`);
+  const start = /^\/start\s+([\w-]{10,40})$/.exec(text);
   const t = start && live(start[1]);
   if (!t) return say('Ссылка устарела. Начните регистрацию на сайте HiKi заново.');
   if (t.from && t.from !== from) return say('Эта ссылка уже использована. Начните регистрацию на сайте HiKi заново.');
@@ -531,4 +551,4 @@ const ping = () => remote && rest('GET', '?select=id&limit=1').catch((e) => cons
 // Смотреть только с аккаунтом — когда аккаунты в настоящей базе. В памяти (локально, тесты) они пропадают при перезапуске, там не требуем.
 // Для отзывов (reviews.js): та же база, лимиты и разбор запросов.
 const table = remote ? (name, method, query, body, prefer) => call(method, query, body, name, prefer) : null;
-module.exports = { mac, startBot, route, sweep, touch, isFrozen, uidFrom, cached, load, setNick, byNick: (n) => db.byNick(n), NICK, nickOf, nickError, BAD_NICK, NICK_TAKEN, avatarUrl, enabled, ping, ipOf, tooMany, overDay, readRaw, json, fail, table, required: remote };
+module.exports = { mac, startBot, report, route, sweep, touch, isFrozen, uidFrom, cached, load, setNick, byNick: (n) => db.byNick(n), NICK, nickOf, nickError, BAD_NICK, NICK_TAKEN, avatarUrl, enabled, ping, ipOf, tooMany, overDay, readRaw, json, fail, table, required: remote };

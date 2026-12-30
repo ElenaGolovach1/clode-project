@@ -71,7 +71,7 @@
   #status::before { content: "● " / ""; }
   #status.err { color: #fca5a5; }
   #status:focus { outline: none; }
-  #toast { position: fixed; z-index: 10; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); margin: 0; padding: 12px 16px; border-radius: 14px; background: #2b1614; border: 1px solid #fca5a5; color: #fff; box-shadow: 0 10px 30px #000a; }
+  #toast { position: fixed; box-sizing: border-box; z-index: 70; inset: auto auto max(16px, env(safe-area-inset-bottom)) 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 32px); margin: 0; padding: 12px 16px; border-radius: 14px; background: #2b1614; border: 1px solid #fca5a5; color: #fff; box-shadow: 0 10px 30px #000a; }
   .pick { display: block; width: 100%; margin-top: 8px; text-align: left; background: var(--field); border: 1px solid var(--line); font-weight: 500; }
   .pick.movie { display: flex; align-items: center; gap: 12px; padding: 8px 12px 8px 8px; }
   .cover { position: relative; flex: none; width: 52px; height: 72px; border-radius: 8px; overflow: hidden; background: var(--line); display: grid; place-items: center; }
@@ -239,12 +239,12 @@
   .react { padding: 2px 8px; font-size: 14px; font-weight: 500; border-radius: 999px; background: #0007; border: 1px solid #fff2; }
   .react[aria-pressed="true"] { border-color: #fff; background: #fff2; }
   .addReact { flex: none; width: 30px; height: 30px; padding: 0; border-radius: 50%; background: transparent; color: var(--muted); font-size: 18px; font-weight: 400; }
-  #menu { width: fit-content; max-width: 100%; margin: 4px 0 8px 40px; padding: 6px; border-radius: 20px; background: var(--field); border: 1px solid var(--line); box-shadow: 0 8px 24px #000a; }
+  #menu { width: fit-content; max-width: 100%; box-sizing: border-box; margin: 4px 0 8px clamp(0px, 100% - 290px, 40px); padding: 6px; border-radius: 20px; background: var(--field); border: 1px solid var(--line); box-shadow: 0 8px 24px #000a; }
   #menu .emo { display: flex; gap: 2px; }
   #menu .acts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
   #menu .acts button { padding: 8px 12px; font-size: 14px; background: #ffffff10; font-weight: 500; }
   #menu .acts .danger { color: #fca5a5; }
-  #menu .emo button { padding: 6px; font-size: 24px; line-height: 1; background: transparent; border-radius: 12px; }
+  #menu .emo button { flex: 0 1 44px; padding: 6px 0; font-size: 24px; line-height: 1; background: transparent; border-radius: 12px; }
   #photoBtn, #mic, #send { flex: none; padding: 0 12px; font-size: 20px; }
   #photoBtn { position: relative; display: grid; place-items: center; margin: 0; border-radius: 14px; background: var(--field); cursor: pointer; }
   #photoBtn:focus-within { outline: 3px solid #fff; outline-offset: 2px; }
@@ -269,14 +269,16 @@
   #viewer img { display: block; max-width: 100vw; max-height: 100dvh; object-fit: contain; }
   #viewerClose { position: fixed; top: max(12px, env(safe-area-inset-top)); right: 12px; min-width: 44px; min-height: 44px; background: #000a; }
   @media (pointer: coarse) { /* пальцем: кнопки не меньше 44 px */
-    .addReact, #recBox button, #composeCancel, #menu .emo button { min-width: 44px; min-height: 44px; }
+    .addReact, #recBox button, #composeCancel, button.person { min-width: 44px; min-height: 44px; }
+    #menu .emo button { min-height: 44px; }
     .react { min-height: 36px; }
   }
   .ava { position: relative; flex: none; width: 32px; height: 32px; border-radius: 50%; display: inline-grid; place-items: center; font-weight: 700; font-size: 14px; color: #fff; box-shadow: 0 0 0 2px var(--card); }
   .ava i { position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%; background: #83989d; border: 2px solid var(--card); }
   .ava.on i { background: var(--ok); } /* зелёная точка — в сети */
   #people { display: flex; flex-wrap: wrap; gap: 12px; margin: 6px 0; font-size: 14px; color: var(--muted); }
-  .person { display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; border-radius: 999px; background: var(--field); }
+  .person { display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; border-radius: 999px; background: var(--field); font: inherit; color: inherit; text-align: left; }
+  button.person::after { content: "⋯" / ""; } /* на имя можно нажать */
   #typing { color: var(--muted); font-size: 14px; margin: 6px 0 0; }
   .dots i { display: inline-block; width: 5px; height: 5px; margin-left: 3px; border-radius: 50%; background: var(--muted); animation: blink 1.2s infinite; }
   .dots i:nth-child(2) { animation-delay: .2s; }
@@ -474,6 +476,8 @@
   #stage.fs #chatCard .callGo { display: none; }
   #stage.fs #chatCard h2 { margin: 0 0 4px; font-size: 15px; }
   #stage.fs #chat { flex: 1; min-height: 0; max-height: none; }
+  #stage.fs #people { flex: none; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } /* в одну строку, листается пальцем: высота нужна чату */
+  #stage.fs .person { flex: none; }
   #stage.fs.chat #ring { left: calc((100% - var(--w)) / 2); }
   /* Печатают на весь экран: у телефона боком над клавиатурой остаётся меньше 200 px. Слева фильм целиком, справа только переписка и поле ввода. */
   body.keys #stage.fs.chat { --w: max(var(--chatW), 50%); }
@@ -525,9 +529,15 @@
   #frTabs { display: flex; margin: 10px 0 8px; border-bottom: 1px solid var(--line); }
   #frTabs button { flex: 1; min-height: 44px; padding: 8px 2px; background: none; border-radius: 0; border-bottom: 2px solid transparent; color: var(--muted); font-size: 13px; white-space: nowrap; }
   #frTabs button[aria-pressed=true] { color: #fff; border-color: var(--accent); }
-  #frSearch { width: 100%; box-sizing: border-box; margin: 4px 0 6px; }
-  #pfTop { display: grid; justify-items: center; gap: 4px; margin: 8px 0 16px; text-align: center; }
-  #pfTop h2 { margin: 6px 0 0; overflow-wrap: anywhere; }
+  #frSearch, #psWhy { width: 100%; box-sizing: border-box; margin: 4px 0 6px; }
+  .pfTop { display: grid; justify-items: center; gap: 4px; margin: 8px 0 16px; text-align: center; }
+  .pfTop h2 { margin: 6px 0 0; overflow-wrap: anywhere; }
+  #psMsg { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; margin: 0; }
+  @media (max-height: 480px) { /* телефон лёжа: кнопки карточки видны без прокрутки */
+    #personSheet { padding-block: 10px; }
+    #psAva { display: none; }
+    #psMsg { -webkit-line-clamp: 1; }
+  }
   .chRow { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 0; background: none; border-radius: 0; text-align: left; color: inherit; }
   .chRow .frName { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .chRow .frName b, .chRow .frName small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -694,7 +704,7 @@
     <summary>Правила и конфиденциальность</summary>
     <p>Смотреть можно только с аккаунтом: на сервере хранятся ник, имя, фото и пароль в виде необратимого хэша — чтобы входить с любого устройства. Оценки и отзывы о фильмах хранятся на сервере и видны всем вместе с вашим именем; при удалении аккаунта удаляются и они. Личные переписки с друзьями, вместе с голосовыми, хранятся на сервере, пока вы не удалите сообщение; при удалении аккаунта любого из двоих переписка удаляется у обоих. Сквозного шифрования нет: владелец сайта технически может прочитать переписку. Сообщения, фото и голосовые в комнатах лежат в памяти сервера, пока комната открыта, и пропадают через 10 минут после того, как все вышли, или при перезапуске сервера. Фильмы загружаются из Internet Archive через наш сервер. Аккаунт, в который не заходили 90 дней, скрывается от друзей и поиска (заход возвращает всё), а через 180 дней удаляется вместе с оценками, отзывами, друзьями, историями и переписками. Рекламы и сторонних счётчиков нет.</p>
     <p id="delBox" hidden><button type="button" class="link" id="delAccount">Удалить мой аккаунт и фото</button></p>
-    <p>Не отправляйте в чат незаконное и оскорбительное.</p>
+    <p>Не отправляйте в чат незаконное и оскорбительное. В открытой комнате на человека или его сообщение можно пожаловаться: нажмите на сообщение или на имя в списке. Жалобу вместе с этим сообщением, вашим ником и ником этого человека получает в Telegram владелец сайта. Тот, кто открыл комнату, может выгнать из неё любого: сообщения выгнанного удаляются, войти снова он не может.</p>
     <p>Анимированные эмодзи: <a href="https://googlefonts.github.io/noto-emoji-animation/" target="_blank" rel="noopener noreferrer">Noto Emoji</a> © Google, лицензия CC BY 4.0.</p><!-- лицензия требует указать автора: не удалять -->
   </details>
   <p>HiKi — смотрите вместе</p>
@@ -824,6 +834,8 @@
       <button type="button" data-act="forward">Переслать</button>
       <button type="button" data-act="edit" class="own">Изменить</button>
       <button type="button" data-act="delete" class="own danger">Удалить</button>
+      <button type="button" data-act="report" class="danger">Пожаловаться</button>
+      <button type="button" data-act="kick" class="danger">Выгнать</button>
     </div>
   </div>
   </div>
@@ -914,8 +926,16 @@
 </dialog>
 <dialog id="friendSheet" class="sheet" aria-labelledby="pfName">
   <button type="button" class="sheetX" aria-label="Закрыть">✕</button>
-  <div id="pfTop"><span id="pfAva"></span><h2 id="pfName"></h2><p id="pfNick" class="note"></p></div>
+  <div class="pfTop"><span id="pfAva"></span><h2 id="pfName"></h2><p id="pfNick" class="note"></p></div>
   <div class="socRow"><button type="button" id="pfWrite" class="main">Написать</button><button type="button" id="pfDel" class="ghost">Убрать из друзей</button></div>
+</dialog>
+<dialog id="personSheet" class="sheet" aria-labelledby="psName">
+  <button type="button" class="sheetX" aria-label="Закрыть">✕</button>
+  <div class="pfTop"><span id="psAva"></span><h2 id="psName"></h2><p id="psMsg" class="note"></p></div>
+  <label for="psWhy">Что случилось? Можно не писать</label>
+  <input id="psWhy" maxlength="200" placeholder="Например: присылает рекламу" autocomplete="off">
+  <p class="note">Жалобу увидит только владелец сайта, вместе с вашим ником. Всё, что пишет этот человек, у вас скроется.</p>
+  <div class="socRow"><button type="button" id="psReport" class="main">Пожаловаться</button><button type="button" id="psKick" class="ghost">Выгнать</button></div>
 </dialog>
 <dialog id="fwdSheet" class="sheet" aria-labelledby="fwdTitle">
   <button type="button" class="sheetX" aria-label="Закрыть">✕</button>
@@ -952,7 +972,7 @@
     <button type="button" id="svDel" class="svBtn" hidden>Удалить</button><button type="button" id="svClose" class="svBtn" aria-label="Закрыть">✕</button></div>
 </dialog>
 <dialog id="viewer" aria-label="Фото"><button type="button" id="viewerClose" aria-label="Закрыть фото">✕</button><img alt="Фото"></dialog>
-<p id="toast" role="alert" hidden></p>
+<p id="toast" role="alert" popover="manual" hidden></p>
 
 <!-- Нижнее меню — только на телефоне и только на стартовом экране; на компьютере всё видно сразу в две колонки -->
 
@@ -980,8 +1000,11 @@ const store = {
 // Заметное сообщение об ошибке внизу экрана: строку статуса над видео на телефоне легко не увидеть.
 let toastTimer;
 function toast(text) {
-  $('toast').textContent = text;
-  $('toast').hidden = false;
+  const t = $('toast');
+  t.textContent = text;
+  t.hidden = false;
+  t.togglePopover?.(false); // заново, чтобы оказаться поверх окна, открытого позже, и фильма на весь экран
+  t.togglePopover?.(true);
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { $('toast').hidden = true; }, 6000);
 }
@@ -2293,6 +2316,7 @@ function onSignal(m) {
 // Выход из комнаты на стартовый экран: кнопка «Назад», «назад» телефона, комната переполнена.
 let pushed = false;
 function leave() {
+  $('personSheet').close();
   hangUp();
   hideRing();
   exitFs();
@@ -2329,15 +2353,16 @@ function leave() {
 $('back').onclick = () => (pushed ? history.back() : leave()); // назад по истории — тогда сработает popstate
 addEventListener('popstate', () => { if (room) leave(); });
 
-// В комнате уже максимум соединений (защита сервера): возвращаем на стартовый экран.
-function roomFull() {
+// В комнату не пускают: в ней уже максимум соединений (защита сервера) или хозяин выгнал. Возвращаем на стартовый экран.
+function turnedAway(why) {
   leave();
-  showJoinMsg('В этой комнате уже слишком много людей. Создайте свою или зайдите в другую.');
+  showJoinMsg(why);
   $('joinMsg').focus();
 }
 
 function onMessage(m) {
-  if (m.type === 'full') return roomFull();
+  if (m.type === 'full') return turnedAway('В этой комнате уже слишком много людей. Создайте свою или зайдите в другую.');
+  if (m.type === 'kicked') return turnedAway('Хозяин комнаты выгнал вас: войти в неё снова нельзя. Можно открыть свою или зайти в другую.');
   if (m.type === 'viewers') {
     if (epoch && m.epoch !== epoch) resetChat(); // комнату пересоздали: старые сообщения и файлы — от прежней
     epoch = m.epoch;
@@ -2466,22 +2491,70 @@ function paintAva(a) {
 }
 const paintOnline = () => document.querySelectorAll('.ava').forEach(paintAva);
 
+let canReport = false; // открытая комната: хозяин есть только у неё
+let canKick = false;   // хозяин — я
 function showPeople(m) {
   online = new Set(m.members.map((p) => p.pid));
+  canReport = Boolean(m.owner);
+  canKick = canReport && m.owner === m.me;
   if (dmWith) status(dmWith.name + (m.n > 1 ? ' · в чате' : ''));
   else if (m.mode === 'public') status(`Открытая комната «${m.title}»: в комнате ${m.n}`);
   else status(m.n > 1 ? `${m.title || 'Комната по приглашению'}: в комнате ${m.n}` : `${m.title || 'Комната по приглашению'}: ждём друзей по ссылке…`);
   $('share').textContent = m.mode === 'public' ? 'Позвать друзей' : 'Пригласить друзей';
+  const focused = $('people').contains(document.activeElement) && document.activeElement.dataset.pid;
   $('people').replaceChildren(...m.members.map((p) => {
-    const row = document.createElement('span');
-    row.className = 'person';
-    row.append(avatar(p.pid, p.name, true, p.ava), p.name);
+    const other = canReport && p.pid !== m.me;
+    const row = el(other ? 'button' : 'span', 'person');
+    row.append(avatar(p.pid, p.name, true, p.ava), p.name + (p.pid === m.owner ? ' · хозяин' : ''));
+    if (other) {
+      row.type = 'button';
+      row.dataset.pid = p.pid;
+      row.setAttribute('aria-haspopup', 'dialog');
+      row.onclick = () => openPerson(p);
+    }
     return row;
   }));
+  if (focused) $('people').querySelector(`button[data-pid="${focused}"]`)?.focus({ preventScroll: true }); // список перерисован, а человек стоял на имени
   for (const pid of typers.keys()) if (!online.has(pid)) showTyping(pid, '', false); // ушёл — уже не печатает
   for (const pid of [...peers.keys()]) if (!online.has(pid)) closePeer(pid); // ушёл из комнаты — звонок с ним закончен
   paintOnline();
 }
+
+// Карточка человека в открытой комнате: пожаловаться может любой, выгнать — хозяин. m — его сообщение, если открыли из меню сообщения.
+let person = null;
+function openPerson(p, m) {
+  person = { pid: p.pid, name: p.name, msg: m?.id };
+  const a = avatar(p.pid, p.name, false, p.ava);
+  a.classList.add('big');
+  $('psAva').replaceChildren(a);
+  $('psName').textContent = p.name;
+  $('psMsg').textContent = m ? (m.media ? mediaLabel(m) : m.text) : '';
+  $('psWhy').value = '';
+  $('psKick').hidden = !canKick;
+  $('personSheet').showModal();
+}
+$('psReport').onclick = async () => {
+  const { pid, msg } = person;
+  $('personSheet').close(); // сообщение об ошибке внизу экрана под открытым окном не видно
+  if (!ok(await post('report', { pid, msg, why: $('psWhy').value }))) return;
+  for (const [id, m] of msgs) { // новых его сообщений сервер нам больше не пришлёт, а показанные убираем
+    if (m.from !== pid) continue;
+    audios.get(id)?.pause();
+    audios.delete(id);
+    forgetMedia(id);
+    dropAnims(lines.get(id));
+    lines.get(id).remove();
+    lines.delete(id);
+    msgs.delete(id);
+  }
+  toast('Жалоба отправлена. Сообщения этого человека у вас скрыты.');
+};
+function kick({ pid, name }) {
+  if (!confirm(`Выгнать «${name}»? Сообщения этого человека удалятся у всех, а войти сюда снова не получится.`)) return;
+  $('personSheet').close();
+  post('kick', { pid });
+}
+$('psKick').onclick = () => kick(person);
 
 // Чат как в мессенджерах. Сообщения храним здесь (id -> событие с сервера) и при любом изменении перерисовываем строку целиком.
 const msgs = new Map();
@@ -2594,9 +2667,10 @@ $('chat').addEventListener('scroll', () => {
   else if (scrollTop < chatTop && clientHeight === chatH) atEnd = false; // листает вверх человек, а не браузер из-за смены высоты
   chatTop = scrollTop;
 });
+const follow = () => atEnd && $('menu').hidden; // открыто меню сообщения — кнопки не должны уезжать из-под пальца
 const keepEnd = new ResizeObserver(() => {
   chatH = $('chat').clientHeight;
-  if (atEnd) $('chat').scrollTop = $('chat').scrollHeight;
+  if (follow()) $('chat').scrollTop = $('chat').scrollHeight;
 });
 keepEnd.observe($('chat'));
 
@@ -2699,7 +2773,7 @@ function addChat(m) {
     if (f) (line.querySelector(f.dataset.emoji ? `[data-emoji="${f.dataset.emoji}"]` : `.${f.classList[0]}`) || line.querySelector('.addReact'))?.focus({ preventScroll: true });
     return;
   }
-  const stick = m.mine || atEnd; // кто читает старые сообщения, того не дёргаем вниз
+  const stick = m.mine || follow(); // кто читает старые сообщения, того не дёргаем вниз
   if (Date.now() - m.at < 15000) line.classList.add('pop'); // всплывает только новое, не история при входе
   $('chat').append(line);
   if (stick) $('chat').scrollTop = $('chat').scrollHeight; // прокручиваем только чат, не страницу с видео
@@ -2909,9 +2983,13 @@ $('chat').onclick = (e) => {
   menu.querySelector('[data-act=edit]').hidden ||= Boolean(m.media); // у фото и голосового нечего править
   menu.querySelector('[data-act=copy]').hidden = !navigator.clipboard || Boolean(m.media);
   menu.querySelector('[data-act=forward]').hidden = !dmWith || Boolean(m.media); // пересылаем текст из личного чата
+  menu.querySelector('[data-act=report]').hidden = !canReport || m.mine;
+  menu.querySelector('[data-act=kick]').hidden = !canKick || m.mine;
   line.after(menu);
   menu.hidden = same;
-  if (!same) menu.querySelector('button').focus({ preventScroll: true });
+  if (same) return;
+  menu.querySelector('button').focus({ preventScroll: true });
+  menu.scrollIntoView({ block: 'nearest' }); // у нижних сообщений кнопки иначе прячутся под полем ввода
 };
 
 $('menu').onclick = (e) => {
@@ -2926,6 +3004,8 @@ $('menu').onclick = (e) => {
   if (act === 'forward') openFwd(m.text);
   if (act === 'copy') navigator.clipboard.writeText(m.text).then(() => toast('Скопировано'), () => toast('Не удалось скопировать'));
   if (act === 'delete' && confirm('Удалить сообщение у всех?')) post('delete', { msg: m.id });
+  if (act === 'report') openPerson({ pid: m.from, name: m.name, ava: m.ava }, m);
+  if (act === 'kick') kick({ pid: m.from, name: m.name });
 };
 
 // Фото на весь экран. Старые iPhone (до iOS 15.4) не знают showModal — тогда просто открываем.

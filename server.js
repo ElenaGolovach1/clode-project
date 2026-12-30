@@ -42,7 +42,7 @@ for (const [url, file, type] of [
 const NOT_FOUND = fs.readFileSync(path.join(__dirname, 'public', '404.html'));
 const ROOM = /^[a-z0-9-]{1,32}$/;
 // shortcut: комнаты живут в памяти и пропадают, когда все вышли или сервер перезапустился; нужна база, если состояние должно жить дольше.
-const rooms = new Map(); // имя -> { clients: Set<res>, state, msgs: Map<id, сообщение>, lastMsg, mediaBytes, epoch, mode: 'private' | 'public', title }
+const rooms = new Map(); // имя -> { clients: Set<res>, state, msgs: Map<id, сообщение>, lastMsg, mediaBytes, epoch, mode: 'private' | 'public', title, owner, banned, muted }
 social.link(rooms);
 const MAX_ROOMS = 500;
 const MAX_CLIENTS = 50; // соединений в одной комнате: защита памяти сервера
@@ -66,6 +66,7 @@ function getRoom(name, mode, title) {
       clients: new Set(), state: null, msgs: new Map(), mediaBytes: 0,
       epoch: crypto.randomBytes(4).toString('hex'), // новая комната с тем же именем: телефон сбрасывает старый чат
       mode: open ? 'public' : 'private', title: cleanText(title, 40) || (open ? 'Открытая комната' : ''), // у комнаты по приглашению — например, «Обсуждение: Носферату»
+      banned: new Set(), muted: new Set(), // открытая комната: pid выгнанных; «pid жалобщика + pid того, на кого жаловались»
     };
     rooms.set(name, r);
   }
@@ -110,7 +111,7 @@ function send(res, msg) {
 
 function announceViewers(r) {
   const list = members(r);
-  for (const c of r.clients) send(c, { type: 'viewers', n: list.length, mode: r.mode, title: r.title, members: list, epoch: r.epoch });
+  for (const c of r.clients) send(c, { type: 'viewers', n: list.length, mode: r.mode, title: r.title, members: list, epoch: r.epoch, ...(r.owner && { owner: r.owner, me: c.pid }) });
 }
 
 // Фильм в комнате — только с нашего сайта: хозяин чужого адреса узнал бы IP всех зрителей и показал бы им что угодно.
@@ -482,7 +483,7 @@ function addMsg(r, from, fields, reply) {
   const q = reply !== undefined && r.msgs.get(reply);
   if (reply !== undefined && !q) return false;
   r.lastMsg = Math.max((r.lastMsg || 0) + 1, r.dm ? Date.now() : 0); // в личном чате номер — время: старый и новый сервер при обновлении сайта не выдадут одинаковый
-  const msg = { id: r.lastMsg, pid: from.pid, ...(r.dm && { uid: from.uid }), name: from.name, ...(from.ava && { ava: from.ava }), at: Date.now(), reacts: new Map(), ...fields };
+  const msg = { id: r.lastMsg, pid: from.pid, uid: from.uid, name: from.name, ...(from.ava && { ava: from.ava }), at: Date.now(), reacts: new Map(), ...fields };
   if (q) msg.reply = { id: q.id, name: q.name, text: q.deleted ? '' : q.media ? mediaLabel(q) : quoteOf(q.text) }; // цитата на момент ответа
   r.msgs.set(msg.id, msg);
   if (r.msgs.size > MAX_MSGS) {
@@ -495,7 +496,7 @@ function addMsg(r, from, fields, reply) {
     if (r.mediaBytes <= ROOM_MEDIA) break;
     if (old !== msg) dropMedia(r, old);
   }
-  for (const c of r.clients) send(c, chatEvent(msg, c));
+  for (const c of r.clients) if (!r.muted.has(c.pid + msg.pid)) send(c, chatEvent(msg, c));
   saveMsg(r, msg, msg.media?.buf);
   return true;
 }
@@ -514,6 +515,16 @@ function dropMedia(r, m) {
   r.mediaBytes -= m.media.buf.length;
   m.media.buf = null;
   if (!(r.dm && social.stored)) m.media.gone = true; // из личного чата запись достанем из базы
+}
+
+function removeMsg(r, m) {
+  m.deleted = true;
+  m.text = '';
+  dropMedia(r, m);
+  m.reacts.clear();
+  saveMsg(r, m);
+  for (const o of r.msgs.values()) if (o.reply?.id === m.id) { o.reply.text = ''; saveMsg(r, o); } // удалённое не остаётся в цитатах
+  for (const c of r.clients) send(c, { type: 'delete', msg: m.id });
 }
 
 // Действия с сообщениями: что прислал зритель from. Возвращает false, если запрос неверный.
@@ -552,19 +563,48 @@ function chatAction(r, from, action, body) {
     for (const c of r.clients) send(c, { type: 'edit', msg: m.id, text });
     return true;
   }
-  m.deleted = true; // /delete
-  m.text = '';
-  dropMedia(r, m);
-  m.reacts.clear();
-  saveMsg(r, m);
-  for (const o of r.msgs.values()) if (o.reply?.id === m.id) { o.reply.text = ''; saveMsg(r, o); } // удалённое не остаётся в цитатах
-  for (const c of r.clients) send(c, { type: 'delete', msg: m.id });
+  removeMsg(r, m); // /delete
   return true;
+}
+
+// В открытую комнату входит кто угодно: любой может пожаловаться на человека или его сообщение, а выгнать — только тот, кто её открыл. Возвращает код ответа.
+function moderate(req, r, from, action, body) {
+  const x = parseJson(body);
+  const who = [...r.clients, ...r.msgs.values()].find((y) => y.pid === x.pid); // мог написать и уйти
+  if (!r.owner || !who || who.pid === from.pid) return 400;
+  if (action === '/kick') {
+    if (from.pid !== r.owner) return 403;
+    r.banned.add(who.pid);
+    for (const c of r.clients) {
+      if (c.pid !== who.pid) continue;
+      send(c, { type: 'kicked' });
+      r.clients.delete(c); // сразу, а не когда закроется соединение: иначе успел бы написать ещё
+      c.end();
+    }
+    for (const m of r.msgs.values()) if (m.pid === who.pid && !m.deleted) removeMsg(r, m);
+    announceViewers(r);
+    return 204;
+  }
+  const m = r.msgs.get(x.msg);
+  if (m && m.pid !== who.pid) return 400; // чужие слова этому человеку не приписать
+  if (r.muted.has(from.pid + who.pid)) return 204; // уже жаловался
+  if (accounts.overDay(`report:${whoOf(req)}`, 20, 1)) return 429;
+  r.muted.add(from.pid + who.pid); // его сообщений жалобщик больше не увидит, пока комната жива
+  const person = (y) => { const nick = accounts.cached(y.uid)?.nick; return y.name + (nick ? `, @${nick}` : ''); };
+  const why = cleanText(x.why, 200);
+  accounts.report([
+    `Жалоба из открытой комнаты «${r.title}»`,
+    `На кого: ${person(who)}`,
+    ...(m ? [`Сообщение: ${m.deleted ? 'уже удалено' : m.media ? mediaLabel(m) + (m.media.buf ? '' : ' (файл уже не хранится)') : m.text}`] : []),
+    ...(why ? [`Что случилось: ${why}`] : []),
+    `Кто жалуется: ${person(from)}`,
+  ], m?.media);
+  return 204;
 }
 
 const CHAT_ACTIONS = ['/chat', '/react', '/seen', '/edit', '/delete'];
 
-const ROOM_ROUTES = new Set(['/events', '/media', '/upload', '/state', '/typing', '/burst', '/signal', ...CHAT_ACTIONS]);
+const ROOM_ROUTES = new Set(['/events', '/media', '/upload', '/state', '/typing', '/burst', '/signal', '/kick', '/report', ...CHAT_ACTIONS]);
 
 // Тело небольшого POST-запроса; больше 4 КБ — 413.
 function readBody(req, res, done, max = 4096) {
@@ -730,12 +770,6 @@ function handle(req, res) {
       'cache-control': 'no-cache',
       'x-accel-buffering': 'no',
     });
-    // shortcut: комнату по приглашению защищает только длинный случайный код в ссылке; пароль комнаты — если ссылки начнут утекать.
-    if (room.clients.size >= MAX_CLIENTS) { // только защита памяти сервера, людей по ссылке не ограничиваем
-      send(res, { type: 'full' });
-      if (!room.clients.size) leaveRoom(name, room); // комнату могли создать только что — пустую не держим вечно
-      return res.end();
-    }
     if (name.startsWith('dm-') && !room.dm) {
       room.dm = [uid, peer];
       for (const x of req.past) room.msgs.set(x.n, fromRow(x));
@@ -743,14 +777,26 @@ function handle(req, res) {
     }
     res.id = id;
     res.uid = uid;
-    res.pid = pidOf(room.dm ? uid : id); // в личном чате человек — это аккаунт: свои сообщения остаются своими и после перезагрузки, и с другого телефона
+    // В личном чате и в открытой комнате человек — это аккаунт: свои сообщения остаются своими и после перезагрузки, и с другого телефона,
+    // а выгнанный не вернётся, обновив страницу. Без аккаунта (сайт запущен без базы) человек — это открытая страница.
+    const open = room.mode === 'public';
+    res.pid = pidOf((room.dm || open) && uid || id);
+    if (open) room.owner ??= res.pid; // открытую комнату создаёт только запрос с mode=public, и первый вошедший — тот, кто её открыл
+    const banned = room.banned.has(res.pid);
+    // shortcut: комнату по приглашению защищает только длинный случайный код в ссылке; пароль комнаты — если ссылки начнут утекать.
+    if (banned || room.clients.size >= MAX_CLIENTS) { // размер — только защита памяти сервера, людей по ссылке не ограничиваем
+      send(res, { type: banned ? 'kicked' : 'full' });
+      if (!room.clients.size) leaveRoom(name, room); // пустую комнату не держим вечно
+      return res.end();
+    }
     res.name = user?.name || cleanText(u.searchParams.get('name'), 24) || 'Гость';
     res.ava = accounts.avatarUrl(uid, user);
     room.clients.add(res);
     if (room.state) send(res, snapshot(room.state));
     announceViewers(room);
-    for (const m of room.msgs.values()) send(res, chatEvent(m, res)); // история чата для вошедшего
+    for (const m of room.msgs.values()) if (!room.muted.has(res.pid + m.pid)) send(res, chatEvent(m, res)); // история чата для вошедшего
     const ping = setInterval(() => {
+      if (res.writableEnded) return res.destroy(); // уже попрощались (выгнали, вышел из аккаунта), а телефон завис и ответ не дочитал
       if (uid && accounts.uidFrom(req) !== uid) return res.end(); // пароль сменили или аккаунт удалили: этот вход больше не действует
       res.write(': ping\n\n'); // хостинги рвут молчащие соединения
     }, 25000);
@@ -823,6 +869,8 @@ function handle(req, res) {
   }
 
   readBody(req, res, (body) => {
+    if (!r.clients.has(from)) return res.writeHead(400).end(); // пока присылал запрос, вышел или его выгнали
+    if (u.pathname === '/kick' || u.pathname === '/report') return res.writeHead(moderate(req, r, from, u.pathname, body)).end();
     if (u.pathname === '/typing') {
       // от спама «печатает» защищает общий лимит allow(): не больше ~3 действий в секунду
       for (const c of r.clients) if (c.pid !== from.pid) send(c, { type: 'typing', from: from.pid, name: from.name });
@@ -836,7 +884,8 @@ function handle(req, res) {
       if (!kinds.includes(d?.kind) || (d.sdp !== undefined && (typeof d.sdp !== 'string' || d.sdp.length > 20000))) return res.writeHead(400).end();
       const data = { kind: d.kind, ...(d.sdp && { sdp: d.sdp }) };
       const to = typeof b.to === 'string' ? b.to : '';
-      for (const c of r.clients) if (c.pid !== from.pid && (!to || c.pid === to)) send(c, { type: 'signal', from: from.pid, name: from.name, me: c.pid, data });
+      const quiet = (c) => d.kind === 'ring' && r.muted.has(c.pid + from.pid); // пожаловался на звонящего — звонок не придёт
+      for (const c of r.clients) if (c.pid !== from.pid && (!to || c.pid === to) && !quiet(c)) send(c, { type: 'signal', from: from.pid, name: from.name, me: c.pid, data });
       return res.writeHead(204).end();
     }
     if (u.pathname === '/burst') { // нажали на крупный смайлик: второй тоже видит «взрыв», как в Telegram

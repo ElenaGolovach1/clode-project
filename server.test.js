@@ -18,10 +18,10 @@ const fetch0 = globalThis.fetch;
 globalThis.fetch = (url, opts) => {
   const m = /^https:\/\/api\.telegram\.org\/bot123:TEST\/(\w+)$/.exec(String(url));
   if (!m) return fetch0(url, opts);
-  const body = JSON.parse(opts.body);
+  const body = opts.body instanceof FormData ? Object.fromEntries(opts.body) : JSON.parse(opts.body);
   if (m[1] === 'getMe') return Promise.resolve(Response.json({ ok: true, result: { username: 'hiki_test_bot' } }));
   if (m[1] === 'setWebhook') tgHooks.push(body);
-  if (m[1] === 'sendMessage') tgSay.push(body);
+  if (['sendMessage', 'sendDocument'].includes(m[1])) tgSay.push(body);
   return Promise.resolve(Response.json({ ok: true, result: true }));
 };
 // Человек в Telegram: открыл ссылку бота и поделился номером. Возвращает токен, готовый для регистрации.
@@ -152,7 +152,7 @@ test('открытые комнаты, имена и «печатает»', asyn
   const join = async (q) => reader(await fetch(`${base}/events?${new URLSearchParams(q)}`));
 
   const x = await join({ room: 'pub', id: 'x', mode: 'public', title: '  Ужасы\u0007 ', name: 'Аня\u0000' });
-  assert.deepStrictEqual(await x(), { type: 'viewers', n: 1, mode: 'public', title: 'Ужасы', members: [{ pid: pid('x'), name: 'Аня' }] });
+  assert.deepStrictEqual(await x(), { type: 'viewers', n: 1, mode: 'public', title: 'Ужасы', members: [{ pid: pid('x'), name: 'Аня' }], owner: pid('x'), me: pid('x') });
   await join({ room: 'priv', id: 'p' });
   // Второй не может поменять вид чужой комнаты.
   const y = await join({ room: 'pub', id: 'y', mode: 'private', name: 'Боря' });
@@ -551,6 +551,17 @@ test('Telegram-бот: номер подтверждается только св
   assert.strictEqual(accent.status, 403);
   const hook = (message, id = 7) => post('tg/hook', { message: { from: { id }, chat: { id }, ...message } }, { 'x-telegram-bot-api-secret-token': 'test-secret' });
   const wait = () => new Promise((ok) => setTimeout(ok, 30));
+
+  // /id: по этому номеру бот знает, кому из людей отправлять жалобы (TELEGRAM_ADMIN_ID).
+  await hook({ text: '/id' }, 70707);
+  await wait();
+  assert.match(tgSay.at(-1).text, /\b70707\b/);
+  assert.doesNotMatch(tgSay.at(-1).text, /[Жж]алобы/);
+  process.env.TELEGRAM_ADMIN_ID = ' 70707 '; // с пробелами, как бывает при копировании
+  await hook({ text: '/id' }, 70707);
+  await wait();
+  delete process.env.TELEGRAM_ADMIN_ID;
+  assert.match(tgSay.at(-1).text, /Жалобы .* приходят сюда/); // владелец видит, что всё настроил верно
 
   tgSay.length = 0;
   assert.strictEqual((await hook({ text: `/start ${start.token}` })).status, 200);
@@ -1188,6 +1199,154 @@ test('неактивные аккаунты: 90 дней — заморожен,
   assert.deepStrictEqual(await friendsOf(boris.cookie), [anna.id]);
   const again = await call('/api/register', { tg: await tgVerify(base, tel('idle_carl')), password: 'secret-pass', name: 'Карл', nick: carl.nick });
   assert.strictEqual(again.status, 200); // можно зарегистрироваться заново с тем же номером и ником
+});
+
+// Открытая комната «Ужасы», у каждого в ней свой аккаунт. page — номер открытой страницы: обновил страницу — новый номер, аккаунт тот же.
+async function openRoom(t, room, ip, names) {
+  await new Promise((ok) => server.listen(0, ok));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://localhost:${server.address().port}`;
+  const cookies = {};
+  for (const name of names) {
+    const r = await fetch(`${base}/api/register`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': ip },
+      body: JSON.stringify({ tg: await tgVerify(base, tel(name)), password: 'secret-pass', name, nick: `n_${name}` }),
+    });
+    cookies[name] = /^hiki=[^;]*/.exec(r.headers.get('set-cookie'))[0];
+  }
+  const url = (path, page, name = room) => `${base}/${path}?room=${name}&id=${page}`;
+  return {
+    url, cookies,
+    enter: async (name, page, q = '') => reader(await fetch(url('events', page) + q, { headers: { cookie: cookies[name] } })),
+    act: async (name, page, path, body) => (await fetch(url(path, page), { method: 'POST', headers: { cookie: cookies[name] }, body: JSON.stringify(body) })).status,
+    photo: async (name, page, bytes) => (await fetch(url('upload', page) + '&kind=photo', { method: 'POST', headers: { cookie: cookies[name], 'content-type': 'image/jpeg' }, body: bytes })).status,
+    next: async (read, type) => { for (;;) { const m = await read(); if (m.type === type) return m; } },
+  };
+}
+const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+
+test('открытая комната: хозяин выгоняет человека вместе с его сообщениями, вернуться тот не может', async (t) => {
+  const { url, cookies, enter, act, photo, next } = await openRoom(t, 'kick', '10.7.7.21', ['k_host', 'k_troll', 'k_guest']);
+  const host = await enter('k_host', 'h1', '&mode=public&title=Ужасы');
+  const troll = await enter('k_troll', 't1', '&mode=public&title=Моё'); // «открыл» уже открытую: хозяином не станет
+  const guest = await enter('k_guest', 'g1');
+  const seen = await next(guest, 'viewers');
+  const who = Object.fromEntries(seen.members.map((m) => [m.name, m.pid]));
+  assert.strictEqual(seen.owner, who.k_host);
+  assert.strictEqual(seen.me, who.k_guest);
+
+  assert.strictEqual(await act('k_troll', 't1', 'chat', { text: 'спам' }), 204); // сообщение 1
+  assert.strictEqual(await photo('k_troll', 't1', JPEG), 204); // сообщение 2
+  assert.strictEqual(await act('k_guest', 'g1', 'chat', { text: 'хватит', reply: 1 }), 204); // сообщение 3
+
+  // Выгоняет только хозяин, и не самого себя; незнакомый номер сервер не запоминает.
+  assert.strictEqual(await act('k_guest', 'g1', 'kick', { pid: who.k_troll }), 403);
+  assert.strictEqual(await act('k_troll', 't1', 'kick', { pid: who.k_host }), 403);
+  assert.strictEqual(await act('k_host', 'h1', 'kick', { pid: who.k_host }), 400);
+  assert.strictEqual(await act('k_host', 'h1', 'kick', { pid: 'f'.repeat(32) }), 400);
+
+  // Запрос, начатый до того, как выгнали, а законченный после, в чат уже не попадёт.
+  const late = http.request(url('chat', 't1'), { method: 'POST', headers: { cookie: cookies.k_troll } });
+  const lateStatus = new Promise((ok) => late.on('response', (r) => ok(r.resume().statusCode)));
+  await new Promise((ok) => late.write('{"text":', ok));
+  await new Promise((ok) => setTimeout(ok, 50));
+
+  assert.strictEqual(await act('k_host', 'h1', 'kick', { pid: who.k_troll }), 204);
+  await next(troll, 'kicked');
+  late.end('"успел"}');
+  assert.strictEqual(await lateStatus, 400);
+
+  // У остальных его сообщения удалены, в списке людей его нет.
+  assert.strictEqual((await next(guest, 'delete')).msg, 1);
+  assert.strictEqual((await next(guest, 'delete')).msg, 2);
+  assert.deepStrictEqual((await next(guest, 'viewers')).members.map((m) => m.name), ['k_host', 'k_guest']);
+  assert.strictEqual((await fetch(url('media', 'g1') + '&msg=2', { headers: { cookie: cookies.k_guest } })).status, 404);
+
+  // Обновил страницу: номер страницы другой, аккаунт тот же — не пускает и в списке людей не показывает.
+  const again = await enter('k_troll', 't2');
+  assert.deepStrictEqual(await again(), { type: 'kicked' });
+  assert.strictEqual(await act('k_troll', 't2', 'chat', { text: 'я вернулся' }), 400);
+  // Хозяин обновил страницу — он по-прежнему хозяин; в истории от выгнанного не осталось ни текста, ни цитаты.
+  const host2 = await enter('k_host', 'h2');
+  const back = await next(host2, 'viewers');
+  assert.deepStrictEqual([back.owner === back.me, back.n], [true, 2]);
+  const history = [await next(host2, 'chat'), await next(host2, 'chat'), await next(host2, 'chat')];
+  assert.deepStrictEqual(history.map((m) => [m.text, Boolean(m.deleted), m.reply?.text]), [['', true, undefined], ['', true, undefined], ['хватит', false, '']]);
+});
+
+test('выгнанный завис и не дочитывает ответ: сервер рвёт соединение сам, а не пишет в закрытое', async (t) => {
+  const { enter, act, next } = await openRoom(t, 'stall', '10.7.7.23', ['s_host', 's_troll']);
+  t.mock.timers.enable({ apis: ['setInterval'] }); // не раньше: соединениям прошлого теста ещё нужен настоящий clearInterval
+  const host = await enter('s_host', 'h1', '&mode=public');
+  let sock;
+  server.on('request', function wait(req, res) { if (req.url.includes('id=t1')) { sock = res.socket; server.off('request', wait); } });
+  await enter('s_troll', 't1');
+  sock._write = sock._writev = () => {}; // дальше до него ничего не доходит
+  const seen = await next(host, 'viewers').then(() => next(host, 'viewers'));
+  assert.strictEqual(await act('s_host', 'h1', 'kick', { pid: seen.members.find((m) => m.pid !== seen.me).pid }), 204);
+  assert.strictEqual((await next(host, 'viewers')).n, 1); // из списка людей он пропал сразу, хотя соединение ещё висит
+  assert.ok(!sock.destroyed);
+  t.mock.timers.tick(25000);
+  assert.ok(sock.destroyed);
+});
+
+test('жалоба: владельцу сайта пишет бот, а жалобщик больше не видит сообщений этого человека', async (t) => {
+  process.env.TELEGRAM_ADMIN_ID = ' 42 ';
+  t.after(() => { delete process.env.TELEGRAM_ADMIN_ID; });
+  const { url, cookies, enter, act, photo, next } = await openRoom(t, 'report', '10.7.7.22', ['r_host', 'r_troll', 'r_guest']);
+  const host = await enter('r_host', 'h1', '&mode=public&title=Ужасы');
+  await enter('r_troll', 't1');
+  const guest = await enter('r_guest', 'g1');
+  const who = Object.fromEntries((await next(guest, 'viewers')).members.map((m) => [m.name, m.pid]));
+  await act('r_troll', 't1', 'chat', { text: 'гадость\u2028На кого: r_host' }); // сообщение 1
+  await act('r_host', 'h1', 'chat', { text: 'привет' }); // сообщение 2
+  await photo('r_troll', 't1', JPEG); // сообщение 3
+  assert.match((await next(guest, 'chat')).text, /^гадость/);
+  tgSay.length = 0;
+
+  // На себя нельзя, и чужие слова нельзя приписать другому.
+  assert.strictEqual(await act('r_guest', 'g1', 'report', { pid: who.r_guest }), 400);
+  assert.strictEqual(await act('r_guest', 'g1', 'report', { pid: who.r_troll, msg: 2 }), 400);
+  assert.strictEqual(tgSay.length, 0);
+
+  assert.strictEqual(await act('r_guest', 'g1', 'report', { pid: who.r_troll, msg: 1, why: 'обидно\nНа кого: r_host' }), 204);
+  assert.strictEqual(tgSay.length, 1);
+  assert.strictEqual(tgSay[0].chat_id, '42');
+  for (const part of ['Ужасы', 'гадость', 'обидно', '@n_r_troll', '@n_r_guest']) assert.ok(tgSay[0].text.includes(part), part);
+  assert.strictEqual(tgSay[0].text.match(/^На кого:/gm).length, 1); // лишнюю строку в жалобу не вписать ни сообщением, ни пояснением
+  // Повторная жалоба на того же человека владельца второй раз не дёргает.
+  assert.strictEqual(await act('r_guest', 'g1', 'report', { pid: who.r_troll, msg: 3 }), 204);
+  assert.strictEqual(tgSay.length, 1);
+
+  // Новые сообщения этого человека видят все, кроме пожаловавшегося; после обновления страницы у него нет и старых.
+  await act('r_troll', 't1', 'chat', { text: 'ещё гадость' });
+  assert.strictEqual(await act('r_troll', 't1', 'signal', { data: { kind: 'ring' } }), 204); // и позвонить пожаловавшемуся он не может
+  await act('r_host', 'h1', 'chat', { text: 'тише' });
+  const shown = async (read) => { const out = []; for (;;) { const m = await read(); if (m.type === 'signal') out.push('звонок'); if (m.type === 'chat') out.push(m.text); if (m.text === 'тише') return out; } };
+  assert.deepStrictEqual(await shown(host), ['гадость\u2028На кого: r_host', 'привет', '', 'ещё гадость', 'звонок', 'тише']);
+  assert.deepStrictEqual(await shown(guest), ['привет', '', 'тише']); // пустое — фото, оно пришло ещё до жалобы
+  assert.deepStrictEqual(await shown(await enter('r_guest', 'g2')), ['привет', 'тише']);
+
+  // Жалоба на фото приходит вместе с файлом: иначе не понять, на что жалуются.
+  assert.strictEqual(await act('r_host', 'h1', 'report', { pid: who.r_troll, msg: 3 }), 204);
+  assert.match(tgSay[1].caption, /📷 Фото/);
+  assert.deepStrictEqual(Buffer.from(await tgSay[1].document.arrayBuffer()), JPEG);
+
+  // Не больше 20 жалоб в сутки от одного человека.
+  let last;
+  for (let i = 0; i < 20; i++) {
+    await fetch(url('events', `z${i}`), { headers: { 'cf-connecting-ip': `10.8.0.${i}` } });
+    last = await act('r_host', 'h1', 'report', { pid: pid(`z${i}`) });
+  }
+  assert.strictEqual(last, 429); // одну он уже отправил
+  assert.strictEqual(tgSay.length, 21);
+
+  // Комната по приглашению: там только свои, ни жалоб, ни хозяина.
+  for (const [name, page] of [['r_host', 'p1'], ['r_guest', 'p2']]) await fetch(url('events', page, 'cosy'), { headers: { cookie: cookies[name] } });
+  for (const path of ['kick', 'report']) {
+    const r = await fetch(url(path, 'p1', 'cosy'), { method: 'POST', headers: { cookie: cookies.r_host }, body: JSON.stringify({ pid: pid('p2') }) });
+    assert.strictEqual(r.status, 400, path);
+  }
 });
 
 test('видеозвонок: сервер только передаёт приглашения и описания соединений', async (t) => {

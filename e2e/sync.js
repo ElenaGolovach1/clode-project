@@ -33,9 +33,11 @@ test('два телефона смотрят синхронно', async (t) => {
   // Название и сам фильм сервер берёт у archive.org — подменяем только эти запросы сервера, с самого начала:
   // иначе настоящий ответ «такого нет» запомнится раньше подмены.
   const realFetch = globalThis.fetch;
-  Object.assign(process.env, { TELEGRAM_BOT_TOKEN: '123:TEST', TELEGRAM_WEBHOOK_SECRET: 'test-secret', PUBLIC_URL: 'https://hiki.test' });
+  Object.assign(process.env, { TELEGRAM_BOT_TOKEN: '123:TEST', TELEGRAM_WEBHOOK_SECRET: 'test-secret', PUBLIC_URL: 'https://hiki.test', TELEGRAM_ADMIN_ID: '42' });
+  const tgSent = []; // что бот «отправил» людям
   globalThis.fetch = (url, opts) => {
     if (/^https:\/\/api\.telegram\.org\/bot123:TEST\//.test(String(url))) { // «Telegram»: бот на месте, сообщения людям никуда не уходят
+      if (String(url).endsWith('/sendMessage')) tgSent.push(JSON.parse(opts.body).text);
       return Promise.resolve(Response.json({ ok: true, result: String(url).endsWith('/getMe') ? { username: 'hiki_test_bot' } : true }));
     }
     if (String(url).startsWith('https://archive.org/download/')) return Promise.resolve(archive(String(url), opts.headers.range));
@@ -46,7 +48,7 @@ test('два телефона смотрят синхронно', async (t) => {
   const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
   t.after(async () => {
     globalThis.fetch = realFetch;
-    for (const k of ['TELEGRAM_BOT_TOKEN', 'TELEGRAM_WEBHOOK_SECRET', 'PUBLIC_URL']) delete process.env[k];
+    for (const k of ['TELEGRAM_BOT_TOKEN', 'TELEGRAM_WEBHOOK_SECRET', 'PUBLIC_URL', 'TELEGRAM_ADMIN_ID']) delete process.env[k];
     await browser.close();
     server.closeAllConnections();
     server.close();
@@ -271,6 +273,8 @@ test('два телефона смотрят синхронно', async (t) => {
     const id = await asked.getAttribute('data-id');
     await asked.locator('.msg').click(); // нажатие на сообщение открывает меню
     assert.ok(await iphone.isHidden('#menu [data-act=edit]')); // чужое менять нельзя
+    for (const act of ['report', 'kick']) assert.ok(await iphone.isHidden(`#menu [data-act=${act}]`), act); // комната по приглашению: тут все свои
+    assert.strictEqual(await iphone.locator('#people button').count(), 0);
     await iphone.click('#menu [data-act=reply]');
     assert.match(await iphone.textContent('#composeBox'), /Ответ: Аня\s*Кто главный злодей\?/);
     await iphone.fill('#text', 'Граф Орлок');
@@ -974,6 +978,94 @@ test('два телефона смотрят синхронно', async (t) => {
     await guest.context().close();
     await host.waitForSelector('#chat .line .ava:not(.on)');
     await host.context().close();
+  });
+
+  await t.test('открытая комната: пожаловаться может любой, выгнать — только хозяин', async () => {
+    const host = await phone('Galaxy S9+');
+    await host.goto(app);
+    await tab(host, 'rooms');
+    await host.fill('#title', 'Комедии');
+    await host.click('#newPublic');
+    await signUp(host, 'zoya', 'Зоя');
+    const enter = async (device, login, name) => {
+      const p = await phone(device);
+      await p.goto(app);
+      await tab(p, 'rooms');
+      await p.click('#publicRooms .pick:has-text("Комедии")');
+      await signUp(p, login, name);
+      await p.waitForSelector('#people .person:has-text("Зоя · хозяин")');
+      return p;
+    };
+    const say = async (p, text) => { await p.fill('#text', text); await p.click('#send'); };
+    const line = (p, text) => p.locator('#chat .line', { hasText: text });
+    const troll = await enter('iPhone 13', 'tolik', 'Толик');
+    const guest = await enter('Galaxy S9+ landscape', 'ulya', 'Уля');
+    await host.evaluate((u) => shareUrl(u), FILM);
+    await guest.click('#fsBtn'); // гость смотрит на весь экран: меню, карточка и уведомление должны быть видны и там
+    const spam = 'спам '.repeat(60).trim(); // длинное: чат прокручен, и меню само в видимую часть не попадает
+    await say(troll, spam);
+    await say(guest, 'хватит');
+    const menuFits = (p) => p.waitForFunction(() => {
+      const [m, c] = ['menu', 'chat'].map((id) => document.getElementById(id).getBoundingClientRect());
+      return m.height && m.top >= c.top - 1 && m.bottom <= c.bottom + 1 && m.right <= c.right + 1;
+    });
+
+    // Меню: у своего сообщения этих кнопок нет, у чужого гость может только пожаловаться.
+    await line(guest, 'хватит').locator('.addReact').click();
+    for (const act of ['report', 'kick']) assert.ok(await guest.isHidden(`#menu [data-act=${act}]`), act);
+    await line(guest, 'спам').locator('.addReact').click();
+    await menuFits(guest);
+    await say(host, 'новое'); // пришло новое — меню не уезжает из-под пальца
+    await line(guest, 'новое').waitFor({ state: 'attached' });
+    await menuFits(guest);
+    assert.ok(await guest.isHidden('#menu [data-act=kick]'));
+    await guest.click('#menu [data-act=report]');
+    await guest.waitForSelector('#personSheet[open]');
+    assert.deepStrictEqual([await guest.textContent('#psName'), await guest.textContent('#psMsg')], ['Толик', spam]);
+    assert.ok(await guest.isHidden('#psKick'));
+    await guest.waitForFunction(() => document.getElementById('psReport').getBoundingClientRect().bottom <= innerHeight); // видна без прокрутки
+    await guest.fill('#psWhy', 'мешает смотреть');
+    await guest.click('#psReport');
+    await guest.waitForSelector('#toast:has-text("Жалоба отправлена")');
+    assert.ok(await guest.evaluate(() => document.fullscreenElement && document.getElementById('toast').matches(':popover-open'))); // в верхнем слое: иначе оно под фильмом
+    assert.match(tgSent.at(-1), /«Комедии»[^]*Толик, @n_tolik[^]*спам[^]*мешает смотреть[^]*Уля, @n_ulya/); // дошла до владельца сайта
+    // Сообщения этого человека пропали только у пожаловавшегося — и новые тоже.
+    await line(guest, 'спам').waitFor({ state: 'detached' });
+    await say(troll, 'ещё спам');
+    await line(host, 'ещё спам').waitFor();
+    await say(host, 'тише');
+    await line(guest, 'тише').waitFor();
+    assert.strictEqual(await line(guest, 'спам').count(), 0);
+
+    // Хозяин нажимает на человека в списке. «Отмена» ничего не меняет.
+    await host.click('#people button:has-text("Толик")');
+    host.once('dialog', (d) => d.dismiss());
+    await host.click('#psKick');
+    assert.strictEqual(await host.locator('#people button:has-text("Толик")').count(), 1);
+    host.once('dialog', (d) => d.accept());
+    if (!(await host.isVisible('#personSheet'))) await host.click('#people button:has-text("Толик")');
+    await host.click('#psKick');
+    await troll.waitForSelector('#joinMsg:has-text("выгнал")');
+    assert.ok(await troll.isHidden('#watch'));
+    await host.waitForFunction(() => !document.getElementById('people').textContent.includes('Толик'));
+    assert.strictEqual(await line(host, 'спам').count(), 0); // его сообщения удалены
+    assert.strictEqual(await host.locator('#personSheet[open]').count(), 0);
+    // Обновил страницу и зашёл из списка — снова не пускает.
+    await troll.reload();
+    await tab(troll, 'rooms');
+    await troll.click('#publicRooms .pick:has-text("Комедии")');
+    await troll.waitForSelector('#joinMsg:has-text("выгнал")');
+    assert.match(await host.textContent('#status'), /в комнате 2/);
+
+    // Из меню сообщения хозяин выгоняет и того, кто уже ушёл.
+    await guest.context().close();
+    await host.waitForFunction(() => document.getElementById('status').textContent.includes('в комнате 1'));
+    await line(host, 'хватит').locator('.addReact').click();
+    await menuFits(host);
+    host.once('dialog', (d) => d.accept());
+    await host.click('#menu [data-act=kick]');
+    await line(host, 'хватит').waitFor({ state: 'detached' });
+    for (const p of [troll, host]) await p.context().close();
   });
 
   await t.test('поиск: подсказки при вводе, фильм открывается у обоих, качество меняется у обоих', async () => {
