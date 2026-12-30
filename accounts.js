@@ -170,7 +170,7 @@ function setSession(req, res, user) {
 
 // Подтверждение номера через Telegram-бота: человек открывает ссылку на бота и жмёт «Поделиться номером» — Telegram сам
 // отдаёт его настоящий номер. Без SMS и без платных сервисов. Нужен бот из @BotFather: токен в TELEGRAM_BOT_TOKEN (только на сервере).
-const botToken = () => process.env.TELEGRAM_BOT_TOKEN;
+const botToken = () => (process.env.TELEGRAM_BOT_TOKEN || '').trim();
 const HOOK_SECRET = () => process.env.TELEGRAM_WEBHOOK_SECRET || mac('tg-hook');
 async function tgCall(method, body) {
   const file = body instanceof FormData; // тип содержимого для неё ставит сам fetch

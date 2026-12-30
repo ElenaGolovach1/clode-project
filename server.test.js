@@ -9,7 +9,7 @@ const accounts = require('./accounts'); // тот же экземпляр, чт�
 // Логины тестов превращаем в номера: один логин (в любом регистре) — всегда один номер.
 const tel = (s) => '+7' + String([...s.toLowerCase()].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 1e9, 7)).padStart(9, '0') + '0';
 // Telegram: бот «настоящий» только для сервера, запросы к api.telegram.org подменены. tgSay — то, что бот ответил людям.
-process.env.TELEGRAM_BOT_TOKEN = '123:TEST';
+process.env.TELEGRAM_BOT_TOKEN = ' 123:TEST '; // с пробелами, как бывает при вставке с телефона
 process.env.TELEGRAM_WEBHOOK_SECRET = 'test-secret';
 process.env.PUBLIC_URL = 'https://hiki.test';
 const tgSay = [];
