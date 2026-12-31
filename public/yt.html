@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Видео YouTube</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #000; overflow: hidden; }
+  iframe { display: block; width: 100%; height: 100%; border: 0; }
+</style>
+</head>
+<body>
+<div id="player"></div>
+<script>
+// Официальный плеер YouTube в отдельном окошке: чужой скрипт подключён не к странице сайта, а YouTube получает адрес этого окошка — без кода комнаты.
+// Комната управляет им как обычным <video>: currentTime, paused, seeking, play(), pause() и те же события. Отличие: seeked — только о перемотке человеком.
+const box = window.frameElement; // <iframe> на странице комнаты; null — страницу открыли саму по себе
+const emit = (type, detail) => box?.dispatchEvent(new CustomEvent(type, { detail }));
+const q = new URLSearchParams(location.search);
+const id = q.get('v');
+
+let yt;              // плеер YouTube
+let started = false; // ролик уже пошёл. До этого не перематываем: YouTube на перемотку сразу запускает видео
+let paused = true;   // что видит человек
+let ended = false;   // досмотрели до конца
+let changedAt = 0;   // когда заметили, что состояние другое
+let goal = null;     // куда перематывает комната, а не человек
+let goalAt = 0;
+let askedAt = 0;     // когда комната попросила запустить
+let visible = false; // на экране больше половины плеера: иначе правила YouTube не разрешают запускать самим
+let t0 = 0;          // прошлый замер: место в ролике…
+let at0 = 0;         // …и время на часах
+let long = 0;        // длина ролика
+
+// Другой ролик в плеере: реклама или то, что человек выбрал в нём сам.
+const other = () => {
+  const now = yt.getVideoData?.()?.video_id;
+  return now !== id && now;
+};
+
+const film = {
+  get readyState() { return other() ? 0 : 1; }, // 0 — комната пока не трогает
+  get title() { return yt.getVideoData?.()?.title || ''; }, // бывает известно только после запуска
+  get paused() { return paused; },
+  get seeking() {
+    if (goal === null) tick(); // человек мог перемотать только что: сначала сообщаем об этом, иначе комната вернёт его назад
+    return Boolean(other() || started && goal !== null);
+  },
+  get currentTime() { return goal ?? (yt.getCurrentTime() || 0); },
+  set currentTime(t) {
+    goal = t;
+    goalAt = Date.now();
+    if (!started) return; // перемотаем, когда пойдёт
+    yt.seekTo(t, true);
+    if (ended && paused) yt.pauseVideo(); // с конца ролика перемотка сама запускает его
+  },
+  async play() {
+    if (!started && !visible) return; // комната повторит через 5 секунд
+    askedAt = Date.now();
+    yt.playVideo();
+  },
+  pause() { yt.pauseVideo(); },
+};
+
+// О перемотке YouTube не сообщает, а «паузу» шлёт и на миг перемотки, поэтому 4 раза в секунду смотрим сами.
+function tick() {
+  const next = other();
+  if (next) { // в конце нашего выбрали следующий — включаем его у всех; в остальных случаях это может быть и реклама: молчим
+    if (ended) emit('next', next);
+    return;
+  }
+  const d = yt.getDuration();
+  if (d < long - 2) return; // реклама посреди ролика: плеер может отдавать её время
+  const now = Date.now();
+  const state = yt.getPlayerState(); // 1 идёт, 2 пауза, 0 конец, 3 грузится, -1 и 5 — ещё не запускали
+  const t = yt.getCurrentTime();
+  const late = started && d > long + 2; // то же с рекламой перед роликом: теперь пошёл он сам, скачок времени — не перемотка
+  long = d;
+  if (late) {
+    goal = null;
+    t0 = t;
+    at0 = now;
+    emit('started');
+  }
+  const still = state === 1 ? false : state === 2 || state === 0 ? true : paused;
+  if (still === paused) changedAt = 0;
+  else changedAt ||= now;
+  if (changedAt && (!started || now - changedAt >= 200)) { // только что изменилось — может быть, это миг перемотки: ждём следующего замера
+    paused = still;
+    changedAt = 0;
+    if (!started) {
+      started = true;
+      if (goal !== null && Math.abs(t - goal) >= 2) film.currentTime = goal;
+    }
+    // Запустилось по просьбе комнаты (иногда с опозданием на рекламу) — это не нажатие человека: догоняем, а не командуем.
+    const own = !paused && now - askedAt < 60000;
+    if (!paused) askedAt = 0;
+    emit(paused ? 'pause' : own ? 'started' : 'play');
+  }
+  if (started && goal !== null) {
+    if (Math.abs(t - goal) < 2 || now - goalAt > 8000) goal = null;
+  } else if (started && (t < t0 - 1.5 || t > t0 + (now - at0) / 500 + 1.5)) emit('seeked'); // человек перемотал; /500 — вдвое быстрее обычного: скорость до 2×
+  t0 = t;
+  at0 = now;
+  ended = state === 0;
+}
+
+const slow = setTimeout(() => emit('error', 0), 20000);
+function onYouTubeIframeAPIReady() {
+  yt = new YT.Player('player', {
+    videoId: id,
+    playerVars: { playsinline: 1, rel: 0, fs: 0, start: Number(q.get('t')) || 0 }, // fs: на весь экран — кнопкой ⛶ комнаты, в ней есть и чат
+    events: {
+      onReady() {
+        clearTimeout(slow);
+        if (!box) return;
+        box.film = film;
+        emit('loadedmetadata');
+        setInterval(tick, 250);
+      },
+      onAutoplayBlocked() {
+        askedAt = 0;
+        emit('blocked');
+      },
+      onError(e) {
+        clearTimeout(slow);
+        emit('error', e.data);
+      },
+    },
+  });
+}
+new IntersectionObserver((e) => { visible = e.at(-1).intersectionRatio >= 0.5; }, { threshold: [0, 0.5] }).observe(document.body);
+const api = document.createElement('script');
+api.src = 'https://www.youtube.com/iframe_api';
+api.onerror = () => { clearTimeout(slow); emit('error', 0); };
+document.head.append(api);
+</script>
+</body>
+</html>

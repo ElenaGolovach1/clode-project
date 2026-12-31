@@ -900,6 +900,76 @@ test('каталог: ряды по жанрам из archive.org, описан�
   assert.strictEqual((await fetch(`${base}/api/about?id=film-1`)).status, 401);
 });
 
+test('YouTube: ролик по ссылке открывается у всех, чужой скрипт — только на странице /yt, поиск — по ключу и из памяти', async (t) => {
+  const realFetch = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (url, opts) => {
+    const u = new URL(String(url));
+    if (u.hostname !== 'www.googleapis.com') return realFetch(url, opts);
+    asked.push({ u, key: opts.headers['x-goog-api-key'] });
+    if (u.searchParams.get('q') === 'квота') return Response.json({ error: { errors: [{ reason: 'quotaExceeded' }] } }, { status: 403 });
+    return Response.json({ items: [
+      { id: { videoId: 'dQw4w9WgXcQ' }, snippet: { title: 'Rock &amp; Roll &#39;87', channelTitle: 'Канал &quot;А&quot;' } },
+      { id: { videoId: '../../evil' }, snippet: { title: 'x', channelTitle: 'y' } },
+    ] });
+  };
+  await new Promise((ok) => server.listen(0, ok));
+  t.after(() => {
+    accounts.required = false;
+    delete process.env.YOUTUBE_API_KEY;
+    globalThis.fetch = realFetch;
+    server.closeAllConnections();
+    server.close();
+  });
+  const base = `http://localhost:${server.address().port}`;
+
+  // В комнату попадает только код ролика: ни чужого адреса, ни лишних параметров.
+  await reader(await fetch(`${base}/events?room=yt&id=b`))();
+  const post = (url) => fetch(`${base}/state?room=yt&id=b`, { method: 'POST', body: JSON.stringify({ playing: false, time: 0, url }) });
+  for (const url of ['/yt', '/yt?v=', '/yt?v=short', '/yt?v=dQw4w9WgXcQ0', '/yt?v=dQw4w9WgX"Q', '/yt.html?v=dQw4w9WgXcQ', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ']) {
+    assert.strictEqual((await post(url)).status, 400, url);
+  }
+  assert.strictEqual((await post('https://evil.example/yt?v=dQw4w9WgXcQ&autoplay=1')).status, 204);
+  assert.strictEqual((await reader(await fetch(`${base}/events?room=yt&id=c`))()).url, '/yt?v=dQw4w9WgXcQ');
+
+  // Скрипт YouTube разрешён только в отдельном окошке; сам сайт чужих скриптов не пускает и адрес комнаты никому не сообщает.
+  const frame = await fetch(`${base}/yt?v=dQw4w9WgXcQ`);
+  assert.strictEqual(frame.status, 200);
+  const csp = frame.headers.get('content-security-policy');
+  const script = /<script>([\s\S]*?)<\/script>/.exec(await frame.text())[1];
+  assert.ok(csp.includes(`script-src 'sha256-${crypto.createHash('sha256').update(script).digest('base64')}' https://www.youtube.com;`), csp);
+  assert.match(csp, /frame-ancestors 'self'/);
+  assert.strictEqual(frame.headers.get('referrer-policy'), 'strict-origin-when-cross-origin'); // без адреса сайта YouTube видео не показывает
+  const main = await fetch(`${base}/`);
+  assert.doesNotMatch(main.headers.get('content-security-policy'), /youtube/);
+  assert.strictEqual(main.headers.get('referrer-policy'), 'no-referrer');
+
+  // Поиск: без ключа — 503; ключ не попадает в адрес запроса; повторный запрос берём из памяти, сбой не запоминаем.
+  const find = (q) => fetch(`${base}/api/yt?q=${encodeURIComponent(q)}`);
+  assert.strictEqual((await find('рок')).status, 503);
+  process.env.YOUTUBE_API_KEY = ' yt-test-key '; // с пробелами, как бывает при вставке с телефона
+  assert.deepStrictEqual(await (await find('Рок  н ролл')).json(), [{ id: 'dQw4w9WgXcQ', title: "Rock & Roll '87", by: 'Канал "А"' }]);
+  assert.strictEqual((await find(' рок н РОЛЛ ')).status, 200);
+  assert.strictEqual(asked.length, 1);
+  assert.strictEqual(asked[0].key, 'yt-test-key');
+  assert.ok(!asked[0].u.href.includes('yt-test-key'));
+  assert.deepStrictEqual(['q', 'type', 'videoEmbeddable'].map((k) => asked[0].u.searchParams.get(k)), ['рок н ролл', 'video', 'true']);
+  assert.strictEqual((await find('квота')).status, 502);
+  assert.strictEqual((await find('квота')).status, 502);
+  assert.strictEqual(asked.length, 3);
+  assert.strictEqual((await find(' ')).status, 400);
+  assert.strictEqual((await find('я'.repeat(101))).status, 400);
+
+  // Бесплатных поисков 100 в сутки на весь сайт: один человек их все не потратит.
+  for (let i = 0; i < 27; i++) await find(`запрос ${i}`);
+  assert.strictEqual((await find('ещё один')).status, 429);
+  assert.strictEqual((await find('рок н ролл')).status, 200); // то, что уже искали, — без ограничений
+  assert.strictEqual(asked.length, 30);
+
+  accounts.required = true;
+  assert.strictEqual((await find('рок н ролл')).status, 401);
+});
+
 test('аккаунты в Supabase: правильные запросы к REST API', async (t) => {
   const rows = [];
   const seen = [];

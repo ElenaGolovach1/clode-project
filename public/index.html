@@ -55,6 +55,7 @@
   input, button, select { box-sizing: border-box; max-width: 100%; font: inherit; padding: 12px 14px; border-radius: 14px; border: 1px solid transparent; background: var(--field); color: var(--text); }
   input:focus-visible, select:focus-visible { outline: 2px solid var(--tint); outline-offset: 2px; }
   input::placeholder { color: var(--muted); }
+  input:placeholder-shown { text-overflow: ellipsis; }
   button { background: var(--teal); color: #fff; font-weight: 600; border: 0; cursor: pointer; transition: transform .1s, filter .2s; }
   button:active { transform: scale(.96); }
   button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
@@ -330,18 +331,24 @@
   .banner .acts button { flex: 1 1 0; white-space: nowrap; }
   .sheetActs #sheetPlay { flex: 1 1 100%; }
   .sheetActs .ghost { flex: 1 1 0; white-space: nowrap; }
-  #homeFind { display: flex; gap: 8px; margin: 0 0 10px; }
-  #homeFind input { flex: 1; min-width: 0; }
+  #homeFind, #ytFind { display: flex; gap: 8px; margin: 0 0 10px; }
+  #homeFind input, #ytFind input { flex: 1; min-width: 0; }
   #homeFind .ghost { flex: none; padding-inline: 14px; }
-  #homeResults .rail { flex-wrap: wrap; overflow: visible; margin-inline: 0; padding-inline: 0; }
-  #homeResults .tile { width: calc(50% - 5px); }
-  #homeResults .arrow { display: none !important; }
+  :is(#homeResults, #srcOut) .rail { flex-wrap: wrap; overflow: visible; margin-inline: 0; padding-inline: 0; }
+  :is(#homeResults, #srcOut) .tile { width: calc(50% - 5px); }
+  :is(#homeResults, #srcOut) .arrow { display: none !important; }
+  /* Вкладка «Видео»: откуда смотреть, плитками как в Rave */
+  .note a { color: var(--tint); }
+  #srcs { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+  #srcs button { display: grid; justify-items: center; align-content: center; gap: 8px; min-height: 104px; border: 1px solid var(--line); border-radius: 18px; background: linear-gradient(160deg, var(--field), var(--card)); }
+  #srcs svg { width: 38px; height: 38px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .shelf { position: relative; }
   .shelf h3 { margin: 18px 0 6px; font-size: 18px; letter-spacing: -.01em; }
   .rail { display: flex; align-items: flex-start; gap: 10px; overflow-x: auto; scroll-snap-type: x proximity; margin-inline: -16px; padding: 4px 16px 10px; scroll-padding-inline: 16px; scrollbar-width: none; overscroll-behavior-x: contain; }
   .rail::-webkit-scrollbar { display: none; }
   .tile { flex: none; width: 150px; padding: 0; background: none; text-align: left; font-weight: 500; scroll-snap-align: start; border-radius: 12px; }
   .tile .cover { width: 100%; height: auto; aspect-ratio: 180 / 124; border-radius: 12px; box-shadow: 0 6px 18px #0007; transition: transform .2s; }
+  .tile.yt .cover { aspect-ratio: 16 / 9; }
   .tile .cover::before { font-size: 30px; }
   .tile b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 6px; font-size: 13px; line-height: 1.25; overflow-wrap: anywhere; }
   .tile small { display: block; color: var(--muted); font-size: 12px; }
@@ -382,6 +389,7 @@
   body[data-tab=chats] [data-pane]:not([data-pane=chats], .peek),
   body[data-tab=home] [data-pane]:not([data-pane=home], .peek),
   body[data-tab=rooms] [data-pane]:not([data-pane=rooms], .peek),
+  body[data-tab=video] [data-pane]:not([data-pane=video], .peek),
   body[data-tab=me] [data-pane]:not([data-pane=me], .peek),
   body[data-tab=talk] [data-pane]:not([data-pane=talk], .peek) { display: none; }
   body:not([data-tab=room]) #tabs { display: flex; }
@@ -423,6 +431,7 @@
     .shelf .arrow.r { right: -22px; }
     .tile:hover .cover, .tile:focus-visible .cover { transform: scale(1.06); }
     #homeResults .tile { width: calc(16.66% - 9px); }
+    #srcOut .tile { width: calc(33.33% - 7px); }
     h1 { font-size: 34px; margin: 20px 0 24px; }
     h1 img { width: 46px; height: 46px; border-radius: 12px; }
     #joinMsg { margin: 0; }
@@ -578,6 +587,35 @@
   body.im.dm #chatCard .callGo { width: 44px; height: 44px; padding: 0; font-size: 20px; }
   body.dm .msg > b { display: none; } /* собеседник один, его имя в шапке */
   body.dm #filmCard, body.dm #share, body.dm #people, body.dm #photoBtn, body.dm #playerBar { display: none !important; } /* личный чат: без фильма, приглашений и фото */
+  /* YouTube (body.yt): по его правилам плеер не меньше 200×200 и поверх него нельзя показывать ничего, поэтому кнопки, звонок и чат стоят рядом, а не на видео */
+  body.yt #stage { display: grid; gap: 0 8px; grid-template: "film film" auto "tiles bar" auto "ring ring" auto "note note" auto "chat chat" minmax(0, 1fr) / minmax(0, 1fr) auto; }
+  #stage > iframe { grid-area: film; width: 100%; min-width: 200px; min-height: 200px; max-height: 78vh; aspect-ratio: 16 / 9; border: 0; background: #000; }
+  body.yt :is(#stageBar, #callTiles, #ring, #callNote) { position: static; transform: none; margin-top: 8px; }
+  body.yt #stageBar { grid-area: bar; }
+  body.yt #callTiles { grid-area: tiles; flex-flow: wrap; }
+  body.yt #ring { grid-area: ring; justify-self: center; }
+  body.yt #callNote { grid-area: note; justify-self: center; }
+  body.yt #stage ~ :is(#playerBar, .row), body.yt.keys #stage :is(#stageBar, #callTiles) { display: none; }
+  body.yt #stage.fs { box-sizing: border-box; padding: max(var(--vvt, 0px), env(safe-area-inset-top)) 0 max(0px, calc(100dvh - var(--vvt, 0px) - var(--vvh, 100dvh))) env(safe-area-inset-left); }
+  @media (orientation: portrait), (max-width: 499px) {
+    body.yt #stage.fs #chatCard { grid-area: chat; position: static; width: auto; height: auto; padding-left: 10px; }
+    body.yt #stage.fs #chatGrip { display: none; }
+    body.yt #stage.fs :is(#stageBar, #callTiles) { margin: 8px; }
+    body.yt #stage.fs .cTile { width: 92px; }
+  }
+  @media (orientation: landscape) and (min-width: 500px) {
+    body.yt #stage.fs { grid-template: "film tiles bar" minmax(0, 1fr) "ring ring ring" auto "note note note" auto / minmax(0, 1fr) auto auto; }
+    /* чат можно растянуть, но плееру остаётся не меньше 200px, а рядом с ним — кнопки (68px) и окошки звонка (от 80px) */
+    body.yt #stage.fs.chat { --w: min(var(--chatW), 100vw - 348px - env(safe-area-inset-left, 0px)); padding-right: var(--w); }
+    body.yt.keys #stage.fs.chat { --w: min(max(var(--chatW), 50vw), 100vw - 216px - env(safe-area-inset-left, 0px)); }
+    body.yt #stage.fs.chat .cTile { width: clamp(72px, 100vw - var(--w) - 276px - env(safe-area-inset-left, 0px), 140px); }
+    body.yt #stage.fs > iframe { height: 100%; max-height: none; aspect-ratio: auto; }
+    body.yt #stage.fs :is(#stageBar, #callTiles) { flex-flow: column; margin: 8px 4px; }
+    body.yt.im #watch { flex-direction: row; max-width: none; }
+    body.yt.im #stage { width: 50%; }
+    body.yt.keys #stage :is(#ring, #callNote) { position: fixed; z-index: 6; top: calc(var(--vvt, 0px) + 8px); left: calc(50% + 8px); right: 8px; width: auto; max-width: none; margin: 0; } /* под плеером места нет: поверх чата */
+    body.yt.keys #stage #callNote { top: calc(var(--vvt, 0px) + 80px); }
+  }
   .frAva { flex: none; padding: 6px; background: none; border-radius: 50%; }
   .pickFile { position: relative; display: block; margin: 12px 0 0; padding: 12px 14px; border-radius: 14px; background: var(--field); font-weight: 600; text-align: center; cursor: pointer; }
   .pickFile:focus-within { outline: 3px solid #fff; outline-offset: 2px; }
@@ -626,6 +664,10 @@
   <button type="button" data-go="rooms" id="tabRooms">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8.5 3 3.5 3.5L15.5 3"/><rect class="f" x="3" y="6.5" width="18" height="14" rx="3.5"/><rect class="c" x="6" y="9.5" width="9" height="8" rx="1.8"/><circle class="c dot" cx="18" cy="12" r=".6"/><circle class="c dot" cx="18" cy="15" r=".6"/></svg>
     <span>Комнаты</span>
+  </button>
+  <button type="button" data-go="video">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect class="f" x="2.5" y="5" width="19" height="14" rx="4"/><path class="c" d="M10 9v6l5.2-3z"/></svg>
+    <span>Видео</span>
   </button>
   <button type="button" data-go="talk">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 8.6a2.3 2.3 0 0 1 2.5 2.3v4.6a2.3 2.3 0 0 1-2.3 2.3v2.7l-3.3-2.7H11a2.3 2.3 0 0 1-2-1.2"/><path class="f" d="M3.5 5.8a2.3 2.3 0 0 1 2.3-2.3h8.4a2.3 2.3 0 0 1 2.3 2.3v5.4a2.3 2.3 0 0 1-2.3 2.3H9l-3.2 2.7v-2.7a2.3 2.3 0 0 1-2.3-2.3z"/><circle class="c dot" cx="7.4" cy="8.5" r=".7"/><circle class="c dot" cx="10" cy="8.5" r=".7"/><circle class="c dot" cx="12.6" cy="8.5" r=".7"/></svg>
@@ -705,6 +747,7 @@
     <p>Смотреть можно только с аккаунтом: на сервере хранятся ник, имя, фото и пароль в виде необратимого хэша — чтобы входить с любого устройства. Оценки и отзывы о фильмах хранятся на сервере и видны всем вместе с вашим именем; при удалении аккаунта удаляются и они. Личные переписки с друзьями, вместе с голосовыми, хранятся на сервере, пока вы не удалите сообщение; при удалении аккаунта любого из двоих переписка удаляется у обоих. Сквозного шифрования нет: владелец сайта технически может прочитать переписку. Сообщения, фото и голосовые в комнатах лежат в памяти сервера, пока комната открыта, и пропадают через 10 минут после того, как все вышли, или при перезапуске сервера. Фильмы загружаются из Internet Archive через наш сервер. Аккаунт, в который не заходили 90 дней, скрывается от друзей и поиска (заход возвращает всё), а через 180 дней удаляется вместе с оценками, отзывами, друзьями, историями и переписками. Рекламы и сторонних счётчиков нет.</p>
     <p id="delBox" hidden><button type="button" class="link" id="delAccount">Удалить мой аккаунт и фото</button></p>
     <p>Не отправляйте в чат незаконное и оскорбительное. В открытой комнате на человека или его сообщение можно пожаловаться: нажмите на сообщение или на имя в списке. Жалобу вместе с этим сообщением, вашим ником и ником этого человека получает в Telegram владелец сайта. Тот, кто открыл комнату, может выгнать из неё любого: сообщения выгнанного удаляются, войти снова он не может.</p>
+    <p>Ролики и поиск YouTube работают через YouTube API Services, показывает ролики официальный плеер YouTube. Пока ролик открыт, YouTube (Google) видит ваш IP-адрес и что вы смотрите, может сохранять cookie и показывать рекламу; код комнаты, ник и переписку мы туда не передаём. Список роликов в «Истории» хранится только в вашем браузере и не дольше 30 дней. Открывая ролик, вы соглашаетесь с <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer">Условиями использования YouTube</a>; как Google обращается с данными — в его <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">Политике конфиденциальности</a>.</p>
     <p>Анимированные эмодзи: <a href="https://googlefonts.github.io/noto-emoji-animation/" target="_blank" rel="noopener noreferrer">Noto Emoji</a> © Google, лицензия CC BY 4.0.</p><!-- лицензия требует указать автора: не удалять -->
   </details>
   <p>HiKi — смотрите вместе</p>
@@ -724,6 +767,20 @@
       <h2>Открытые комнаты сейчас</h2>
       <div id="publicRooms" class="note">Загрузка…</div>
     </div>
+  </div>
+
+  <div class="side" data-pane="video">
+    <form id="ytFind" role="search">
+      <input id="yq" maxlength="300" autocomplete="off" enterkeyhint="search" placeholder="Поиск или ссылка YouTube" aria-label="Поиск или ссылка YouTube">
+      <button>Найти</button>
+    </form>
+    <div id="srcs">
+      <button type="button" data-src="yt"><svg viewBox="0 0 24 24" stroke="none" aria-hidden="true"><path fill="#fff" stroke="none" d="M8 7h9v10H8z"/><path fill="#f03" stroke="none" d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/></svg>YouTube</button>
+      <button type="button" data-src="films"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M8 5v14M16 5v14M3 9.7h5M3 14.3h5M16 9.7h5M16 14.3h5"/></svg>Фильмы</button>
+      <button type="button" data-src="seen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 4v4.5h4.5M12 7.8V12l3 1.8"/></svg>История</button>
+      <button type="button" data-src="mine"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10a1.5 1.5 0 0 1 1.5 1.5V20L12 15.6 5.5 20V5.5A1.5 1.5 0 0 1 7 4z"/></svg>Мой список</button>
+    </div>
+    <div id="srcOut" aria-live="polite"></div>
   </div>
 
   <div class="side" data-pane="chats">
@@ -777,7 +834,7 @@
   <div class="card" id="filmCard">
   <h2><span aria-hidden="true">🔎</span> Найти фильм</h2>
   <form id="find" class="row" role="search">
-    <input id="q" maxlength="100" autocomplete="off" enterkeyhint="search" placeholder="Например: nosferatu" aria-label="Название фильма">
+    <input id="q" maxlength="100" autocomplete="off" enterkeyhint="search" placeholder="Фильм или ссылка" aria-label="Название фильма или ссылка YouTube">
     <button>Найти</button>
   </form>
   <p id="findStatus" class="note" role="status"></p>
@@ -987,6 +1044,7 @@ let es;
 let online = new Set(); // pid тех, кто сейчас в комнате
 let shared = null;     // последнее общее состояние: { playing, time, at }
 let sharedUrl = '';    // последняя общая ссылка
+let tube = null;       // <iframe> с плеером YouTube, когда в комнате ролик, а не фильм
 
 let rec = null;         // идёт запись голосового: { mr, start, send, timer }
 let epoch = null;       // «поколение» комнаты на сервере: сменилось — старый чат уже не про эту комнату
@@ -1000,6 +1058,10 @@ const store = {
 // Заметное сообщение об ошибке внизу экрана: строку статуса над видео на телефоне легко не увидеть.
 let toastTimer;
 function toast(text) {
+  if (tube && !document.querySelector('dialog[open]')) { // плеер YouTube закрывать нельзя: пишем под ним
+    callSay(text);
+    return $('callNote').scrollIntoView({ block: 'nearest' });
+  }
   const t = $('toast');
   t.textContent = text;
   t.hidden = false;
@@ -2060,7 +2122,8 @@ function callSay(text) {
   callNoteTimer = setTimeout(() => { $('callNote').hidden = true; }, 5000);
 }
 function paintStage() {
-  const film = Boolean(v.getAttribute('src'));
+  const film = Boolean(tube || v.getAttribute('src'));
+  document.body.classList.toggle('yt', Boolean(tube));
   stage.classList.toggle('film', film);
   stage.classList.toggle('on', film || inCall);
   stage.classList.toggle('calling', inCall);
@@ -2324,10 +2387,7 @@ function leave() {
   room = undefined;
   pushed = false;
   history.replaceState(null, '', '/');
-  v.pause();
-  v.removeAttribute('src'); // фильм не должен играть за кадром
-  v.load();
-  sharedUrl = '';
+  load(''); // фильм не должен играть за кадром
   $('watch').hidden = true;
   $('join').hidden = false;
   $('invited').hidden = true;
@@ -2407,40 +2467,45 @@ function onMessage(m) {
       fetch('/movie?id=' + encodeURIComponent(id)).then((r) => (r.ok ? r.json() : null)).then((d) => { if (nowFilm?.id === id) fillSubs(d?.subs); }, () => {});
       if (!nowFilm.title) filmApi(id).then((d) => { if (nowFilm?.id === id) { nowFilm.title = d.title; watched(id, d.title); } }, () => {});
     }
-    sharedUrl = m.url;
-    v.src = m.url;
+    load(m.url, m.time);
   }
   shared = { playing: m.playing, time: m.time, at: Date.now() };
-  sync();
+  sync(true);
 }
 
 function expectedTime() {
   return shared.time + (shared.playing ? (Date.now() - shared.at) / 1000 : 0);
 }
 
+// Чем управляем: фильмом (<video>) или плеером YouTube — у окошка /yt такие же currentTime, paused, seeking, play() и pause(). Пока оно не загрузилось — ничем.
+const player = () => (tube ? tube.film : v);
+const slack = () => (tube ? 2 : 1); // на сколько секунд можно разойтись: YouTube после перемотки догружается дольше
+
 // Подогнать своё видео под общее состояние.
 let syncSeek = false; // перемотку сделал sync(), а не человек: второму о ней не сообщаем
-function sync() {
-  if (!shared || v.readyState === 0) return; // видео ещё не загружено: догоним в loadedmetadata
-  if (v.seeking) return; // прошлая перемотка ещё грузится: новая её отменит и всё начнётся заново
+function sync(fresh) { // fresh === true: комната только что прислала новое место
+  const p = player();
+  if (!shared || !p || p.readyState === 0) return; // видео ещё не загружено: догоним в loadedmetadata
+  if (fresh !== true && p.seeking) return; // прошлая перемотка ещё грузится: новая её отменит и всё начнётся заново
   const t = expectedTime();
-  if (Math.abs(v.currentTime - t) > 1) {
-    syncSeek = true;
-    v.currentTime = t;
+  if (Math.abs(p.currentTime - t) > slack()) {
+    syncSeek = p === v; // YouTube (yt.html) о чужих перемотках и не сообщает
+    p.currentTime = t;
   }
   // iPhone не даёт запуск без нажатия (NotAllowedError): человек нажмёт ▶ сам; другие ошибки покажет обработчик error
-  if (shared.playing && v.paused) v.play().catch(() => {});
-  if (!shared.playing && !v.paused) v.pause();
+  if (shared.playing && p.paused) p.play().catch(() => {});
+  if (!shared.playing && !p.paused) p.pause();
 }
 
 // Пользователь сам нажал play/pause/перемотку: сообщить второму.
 function report() {
-  if (!room) return;
-  const playing = !v.paused;
+  const p = player();
+  if (!room || !p) return;
+  const playing = !p.paused;
   // Совпадает с общим состоянием: это наш же sync(), второму слать нечего.
-  if (shared && shared.playing === playing && Math.abs(expectedTime() - v.currentTime) < 1) return;
-  shared = { playing, time: v.currentTime, at: Date.now() };
-  post('state', { playing, time: v.currentTime });
+  if (shared && shared.playing === playing && Math.abs(expectedTime() - p.currentTime) < slack()) return;
+  shared = { playing, time: p.currentTime, at: Date.now() };
+  post('state', { playing, time: p.currentTime });
 }
 
 // Отправить действие; вернёт код ответа (0 — нет связи). Ошибку человек видит внизу экрана.
@@ -2636,7 +2701,7 @@ function replayEmoji(span) {
 }
 // «Взрыв» вокруг смайлика: его копии разлетаются в стороны и тают.
 function burst(span) {
-  if (reduceMotion.matches || document.hidden) return;
+  if (tube || reduceMotion.matches || document.hidden) return; // tube: частицы залетали бы на плеер YouTube
   const r = span.getBoundingClientRect();
   const c = $('chat').getBoundingClientRect();
   if (r.bottom < c.top || r.top > c.bottom) return; // смайлик прокручен за край чата
@@ -3529,12 +3594,12 @@ $('reviewForm').onsubmit = (e) => {
 };
 
 // Обложка фильма с archive.org через наш сервер; нет обложки — остаётся заглушка 🎬.
-function coverOf(id) {
+function coverOf(id, yt) {
   const img = new Image();
   img.alt = '';
   img.loading = 'lazy';
   img.onerror = () => img.remove();
-  img.src = '/poster?id=' + encodeURIComponent(id);
+  img.src = yt ? `https://i.ytimg.com/vi/${id}/mqdefault.jpg` : '/poster?id=' + encodeURIComponent(id);
   const cover = document.createElement('span');
   cover.className = 'cover';
   cover.append(img);
@@ -3554,6 +3619,10 @@ async function search(q) {
     if (r.status === 400) return findStatus('Напишите название буквами или цифрами');
     if (!r.ok) throw new Error();
     const list = await r.json();
+    const more = el('button', 'pick', `Искать «${q}» на YouTube`);
+    more.type = 'button';
+    more.onclick = () => { findStatus(''); findTube(q, $('found')); };
+    $('found').append(more);
     if (!list.length) return findStatus('Ничего не нашёл. Попробуйте по-английски: многие фильмы подписаны так.');
     findStatus(`Найдено: ${list.length}. Нажмите на фильм, чтобы открыть его у всех:`);
     for (const m of list) {
@@ -3564,7 +3633,7 @@ async function search(q) {
       name.textContent = m.year && !m.title.includes(m.year) ? `${m.title} (${m.year})` : m.title; // textContent: название с archive.org не выполняется как HTML
       b.append(coverOf(m.id), name);
       b.onclick = () => openMovie(m);
-      $('found').append(b);
+      more.before(b);
     }
   } catch (e) {
     if (e.name !== 'AbortError') findStatus('Поиск не ответил, попробуйте ещё раз через минуту');
@@ -3574,6 +3643,7 @@ async function search(q) {
 // Подсказки при вводе: ищем, когда человек на 0,4 с перестал печатать, а не на каждую букву.
 $('q').addEventListener('input', () => {
   clearTimeout(typing);
+  if (openLink($('q'))) return;
   const q = $('q').value.trim();
   if (q.length >= 2) typing = setTimeout(() => search(q), 400);
 });
@@ -3621,29 +3691,61 @@ $('audio').onchange = () => {
 };
 v.addEventListener('loadedmetadata', fillAudio);
 
-// Общее состояние уже «играет» (например, iPhone не дал запуститься сам): догоняем, а не рассылаем свою отстающую позицию.
-v.addEventListener('play', () => (shared && shared.playing ? sync() : report()));
-v.addEventListener('pause', report);
-v.addEventListener('seeked', () => {
-  if (syncSeek) { // это наша же подгонка под второго — не «пересылаем» её обратно
-    syncSeek = false;
-    return;
-  }
-  report();
-});
-v.addEventListener('loadedmetadata', sync);
+// Одно и то же для фильма и для YouTube.
+const onPlayer = {
+  play: () => (shared && shared.playing ? sync(Boolean(tube)) : report()), // уже «играет» (например, iPhone не дал запуститься сам): догоняем, а не рассылаем свою отстающую позицию
+  pause: report,
+  seeked() {
+    if (!syncSeek) return report();
+    syncSeek = false; // это наша же подгонка под второго — не «пересылаем» её обратно
+  },
+  loadedmetadata: sync,
+};
+for (const [type, fn] of Object.entries(onPlayer)) v.addEventListener(type, fn);
+const playerFail = (text) => { status(text, true); toast(text); };
 v.addEventListener('error', () => {
   const code = v.error?.code;
   const text = code === 2 ? 'Видео перестало загружаться: проблема с сетью. Нажмите ▶ ещё раз или выберите другое качество.'
     : 'Видео не открывается: файл недоступен, его формат не поддерживается или вы посмотрели больше 3 ГБ за сутки. Выберите другой фильм или качество.';
-  status(text, true);
-  toast(text);
+  playerFail(text);
 });
 setInterval(() => { if (!document.hidden) sync(); }, 5000); // подтягиваемся, если видео отстало из-за подгрузки
 
-function shareUrl(url, time = 0) {
+// Поставить в комнату фильм (<video>) или ролик YouTube (окошко /yt с его официальным плеером); пустой адрес — убрать.
+const YT = '/yt?v=';
+const YT_FAIL = {
+  0: 'YouTube не открывается. В некоторых странах он работает только через VPN.',
+  100: 'Этот ролик удалён или закрыт. Выберите другой.',
+  101: 'Автор этого ролика не разрешает смотреть его на других сайтах. Выберите другой.',
+};
+YT_FAIL[150] = YT_FAIL[101];
+function load(url, time = 0) {
   sharedUrl = url;
-  v.src = url;
+  syncSeek = false;
+  tube?.remove();
+  tube = null;
+  if (url.startsWith(YT)) {
+    tube = el('iframe');
+    tube.title = 'Видео YouTube';
+    tube.src = `${url}&t=${Math.floor(time)}`;
+    for (const [type, fn] of Object.entries(onPlayer)) tube.addEventListener(type, fn);
+    for (const type of ['loadedmetadata', 'play', 'started']) tube.addEventListener(type, sawTube);
+    tube.addEventListener('started', () => sync(true)); // запустила комната, а не человек
+    tube.addEventListener('next', (e) => startTube({ id: e.detail })); // в конце ролика выбрали следующий
+    tube.addEventListener('blocked', () => callSay('Друзья уже смотрят: нажмите ▶ на видео'));
+    tube.addEventListener('error', (e) => playerFail(YT_FAIL[e.detail] || 'YouTube не смог показать этот ролик. Выберите другой.'));
+    v.after(tube);
+  }
+  if (url && !tube) v.src = url;
+  else {
+    v.pause();
+    v.removeAttribute('src');
+    v.load();
+  }
+  paintStage();
+}
+function shareUrl(url, time = 0) {
+  load(url, time);
   shared = { playing: false, time, at: Date.now() };
   post('state', { playing: false, time, url });
 }
@@ -3690,14 +3792,15 @@ v.addEventListener('timeupdate', () => saveProgress(false));
 v.addEventListener('pause', () => saveProgress(true));
 v.addEventListener('ended', () => saveProgress(true));
 
-// «Смотреть» из каталога: создаём комнату по приглашению и открываем в ней фильм; позвать друзей можно кнопкой в комнате.
-function startFilm(f, from = 0) {
+// Создаём комнату по приглашению и открываем в ней выбранное; позвать друзей можно кнопкой в комнате.
+function startRoom(title, open) {
   withAccount(() => {
     if (!$('name').value.trim() && account) $('name').value = account.name;
-    join(randomCode(16), 'private', f.title);
-    es.addEventListener('open', () => { nowFilm = brief(f); openMovie(f, from); }, { once: true });
+    join(randomCode(16), 'private', title);
+    es.addEventListener('open', open, { once: true });
   })();
 }
+const startFilm = (f, from = 0) => startRoom(f.title, () => { nowFilm = brief(f); openMovie(f, from); });
 
 const aboutCache = new Map();
 const aboutOf = (id) => {
@@ -3744,8 +3847,8 @@ $('filmSheet').addEventListener('click', (e) => { if (e.target === $('filmSheet'
 function tile(f, progress) {
   const b = document.createElement('button');
   b.type = 'button';
-  b.className = 'tile';
-  const cover = coverOf(f.id);
+  b.className = f.yt ? 'tile yt' : 'tile';
+  const cover = coverOf(f.id, f.yt);
   if (progress) {
     const bar = document.createElement('span');
     bar.className = 'bar';
@@ -3757,12 +3860,12 @@ function tile(f, progress) {
   const name = document.createElement('b');
   name.textContent = f.title;
   b.append(cover, name);
-  if (f.year) {
+  if (f.year || f.by) {
     const y = document.createElement('small');
-    y.textContent = f.year;
+    y.textContent = f.year || f.by;
     b.append(y);
   }
-  b.onclick = () => openSheet(f);
+  b.onclick = () => (f.yt ? startTube(f) : openSheet(f));
   return b;
 }
 function shelf(title, films, progressOf) {
@@ -3945,6 +4048,70 @@ $('hqClear').onclick = () => {
   $('hq').value = '';
   $('homeResults').replaceChildren();
   $('hqClear').hidden = true;
+};
+
+// ───── Вкладка «Видео»: откуда смотреть, как в Rave. YouTube — официальным плеером, по ссылке или поиском.
+// Код ролика из ссылки любого вида, даже если вокруг неё текст.
+const ytId = (s) => /(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:\S*&)?v=|shorts\/|live\/|embed\/))([\w-]{11})(?![\w-])/.exec(s)?.[1];
+// «История» роликов — в этом браузере. Сведения с YouTube его правила разрешают хранить не дольше 30 дней.
+const tubes = () => { try { return JSON.parse(store.get('tubes')).filter((f) => /^[\w-]{11}$/.test(f.id) && Date.now() - f.at < 30 * 864e5); } catch { return []; } };
+function sawTube() {
+  const id = sharedUrl.slice(YT.length);
+  const old = tubes();
+  const title = tube.film.title || old.find((f) => f.id === id)?.title || 'Видео YouTube';
+  saveList('tubes', [{ id, title, yt: true, at: Date.now() }, ...old.filter((f) => f.id !== id)], 20);
+}
+function startTube(f) {
+  const open = () => { shareUrl(YT + f.id); findStatus('Ролик открыт у всех'); };
+  if (room) open(); else startRoom(f.title || 'YouTube', open);
+}
+// Ссылку на ролик открываем сразу, как только её вставили.
+function openLink(input) {
+  const id = ytId(input.value);
+  if (!id) return false;
+  input.value = '';
+  startTube({ id });
+  return true;
+}
+function tubeHint(text, href) {
+  const p = el('p', 'note', `${text} Найдите ролик на YouTube, нажмите «Поделиться» → «Копировать ссылку» и вставьте её в поле поиска. `);
+  p.append(Object.assign(el('a', '', 'Открыть YouTube ↗'), { href, target: '_blank', rel: 'noopener noreferrer' }));
+  return p;
+}
+async function findTube(q, box) {
+  searching?.abort();
+  const ctrl = (searching = new AbortController());
+  const there = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(q);
+  box.replaceChildren(skeleton());
+  try {
+    const r = await fetch('/api/yt?q=' + encodeURIComponent(q), { signal: ctrl.signal });
+    if (!r.ok) throw new Error();
+    const list = await r.json();
+    box.replaceChildren(list.length ? shelf('YouTube', list.map((f) => ({ ...f, yt: true }))) : tubeHint('Ничего не нашёл.', there));
+  } catch (e) {
+    if (e.name !== 'AbortError') box.replaceChildren(tubeHint('Поиск по YouTube сейчас недоступен.', there)); // нет ключа или поиски на сегодня кончились
+  }
+}
+$('yq').addEventListener('input', () => openLink($('yq')));
+$('ytFind').onsubmit = (e) => {
+  e.preventDefault();
+  const q = $('yq').value.trim();
+  if (q) findTube(q, $('srcOut'));
+};
+$('srcs').onclick = (e) => {
+  const src = e.target.closest('button')?.dataset.src;
+  if (!src) return;
+  if (src === 'films') return $('tabs').querySelector('[data-go=home]').click();
+  searching?.abort();
+  if (src === 'yt') {
+    $('yq').focus();
+    return $('srcOut').replaceChildren(tubeHint('Напишите, что найти, или вставьте ссылку.', 'https://www.youtube.com/'));
+  }
+  const rows = src === 'mine' ? [['Мой список', readList('mylist')]]
+    : [['YouTube', tubes()], ['Фильмы', myFilms().map((f) => ({ ...f, title: f.title || f.id })), (f) => resumeOf(f.id)]];
+  const full = rows.filter(([, films]) => films.length);
+  $('srcOut').replaceChildren(...(full.length ? full.map((r) => shelf(...r))
+    : [el('p', 'note', src === 'mine' ? 'Список пуст: добавляйте фильмы кнопкой «＋ В мой список» в карточке фильма.' : 'Здесь появится то, что вы смотрели.')]));
 };
 
 // Плеер: перемотка на 10 секунд (у всех, как обычная перемотка) и субтитры (у каждого свои).

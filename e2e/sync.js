@@ -99,6 +99,36 @@ test('два телефона смотрят синхронно', async (t) => {
     const last = box([...document.querySelectorAll('#chat .line')].at(-1));
     return last.top >= box(document.getElementById('chat')).top && last.bottom <= box(document.getElementById('say')).top && box(document.getElementById('say')).bottom <= innerHeight;
   });
+  // YouTube отсюда недоступен: вместо его скрипта и картинок — наши (поддельный плеер в e2e/youtube.js).
+  const tubePhone = async (device, login, name) => {
+    const p = await phone(device);
+    await p.route('https://www.youtube.com/iframe_api', (r) => r.fulfill({ contentType: 'text/javascript', path: path.join(__dirname, 'youtube.js') }));
+    await p.route('https://i.ytimg.com/**', (r) => r.fulfill({ contentType: 'image/png', path: path.join(__dirname, '..', 'public', 'icon-192.png') }));
+    await p.goto(app);
+    await signUp(p, login, name);
+    return p;
+  };
+  const tube = async (p, fn, arg) => { // выполнить в окошке с плеером, когда он готов
+    await p.waitForFunction(() => document.querySelector('#stage iframe')?.film);
+    return (await (await p.$('#stage iframe')).contentFrame()).evaluate(fn, arg);
+  };
+  const tubeLook = (p) => tube(p, () => ({ state: fake.state, t: fake.getCurrentTime() }));
+  const tubeTogether = async (a, b, d = 2) => { // оба играют одно и то же место
+    const [x, y] = [await tubeLook(a), await tubeLook(b)];
+    assert.deepStrictEqual([x.state, y.state], [1, 1]);
+    near(x.t, y.t, d);
+    return x.t;
+  };
+  const tubeEnter = async (p, room, setup = () => {}) => { await p.goto(`${app}/?room=${room}`); await p.evaluate(setup); await p.click('#go'); };
+  const tubePair = async (room, ...people) => { // два телефона в комнате, где уже открыт ролик
+    const [a, b] = [await tubePhone('Galaxy S9+', ...people[0]), await tubePhone('iPhone 13', ...people[1])];
+    await tubeEnter(a, room);
+    await tubeEnter(b, room);
+    await b.waitForFunction(() => document.getElementById('status').textContent.includes('2'));
+    await a.fill('#q', 'https://youtu.be/dQw4w9WgXcQ'); // ссылку понимает и поиск в комнате
+    await tube(b, () => 0);
+    return [a, b];
+  };
   const galaxy = await phone('Galaxy S9+');
   const iphone = await phone('iPhone 13');
   // Как настоящий iPhone: сам запустить видео не может, пока человек не нажмёт ▶.
@@ -577,7 +607,7 @@ test('два телефона смотрят синхронно', async (t) => {
       if (hold) await p.waitForTimeout(hold);
       await touch('touchEnd');
     };
-    const pages = () => p.evaluate(() => ['rooms', 'talk'].map((n) => document.querySelector(`[data-pane=${n}]`).getBoundingClientRect().toJSON()));
+    const pages = () => p.evaluate(() => ['rooms', 'video'].map((n) => document.querySelector(`[data-pane=${n}]`).getBoundingClientRect().toJSON()));
     const calm = () => p.waitForFunction(() => !document.querySelector('.swiping, .peek') && [...document.querySelectorAll('[data-pane], h1')].every((e) => !e.style.translate && !e.style.top));
     // Палец ещё на экране: текущий раздел уехал за ним, соседний стоит вплотную рядом.
     await p.waitForTimeout(400); // раздел после нажатия доехал
@@ -594,9 +624,9 @@ test('два телефона смотрят синхронно', async (t) => {
     assert.strictEqual((await now())[0], 'rooms');
 
     await drag(250, 400, 90, 410); // палец влево — следующий раздел
-    assert.deepStrictEqual(await now(), ['talk', 'drag']);
+    assert.deepStrictEqual(await now(), ['video', 'drag']);
     await calm();
-    await pillAt('talk');
+    await pillAt('video');
     await drag(90, 400, 250, 410);
     assert.strictEqual((await now())[0], 'rooms');
     await drag(200, 400, 150, 400, 150); // чуть сдвинул и остановился — остаёмся
@@ -1249,6 +1279,265 @@ test('два телефона смотрят синхронно', async (t) => {
     await galaxy.click('#back10');
     assert.ok((await galaxy.evaluate(() => document.getElementById('v').currentTime)) < t[0]);
   });
+  await t.test('вкладка «Видео»: ссылка YouTube сразу открывает комнату, поиск по словам, без ключа — подсказка, история', async () => {
+    const p = await tubePhone('Galaxy S9+', 'vera', 'Вера');
+    await p.click('#tabs [data-go=video]');
+    const cut = await p.evaluate(() => [...document.querySelectorAll('#tabs button')].filter((b) => b.scrollWidth > b.clientWidth).map((b) => b.dataset.go));
+    assert.deepStrictEqual(cut, []); // шесть подписей помещаются и на узком телефоне
+
+    // Код ролика — из любой ссылки, даже с текстом вокруг.
+    const id = 'dQw4w9WgXcQ';
+    const links = [`https://www.youtube.com/watch?v=${id}`, `youtube.com/watch?app=desktop&v=${id}&t=10s`, `Смотри! https://youtu.be/${id}?si=a_b-c`,
+      `https://m.youtube.com/shorts/${id}`, `https://music.youtube.com/watch?v=${id}&list=x`, `https://www.youtube.com/live/${id}?feature=share`, `https://www.youtube.com/embed/${id}`];
+    assert.deepStrictEqual(await p.evaluate((l) => l.map(ytId), links), links.map(() => id));
+    const other = ['nosferatu', 'https://www.youtube.com/@kanal', `https://www.youtube.com/playlist?list=PL${id}`, 'https://youtu.be/short', `https://youtu.be/${id}0`];
+    assert.deepStrictEqual(await p.evaluate((l) => l.map((x) => ytId(x) || ''), other), other.map(() => ''));
+
+    // Ключа для поиска на сервере нет: ведём на YouTube за ссылкой.
+    await p.fill('#yq', 'кот и пёс');
+    await p.press('#yq', 'Enter');
+    await p.waitForSelector(`#srcOut a[href="https://www.youtube.com/results?search_query=${encodeURIComponent('кот и пёс')}"]`);
+    assert.match(await p.textContent('#srcOut'), /Поделиться/);
+    // Ключ есть: ответы плитками, нажатие открывает комнату по приглашению с этим роликом.
+    await p.route(/\/api\/yt\?/, (r) => r.fulfill({ json: [{ id: '-aaaaaaaaaa', title: '<b>Кот</b>', by: 'Канал' }] }));
+    await p.press('#yq', 'Enter');
+    await p.waitForFunction(() => document.querySelector('#srcOut .tile img')?.naturalWidth > 0); // картинку с YouTube политика страницы пропускает
+    assert.strictEqual(await p.textContent('#srcOut .tile'), '<b>Кот</b>Канал'); // HTML из названия не выполняется
+    await p.click('#srcOut .tile');
+    await p.waitForFunction(() => sharedUrl === '/yt?v=-aaaaaaaaaa' && document.getElementById('status').textContent.includes('<b>Кот</b>'));
+    await tube(p, () => fake.press());
+    await p.waitForFunction(() => localStorage.getItem('tubes')?.includes('Ролик -aaaaaaaaaa')); // название сообщает сам плеер
+    await p.click('#back');
+    await p.waitForSelector('#tabs');
+    assert.strictEqual(await p.locator('#stage iframe').count(), 0); // вышли — ролик не играет за кадром
+
+    await p.click('#tabs [data-go=video]');
+    await p.fill('#yq', links[2]); // вставили ссылку — «Найти» не нажимаем
+    await p.waitForFunction((u) => sharedUrl === u, `/yt?v=${id}`);
+    await tube(p, () => fake.press());
+    await p.waitForFunction((x) => localStorage.getItem('tubes').includes(`Ролик ${x}`), id);
+    await p.click('#back');
+    await p.click('#tabs [data-go=video]');
+    await p.click('#srcs [data-src=seen]');
+    assert.deepStrictEqual(await p.locator('#srcOut .tile b').allTextContents(), [`Ролик ${id}`, 'Ролик -aaaaaaaaaa']); // последний — первым
+    await p.click('#srcs [data-src=films]');
+    assert.strictEqual(await p.evaluate(() => document.body.dataset.tab), 'home');
+    await p.context().close();
+  });
+
+  await t.test('YouTube в комнате: пуск, пауза и перемотка у всех', async () => {
+    const [a, b] = await tubePair('tube', ['gleb', 'Глеб'], ['dina', 'Дина']);
+    assert.strictEqual((await tubeLook(b)).state, -1); // открылся, но сам не запустился
+    assert.strictEqual(await tube(b, () => document.referrer), ''); // адрес комнаты с её кодом YouTube не получает
+
+    await tube(a, () => fake.press());
+    await a.waitForTimeout(1200);
+    await tubeTogether(a, b);
+    for (const p of [a, b]) await p.evaluate(() => { window.pauses = 0; document.querySelector('#stage iframe').addEventListener('pause', () => { pauses++; }); });
+    for (const t of [100, 200]) {
+      await tube(a, (x) => fake.seekTo(x), t);
+      await a.waitForTimeout(1500);
+      assert.ok((await tubeTogether(a, b)) > t);
+    }
+    for (const p of [a, b]) assert.strictEqual(await p.evaluate(() => pauses), 0); // миг паузы при перемотке — не пауза
+    // У второго перемотка грузится долго: первого он к себе не отматывает.
+    await b.evaluate(() => { window.tubeLag = 3000; });
+    await tube(a, () => fake.seekTo(250));
+    await a.waitForTimeout(4000);
+    assert.ok((await tubeLook(a)).t > 253);
+    // А если тем временем пришли следующая перемотка и пауза, он не возвращает всех на прежнее место.
+    await tube(a, () => { fake.seekTo(300); setTimeout(() => fake.seekTo(400), 700); setTimeout(() => fake.pauseVideo(), 1400); });
+    await a.waitForTimeout(5000);
+    for (const p of [a, b]) {
+      const { state, t } = await tubeLook(p);
+      assert.strictEqual(state, 2);
+      near(t, 400, 2);
+    }
+
+    for (const p of [a, b]) await p.context().close();
+  });
+
+  await t.test('YouTube в комнате: опоздавший никого не запускает и не отматывает; запрет автозапуска, реклама перед роликом', async () => {
+    const [a, c] = await tubePair('late', ['ignat', 'Игнат'], ['zoya', 'Зоя']);
+    await tube(a, () => fake.press());
+    await a.waitForTimeout(1200);
+    await tube(a, () => { fake.seekTo(400); setTimeout(() => fake.pauseVideo(), 600); });
+    await a.waitForTimeout(1500);
+    // Комната на паузе: ничего не запускается, даже если место сменили при нём; его ▶ продолжает у всех с этого места.
+    await tubeEnter(c, 'late');
+    await tube(c, () => 0);
+    await tube(a, () => fake.seekTo(500));
+    await c.waitForTimeout(1200);
+    assert.strictEqual((await tubeLook(c)).state, -1);
+    assert.deepStrictEqual(await tubeLook(a), { state: 2, t: 500 });
+    await tube(c, () => fake.press());
+    await a.waitForTimeout(1500);
+    assert.ok((await tubeTogether(a, c)) >= 500);
+
+    // Плеер за краем экрана: по правилам YouTube сами его не запускаем, пока его не видно.
+    await tubeEnter(c, 'late', () => { window.tubeBlocked = true; document.getElementById('stage').style.marginTop = '2000px'; });
+    await tube(c, () => 0);
+    await c.waitForTimeout(800);
+    const hint = () => /нажмите ▶/.test(document.getElementById('callNote').textContent);
+    assert.ok(!await c.evaluate(hint));
+    // iPhone не даёт запускать без нажатия: подсказываем. Нажал не сразу — догоняет остальных, а не отматывает их.
+    await c.evaluate(() => { document.getElementById('stage').style.marginTop = ''; });
+    await c.waitForFunction(hint);
+    await c.waitForTimeout(3000);
+    let was = (await tubeLook(a)).t;
+    await tube(c, () => fake.press());
+    await c.waitForTimeout(1500);
+    assert.ok((await tubeTogether(a, c)) > was + 1);
+
+    // Перед роликом реклама, и плеер отдаёт её время: она никого не останавливает и не отматывает.
+    await tubeEnter(c, 'late', () => { window.tubeBlocked = true; });
+    await c.waitForFunction(hint);
+    was = (await tubeLook(a)).t;
+    await tube(c, () => { fake.press(); fake.leak(1500); });
+    await c.waitForTimeout(3000);
+    assert.ok((await tubeTogether(a, c)) > was + 2);
+    for (const p of [a, c]) await p.context().close();
+  });
+
+  await t.test('YouTube в комнате: реклама посреди ролика, конец и следующий ролик, запрет автора, переход к фильму', async () => {
+    const [a, b] = await tubePair('tube2', ['kira', 'Кира'], ['oleg', 'Олег']);
+    await tube(a, () => fake.press());
+    await a.waitForTimeout(1200);
+    await tube(a, () => fake.seekTo(200));
+    await a.waitForTimeout(1500);
+    // Плеер отдал время рекламы вместо времени ролика — остальных не отматываем.
+    await tubeTogether(a, b);
+    const t1 = (await tubeLook(b)).t;
+    await tube(a, () => fake.leak(1200));
+    await a.waitForTimeout(2000);
+    assert.ok((await tubeLook(b)).t > t1 + 1.5);
+    // Реклама посреди ролика: остальные ждут и продолжают вместе.
+    await tube(a, () => fake.midroll(1500));
+    await a.waitForTimeout(1000);
+    assert.strictEqual((await tubeLook(b)).state, 2);
+    await a.waitForTimeout(6500); // отставание в пару секунд выравнивается раз в 5 секунд
+    await tubeTogether(a, b, 2.5);
+
+    // Досмотрели до конца и включили сначала.
+    await tube(a, () => fake.set(0, 600));
+    await a.waitForTimeout(1200);
+    assert.strictEqual((await tubeLook(b)).state, 2);
+    await tube(b, () => fake.seekTo(590)); // с конца ролика перемотка сама запускает его, а комната на паузе
+    await a.waitForTimeout(1500);
+    for (const p of [a, b]) assert.deepStrictEqual(await tubeLook(p), { state: 2, t: 590 });
+    await tube(a, () => fake.set(1, 0));
+    await a.waitForTimeout(1500);
+    assert.ok((await tubeTogether(a, b)) < 5);
+
+    // Пока у второго шла реклама перед роликом, первый нажал паузу: второй после рекламы не запускает всех снова.
+    await tubeEnter(b, 'tube2', () => { window.tubeAd = 2500; });
+    await tube(b, () => 0);
+    await b.waitForTimeout(700);
+    await tube(a, () => fake.pauseVideo());
+    await b.waitForTimeout(3500);
+    assert.deepStrictEqual([(await tubeLook(a)).state, (await tubeLook(b)).state], [2, 2]);
+
+    // В плеере вдруг другой ролик: посреди нашего это может быть реклама — остальных не трогаем; выбрали в конце — включаем у всех.
+    await tube(a, () => fake.press());
+    await a.waitForTimeout(1200);
+    await tubeTogether(a, b);
+    const t2 = (await tubeLook(b)).t;
+    await tube(a, () => fake.next('advertising'));
+    await a.waitForTimeout(1500);
+    assert.ok((await tubeLook(b)).t > t2 + 1);
+    await tube(b, () => fake.set(0, 600));
+    await b.waitForTimeout(1200);
+    await tube(b, () => fake.next('bbbbbbbbbbb'));
+    for (const p of [a, b]) await p.waitForFunction(() => sharedUrl === '/yt?v=bbbbbbbbbbb');
+
+    await tube(a, () => fake.events.onError({ data: 150 }));
+    await a.waitForFunction(() => document.getElementById('status').textContent.includes('не разрешает'));
+    await a.evaluate((u) => shareUrl(u), FILM); // другой источник — плеер YouTube исчезает у всех
+    await b.waitForFunction(() => document.getElementById('v').readyState > 0 && !document.querySelector('#stage iframe'));
+    await a.context().close();
+    await b.context().close();
+  });
+
+  // Правила YouTube: плеер не меньше 200×200, поверх него нельзя показывать ничего.
+  await t.test('YouTube: плеер не меньше 200×200 и ничем не закрыт — в комнате, на весь экран, при наборе и звонке', async () => {
+    const p = await tubePhone('Galaxy S9+', 'raya', 'Рая');
+    await p.click('#tabs [data-go=video]');
+    await p.fill('#yq', 'https://youtu.be/dQw4w9WgXcQ');
+    await tube(p, () => 0);
+    await p.evaluate(() => { // звонок: приглашение, два окошка и подсказка
+      inCall = true;
+      paintStage();
+      for (const id of ['ring', 'callNote']) document.getElementById(id).hidden = false;
+      document.getElementById('ringWho').textContent = 'Звонит Глеб';
+      for (let i = 0; i < 2; i++) document.getElementById('callTiles').append(Object.assign(document.createElement('div'), { className: 'cTile' }));
+    });
+    const check = async (where) => {
+      await p.waitForTimeout(450); // шторка чата доезжает
+      const r = await p.evaluate(() => {
+        const box = (e) => e.getBoundingClientRect();
+        toast('Нет связи'); // ошибка не должна лечь на плеер
+        burst(document.getElementById('chat')); // и «взрыв» эмодзи — разлететься поверх него
+        const film = box(document.querySelector('#stage iframe'));
+        const over = [...document.querySelectorAll('#stageBar button, .cTile, #ring, #callNote, #chatCard, #toast, .particle')]
+          .filter((e) => e.checkVisibility({ visibilityProperty: true })).filter((e) => {
+            const x = box(e);
+            return e.className === 'particle' || x.width && x.left < film.right - 1 && x.right > film.left + 1 && x.top < film.bottom - 1 && x.bottom > film.top + 1;
+          });
+        const says = [...document.querySelectorAll('#callNote, #toast')].some((e) => e.textContent === 'Нет связи' && e.checkVisibility());
+        return { w: film.width, h: film.height, over: over.map((e) => e.id || e.className), says, left: film.left, right: film.right - innerWidth };
+      });
+      assert.ok(r.w >= 200 && r.h >= 200 && !r.over.length && r.says && r.left >= 0 && r.right <= 0, `${where}: ${JSON.stringify(r)}`);
+    };
+    const size = p.viewportSize();
+    const type = async (height) => { // открылась клавиатура
+      await p.tap('#text');
+      await p.setViewportSize({ ...p.viewportSize(), height });
+      await p.waitForSelector('body.keys');
+    };
+    const ring = (on) => p.evaluate((x) => { for (const id of ['ring', 'callNote']) document.getElementById(id).hidden = !x; }, on);
+    const typing = async (where) => { // набирают текст: последнее сообщение и поле ввода видны, плеер тоже
+      await ring(false);
+      await p.evaluate(() => addChat({ id: 900 + Math.random(), from: 'abcd', name: 'Глеб', text: 'видно?', at: Date.now() }));
+      await seesLast(p);
+      await ring(true);
+      await check(where);
+    };
+    await p.evaluate(() => document.querySelector('#stage').scrollIntoView());
+    await check('комната');
+    await type(380);
+    await typing('набор в комнате');
+    await p.setViewportSize(size);
+    await p.waitForSelector('body:not(.keys)');
+    await p.evaluate(() => { delete Element.prototype.requestFullscreen; delete Element.prototype.webkitRequestFullscreen; document.activeElement.blur(); }); // как на iPhone
+    await p.click('#fsBtn');
+    await check('весь экран стоя');
+    await type(380);
+    await typing('набор на весь экран стоя');
+    await p.setViewportSize({ width: 740, height: 360 }); // повернули
+    await p.waitForSelector('body:not(.keys)');
+    await check('весь экран лёжа');
+    for (const size of [{ width: 667, height: 375 }, { width: 568, height: 320 }]) { // небольшие iPhone, чат растянут до предела
+      await p.setViewportSize(size);
+      await p.evaluate(() => setChatW(9999, false));
+      await check(`весь экран лёжа, ${size.width}`);
+      await type(size.height - 170);
+      await check(`набор на весь экран лёжа, ${size.width}`);
+      await p.setViewportSize(size);
+      await p.waitForSelector('body:not(.keys)');
+    }
+    await p.setViewportSize({ width: 740, height: 360 });
+    await type(200);
+    await typing('набор на весь экран лёжа');
+    await p.setViewportSize({ width: 740, height: 360 });
+    await p.waitForSelector('body:not(.keys)');
+    await p.click('#chatBtn');
+    await check('весь экран лёжа без чата');
+    await p.click('#fsBtn');
+    await type(200);
+    await typing('набор в комнате лёжа');
+    await p.context().close();
+  });
+
   await t.test('на весь экран: чат справа шторкой, ширина, пишется и скрывается одной кнопкой; видеозвонок двух телефонов', async () => {
     const a = await phone('Galaxy S9+ landscape');
     const b = await phone('Pixel 7');

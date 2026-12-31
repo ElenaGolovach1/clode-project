@@ -11,18 +11,23 @@ const social = require('./social');
 
 // Страницу читаем и сжимаем один раз при запуске: первый заход после «сна» Render и так долгий.
 // Встроенный скрипт страницы разрешаем по его хэшу, а не любой inline: внедрённый в страницу чужой <script> не запустится.
-const PAGE_SCRIPT = /<script>([\s\S]*?)<\/script>/.exec(fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8'))[1];
-const SCRIPT_HASH = crypto.createHash('sha256').update(PAGE_SCRIPT).digest('base64');
+const scriptHash = (file) => crypto.createHash('sha256').update(/<script>([\s\S]*?)<\/script>/.exec(fs.readFileSync(path.join(__dirname, 'public', file), 'utf8'))[1]).digest('base64');
 const PAGE_HEADERS = {
-  'content-security-policy': `default-src 'self'; script-src 'self' 'sha256-${SCRIPT_HASH}'; style-src 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
+  'content-security-policy': `default-src 'self'; script-src 'self' 'sha256-${scriptHash('index.html')}'; style-src 'unsafe-inline'; img-src 'self' blob: data: https://i.ytimg.com; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`,
   'referrer-policy': 'no-referrer', // код комнаты из адреса не утекает на сайты с видео
   'x-content-type-options': 'nosniff',
   'strict-transport-security': 'max-age=31536000', // браузер больше не откроет сайт по незащищённому http
   'cache-control': 'no-cache',
 };
+// Плеер YouTube: его скрипт разрешён только на этой странице, в отдельном окошке внутри комнаты. Сам сайт чужих скриптов не пускает.
+const YT_HEADERS = {
+  'content-security-policy': `default-src 'none'; script-src 'sha256-${scriptHash('yt.html')}' https://www.youtube.com; frame-src https://www.youtube.com; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`,
+  'referrer-policy': 'strict-origin-when-cross-origin', // YouTube показывает видео, только если знает адрес сайта (без кода комнаты)
+};
 const files = {};
 for (const [url, file, type] of [
   ['/', 'index.html', 'text/html; charset=utf-8'],
+  ['/yt', 'yt.html', 'text/html; charset=utf-8'],
   ['/manifest.json', 'manifest.json', 'application/manifest+json'],
   ['/robots.txt', 'robots.txt', 'text/plain; charset=utf-8'],
   ['/.well-known/assetlinks.json', 'assetlinks.json', 'application/json'], // Android сверяет ключ приложения и убирает адресную строку
@@ -116,9 +121,11 @@ function announceViewers(r) {
 
 // Фильм в комнате — только с нашего сайта: хозяин чужого адреса узнал бы IP всех зрителей и показал бы им что угодно.
 const videoPath = (id, file) => `/video?${new URLSearchParams({ id, file })}`;
+const YT_ID = /^[\w-]{11}$/;
 function filmPath(raw) {
   let u;
   try { u = new URL(raw, 'http://localhost'); } catch { return null; }
+  if (u.pathname === '/yt') return YT_ID.test(u.searchParams.get('v')) ? `/yt?v=${u.searchParams.get('v')}` : null;
   const id = u.searchParams.get('id') || '', file = u.searchParams.get('file');
   return u.pathname === '/video' && ID.test(id) && isVideoPath(file) ? videoPath(id, file) : null;
 }
@@ -221,6 +228,27 @@ function about(id) {
     if (abouts.size > 500) abouts.delete(abouts.keys().next().value);
   }
   return abouts.get(id);
+}
+
+// Поиск по YouTube официальным способом (YouTube Data API). Бесплатно — 100 поисков в сутки на весь сайт, поэтому ответы сутки помним.
+const ytFound = new Map(); // запрос → Promise<[{ id, title, by }]>
+function searchYt(q) {
+  if (!ytFound.has(q)) {
+    const params = new URLSearchParams({ part: 'snippet', type: 'video', videoEmbeddable: 'true', videoSyndicated: 'true', maxResults: '12', q });
+    const job = fetch(`https://www.googleapis.com/youtube/v3/search?${params}`, {
+      headers: { 'x-goog-api-key': process.env.YOUTUBE_API_KEY.trim() }, // не в адресе: адреса попадают в журналы
+      signal: AbortSignal.timeout(10000),
+    }).then(async (r) => {
+      if (!r.ok) throw new Error(`${r.status} ${plain(await r.text(), 300)}`);
+      return (await r.json()).items.filter((x) => YT_ID.test(x.id?.videoId))
+        .map((x) => ({ id: x.id.videoId, title: plain(x.snippet.title, 120), by: plain(x.snippet.channelTitle, 60) }));
+    });
+    job.catch(() => ytFound.delete(q)); // сбой не запоминаем
+    ytFound.set(q, job);
+    setTimeout(() => ytFound.delete(q), 864e5).unref();
+    if (ytFound.size > 300) ytFound.delete(ytFound.keys().next().value);
+  }
+  return ytFound.get(q);
 }
 
 // Анимированные эмодзи Noto от Google (CC BY 4.0) в формате Lottie, как стикеры-эмодзи в Telegram.
@@ -408,11 +436,11 @@ function proxyVideo(req, res, id, file) {
     });
 }
 
-function replyJson(res, job) {
+function replyJson(res, job, from = 'archive.org') {
   job.then(
     (data) => res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }).end(JSON.stringify(data)),
     (e) => {
-      console.error('archive.org:', e.message);
+      console.error(`${from}:`, e.message);
       res.writeHead(502).end();
     },
   );
@@ -635,6 +663,7 @@ function handle(req, res) {
     const gzip = f.gz && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
     return res.writeHead(200, {
       ...PAGE_HEADERS,
+      ...(u.pathname === '/yt' && YT_HEADERS),
       'content-type': f.type,
       'cache-control': f.cache,
       vary: 'accept-encoding',
@@ -654,7 +683,7 @@ function handle(req, res) {
   if (accounts.tooMany(`all:${whoOf(req)}`, 3000)) return accounts.fail(res, 429, 'Слишком много запросов. Подождите 10 минут.');
 
   // Поиск и фильмы через наш сервер — только вошедшим, как и комнаты: cookie SameSite=Lax чужой сайт не пришлёт.
-  if (accounts.required && ['/search', '/movie', '/video', '/poster', '/sub', '/api/browse', '/api/about'].includes(u.pathname) && !uid) return res.writeHead(401).end();
+  if (accounts.required && ['/search', '/movie', '/video', '/poster', '/sub', '/api/browse', '/api/about', '/api/yt'].includes(u.pathname) && !uid) return res.writeHead(401).end();
 
   if (req.method === 'GET' && u.pathname === '/search') {
     const q = (u.searchParams.get('q') || '').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim(); // спецсимволы ломают язык запросов archive.org
@@ -677,6 +706,13 @@ function handle(req, res) {
     });
   }
   if (req.method === 'GET' && u.pathname === '/api/browse') return replyJson(res, browse());
+  if (req.method === 'GET' && u.pathname === '/api/yt') {
+    const q = (u.searchParams.get('q') || '').replace(/\s+/g, ' ').trim().toLowerCase();
+    if (!q || q.length > 100) return res.writeHead(400).end();
+    if (!process.env.YOUTUBE_API_KEY) return res.writeHead(503).end();
+    if (!ytFound.has(q) && accounts.overDay(`yt:${whoOf(req)}`, 30, 1)) return res.writeHead(429).end(); // один человек не потратит поиски всего сайта
+    return replyJson(res, searchYt(q), 'YouTube');
+  }
   if (req.method === 'GET' && u.pathname === '/api/about') {
     const id = u.searchParams.get('id') || '';
     if (!ID.test(id)) return res.writeHead(400).end();
